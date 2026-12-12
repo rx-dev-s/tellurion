@@ -88,8 +88,8 @@ func TestAuditMiddleware_WritesOneRowPerRequest(t *testing.T) {
 
 	// ① 一次请求只落一行，且身份 / 方法 / 端点 / 状态 / body hash 全对。
 	var (
-		rows                                      int
-		gotUserID                                 *int64
+		rows                                               int
+		gotUserID                                          *int64
 		gotRole, gotMethod, gotEndpoint, gotHash, gotTrace string
 	)
 	require.NoError(t, pool.QueryRow(ctx, `
