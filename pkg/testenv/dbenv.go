@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +25,9 @@ import (
 // 语义（fail-loud 与显式 skip 的分界）：
 //   - 未设置：DB 测试跳过，且跳过被登记，包末由 TestMain 汇总打印——
 //     「绿」不再等于「验过」，无库机器上的绿是看得见的绿。
+//   - 已设置但库名不含 `_test`：**失败**（t.Fatalf）。库侧测试会清场并断言
+//     「库里只有本用例的数据」，指向开发库/部署库就会把别人的数据当真。
+//     确要打共享库须显式设 TEST_DATABASE_ALLOW_SHARED=1（A1，2026-12-12）。
 //   - 已设置但连不上：**失败**（t.Fatalf）。显式配置的 DSN 不通 = 环境坏，
 //     静默跳过正是本契约要消灭的行为。
 const DatabaseDSNEnv = "TEST_DATABASE_DSN"
@@ -30,14 +35,64 @@ const DatabaseDSNEnv = "TEST_DATABASE_DSN"
 // ErrNoDatabaseDSN 表示未设置 DSN（openPool 的哨兵，调用方用 errors.Is 判别）。
 var ErrNoDatabaseDSN = errors.New("TEST_DATABASE_DSN 未设置")
 
+// ErrNonEphemeralDatabase 表示 DSN 指向的不是一次性库（A1，2026-12-12）。
+//
+// 为什么在连接之前就拒绝：库侧测试会清场、写入并断言「库里只有本用例的数据」。
+// 一旦 DSN 指向开发库/部署库，一条 `go test` 就会把别人的数据当真、甚至删掉
+// （DATA-09 的同类事故：一条 `go test ./pkg/data/...` 把迁移作用在 390 万行上）。
+// 判据只看库名是否含 `_test`：`tools/ci/testrun` 建 `tellurion_test_<ts>`，
+// 各仓 CI 用 `*_test`，两者都命中；开发库 `tellurion` 不命中，fail-closed。
+//
+// 确实要打共享库的人必须显式声明 TEST_DATABASE_ALLOW_SHARED=1 —— 明示路径比
+// 绕过 helper 手连更容易被发现。
+var ErrNonEphemeralDatabase = errors.New("TEST_DATABASE_DSN 指向非一次性库（库名不含 _test）")
+
+// AllowSharedDBEnv 是 ErrNonEphemeralDatabase 的显式逃生阀。
+const AllowSharedDBEnv = "TEST_DATABASE_ALLOW_SHARED"
+
+var warnSharedOnce sync.Once
+
+// ephemeralDatabaseName 判断库名是否为一次性测试库（含 `_test`，大小写不敏感）。
+func ephemeralDatabaseName(name string) bool {
+	return strings.Contains(strings.ToLower(name), "_test")
+}
+
+// validateEphemeralDSN 是 A1 的纯逻辑核心（不碰 *testing.T / 不连库）。
+func validateEphemeralDSN(dsn string, allowShared bool) error {
+	if allowShared {
+		warnSharedOnce.Do(func() {
+			fmt.Fprintf(os.Stderr, "[testdb] WARN：%s=1，已放行非一次性库 DSN —— 清场与断言会作用在真实库上，后果自负。\n",
+				AllowSharedDBEnv)
+		})
+		return nil
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return fmt.Errorf("%w：DSN 无法解析: %v", ErrNonEphemeralDatabase, err)
+	}
+	name := strings.TrimPrefix(u.Path, "/")
+	if name == "" {
+		return fmt.Errorf("%w：DSN 里没有库名（path 为空）", ErrNonEphemeralDatabase)
+	}
+	if !ephemeralDatabaseName(name) {
+		return fmt.Errorf("%w：库名 %q；一次性库名须含 `_test`（如 tellurion_test_<ts>）。"+
+			"确要打共享库请显式设 %s=1", ErrNonEphemeralDatabase, name, AllowSharedDBEnv)
+	}
+	return nil
+}
+
 // DatabaseDSN 返回配置的 DSN；未设置时返回空串。
 func DatabaseDSN() string { return os.Getenv(DatabaseDSNEnv) }
 
 // openPool 是 OpenPoolForTest 的纯逻辑核心（不碰 *testing.T，便于单测）。
-// 空 DSN → ErrNoDatabaseDSN；连不上 → 包装后的连接错误。
+// 空 DSN → ErrNoDatabaseDSN；非一次性库 → ErrNonEphemeralDatabase；
+// 连不上 → 包装后的连接错误。
 func openPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	if dsn == "" {
 		return nil, ErrNoDatabaseDSN
+	}
+	if err := validateEphemeralDSN(dsn, os.Getenv(AllowSharedDBEnv) != ""); err != nil {
+		return nil, err
 	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -104,6 +159,9 @@ func OpenPoolForTest(t *testing.T) *pgxpool.Pool {
 	case errors.Is(err, ErrNoDatabaseDSN):
 		SkipNoDB(t)
 		return nil // 不可达：SkipNoDB 已 Goexit
+	case errors.Is(err, ErrNonEphemeralDatabase):
+		t.Fatalf("[testdb] fail-loud：%s 指向非一次性库，拒绝连接（清场/断言会打到真实库）: %v",
+			DatabaseDSNEnv, err)
 	case err != nil:
 		t.Fatalf("[testdb] %s 已设置但连不上（fail-loud：显式配置的 DSN 不通=环境坏，不静默跳过）: %v",
 			DatabaseDSNEnv, err)
@@ -118,7 +176,8 @@ func writeDBSkipSummary(w io.Writer, total int, byReason map[string]int) {
 		return
 	}
 	fmt.Fprintf(w, "[testdb] %s 未设置：本测试二进制 %d 个 DB 用例被跳过（明细：%v）。"+
-		"设 %s 指向真库（本地：postgres://postgres:postgres@localhost:5432/tellurion?sslmode=disable）即可真正执行。\n",
+		"设 %s 指向一次性测试库（本地：postgres://postgres:postgres@localhost:5432/tellurion_test_<ts>?sslmode=disable；"+
+		"库名须含 `_test`）即可真正执行。\n",
 		DatabaseDSNEnv, total, byReason, DatabaseDSNEnv)
 }
 

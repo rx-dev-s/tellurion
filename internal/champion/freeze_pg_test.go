@@ -35,10 +35,21 @@ func TestPGFreezeStore(t *testing.T) {
 	pool := testenv.OpenPoolForTest(t)
 	require.NoError(t, EnsureFreezeLogSchema(ctx, pool))
 
+	strategyID := "builtin:momentum@v1"
+
+	// 本用例的读数基于「日志里只有本策略的事件」；库里已有别的策略的冻结
+	// 历史时跳过，而不是清空别人的只追加审计日志（A1，2026-12-12）。
+	var foreign int
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM champion.v1_freeze_log WHERE strategy_id <> $1`, strategyID).Scan(&foreign))
+	if foreign > 0 {
+		t.Skipf("champion.v1_freeze_log 已有 %d 行其它策略的冻结事件；本用例只清自己写入的行", foreign)
+	}
+
 	reset := func() {
 		_, err := pool.Exec(ctx, `ALTER TABLE champion.v1_freeze_log DISABLE TRIGGER USER`)
 		require.NoError(t, err)
-		_, err = pool.Exec(ctx, `DELETE FROM champion.v1_freeze_log`)
+		_, err = pool.Exec(ctx, `DELETE FROM champion.v1_freeze_log WHERE strategy_id = $1`, strategyID)
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, `ALTER TABLE champion.v1_freeze_log ENABLE TRIGGER USER`)
 		require.NoError(t, err)
@@ -46,7 +57,6 @@ func TestPGFreezeStore(t *testing.T) {
 	reset()
 	t.Cleanup(reset)
 
-	strategyID := "builtin:momentum@v1"
 	record := FreezeRecord{
 		StrategyID:   strategyID,
 		IdentityHash: "sha256:" + strings.Repeat("a", 64),
@@ -99,8 +109,8 @@ func TestPGFreezeStore(t *testing.T) {
 
 		_, err = pool.Exec(ctx, `ALTER TABLE champion.v1_freeze_log DISABLE TRIGGER USER`)
 		require.NoError(t, err)
-		_, err = pool.Exec(ctx, `UPDATE champion.v1_freeze_log SET row_hash = $1 WHERE seq = 1`,
-			"sha256:"+strings.Repeat("f", 64))
+		_, err = pool.Exec(ctx, `UPDATE champion.v1_freeze_log SET row_hash = $1 WHERE strategy_id = $2`,
+			"sha256:"+strings.Repeat("f", 64), strategyID)
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, `ALTER TABLE champion.v1_freeze_log ENABLE TRIGGER USER`)
 		require.NoError(t, err)

@@ -13,6 +13,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -43,7 +44,8 @@ func indCleanup(t *testing.T, store *storage.PostgresStore, source string) {
 		"quant.industry_vitality",
 		"quant.etf_constituent",
 	} {
-		if _, err := store.DB().Exec(ctx, "DELETE FROM "+table+" WHERE source = $1", source); err != nil {
+		// 单字面量 SQL：repoguard 的清场守卫按字符串字面量判定 WHERE 是否在同一句里（A2）。
+		if _, err := store.DB().Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE source = $1", table), source); err != nil {
 			t.Errorf("清理 %s 残留失败（source=%s）: %v", table, source, err)
 		}
 	}

@@ -31,11 +31,14 @@ import (
 	"tellurion/internal/orchestrationworker"
 )
 
-// resetQueue 清空本测试库的父/子队列。父记录的身份是 plan_hash（X5b：同一份
-// 计划只认一条父记录），而下面两条 wire 用例提交的是**固定计划**；不清库时，
-// 第二次运行会命中上一次留下的 completed 父记录，按幂等回放返回 200，而用例
-// 期望 202 并真跑 2 个子任务——于是"只能过一次"。本包独占 ORCHESTRATION_TEST_DSN
-// 指向的测试库（同一时刻只有一个用例起服务），开局清空即恢复可重复。
+// resetQueue 清掉**本测试文件创建**的父/子队列行（幂等键前缀 core-worker-）。
+//
+// 父记录的身份是 plan_hash（X5b：同一份计划只认一条父记录），而下面两条 wire
+// 用例提交的是**固定计划**；不清掉上次遗留的 completed 父记录，第二次运行会
+// 命中幂等回放返回 200，而用例期望 202 并真跑子任务——于是"只能过一次"。
+//
+// 只按本测试的幂等键前缀收窄（A1，2026-12-12）：同一个测试库可能还放着别人的
+// 计划，TRUNCATE 整表会连别人的数据一起清掉。子行先删，再删父行。
 func resetQueue(t *testing.T, dsn string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -45,8 +48,13 @@ func resetQueue(t *testing.T, dsn string) {
 		t.Fatalf("connect orchestration db: %v", err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	if _, err := conn.Exec(ctx, `TRUNCATE run.parent_jobs, run.backtest_jobs CASCADE`); err != nil {
-		t.Fatalf("reset orchestration queue: %v", err)
+	if _, err := conn.Exec(ctx, `DELETE FROM run.backtest_jobs WHERE parent_job_id IN (
+		SELECT parent_job_id FROM run.parent_jobs WHERE idempotency_key LIKE 'core-worker-%')`); err != nil {
+		t.Fatalf("reset orchestration children: %v", err)
+	}
+	if _, err := conn.Exec(ctx,
+		`DELETE FROM run.parent_jobs WHERE idempotency_key LIKE 'core-worker-%'`); err != nil {
+		t.Fatalf("reset orchestration parents: %v", err)
 	}
 }
 

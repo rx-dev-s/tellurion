@@ -24,16 +24,25 @@ func newFactorDefTestStore(t *testing.T) *PostgresStore {
 		testenv.SkipNoDB(t)
 	}
 	store := openStorageTestStore(t, ctx, dsn)
+	// 断言基于「定义表里只有本用例灌的种子」，所以起点必须为空；库里已有
+	// 别的行时跳过，而不是清空别人的数据（A1）。清理只按本用例写过的名字收窄。
+	names := make([]string, 0, len(domain.BuiltinFactorDefinitions))
+	for _, d := range domain.BuiltinFactorDefinitions {
+		names = append(names, string(d.Name))
+	}
+	var n int
+	if err := store.pool.QueryRow(ctx, `SELECT COUNT(*) FROM factor_definitions`).Scan(&n); err != nil {
+		t.Skipf("factor_definitions table unavailable (run migrations first): %v", err)
+	}
+	if n != 0 {
+		t.Skipf("factor_definitions 已有 %d 行（非本测试数据）；本用例只在空表上运行", n)
+	}
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cleanupCancel()
-		// 表为 D3 新建；测试后清空（本仓测试数据自清理纪律）。
-		_, _ = store.pool.Exec(cleanupCtx, `DELETE FROM factor_definitions`)
+		// 表为 D3 新建；测试后只删本用例灌进去的那批定义。
+		_, _ = store.pool.Exec(cleanupCtx, `DELETE FROM factor_definitions WHERE factor_name = ANY($1)`, names)
 	})
-	// 前置清场：保证起点干净（上次运行可能留尾）。
-	if _, err := store.pool.Exec(ctx, `DELETE FROM factor_definitions`); err != nil {
-		t.Skipf("factor_definitions table unavailable (run migrations first): %v", err)
-	}
 	return store
 }
 

@@ -16,6 +16,13 @@ import "tellurion/pkg/domain"
 // 测试数据自清理、无库（TEST_DATABASE_DSN 未设置）则显式 Skip 并登记
 // （REV-21，pkg/testenv/dbenv.go）。
 
+// factorRegistrationTestNames 是本文件会写进账本的因子名。清理只按这份
+// 名单收窄（A1）：库里的其它因子不属于本测试，不能碰。
+var factorRegistrationTestNames = []string{
+	string(cdom.FactorMomentum),
+	string(cdom.FactorSize),
+}
+
 func newFactorRegistrationTestStore(t *testing.T) *PostgresStore {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -25,18 +32,27 @@ func newFactorRegistrationTestStore(t *testing.T) *PostgresStore {
 		testenv.SkipNoDB(t)
 	}
 	store := openStorageTestStore(t, ctx, dsn)
+	// 断言基于「账本里只有本用例写的行」，所以起点必须为空。库里已有别的
+	// 行（另一个会话 / 上次崩溃残留）时跳过，而不是清空别人的账本（A1）。
+	var regs, audits int
+	if err := store.pool.QueryRow(ctx, `SELECT COUNT(*) FROM factor_registrations`).Scan(&regs); err != nil {
+		t.Skipf("factor_registrations table unavailable (run migrations first): %v", err)
+	}
+	if err := store.pool.QueryRow(ctx, `SELECT COUNT(*) FROM factor_registration_audit`).Scan(&audits); err != nil {
+		t.Skipf("factor_registration_audit table unavailable (run migrations first): %v", err)
+	}
+	if regs != 0 || audits != 0 {
+		t.Skipf("因子账本已有 %d 条登记 / %d 条审计（非本测试数据）；本用例只清理自己写的行", regs, audits)
+	}
 	clean := func(c context.Context) {
-		_, _ = store.pool.Exec(c, `DELETE FROM factor_registration_audit`)
-		_, _ = store.pool.Exec(c, `DELETE FROM factor_registrations`)
+		_, _ = store.pool.Exec(c, `DELETE FROM factor_registration_audit WHERE factor_name = ANY($1)`, factorRegistrationTestNames)
+		_, _ = store.pool.Exec(c, `DELETE FROM factor_registrations WHERE factor_name = ANY($1)`, factorRegistrationTestNames)
 	}
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cleanupCancel()
 		clean(cleanupCtx)
 	})
-	if _, err := store.pool.Exec(ctx, `DELETE FROM factor_registrations`); err != nil {
-		t.Skipf("factor_registrations table unavailable (run migrations first): %v", err)
-	}
 	return store
 }
 

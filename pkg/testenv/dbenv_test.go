@@ -38,12 +38,74 @@ func TestOpenPool_NoDSN_ReturnsSentinel(t *testing.T) {
 func TestOpenPool_Unreachable_ErrorsLoudly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, err := openPool(ctx, "postgres://postgres:postgres@127.0.0.1:1/nope?sslmode=disable&connect_timeout=1")
+	// 库名带 `_test` 才过一次性库校验（A1，2026-12-12）；本用例测的是连接腿。
+	_, err := openPool(ctx, "postgres://postgres:postgres@127.0.0.1:1/nope_test?sslmode=disable&connect_timeout=1")
 	if err == nil {
 		t.Fatal("openPool against a closed port = nil error; want a connection error")
 	}
 	if errors.Is(err, ErrNoDatabaseDSN) {
 		t.Fatalf("openPool error %v misclassified as ErrNoDatabaseDSN", err)
+	}
+	if errors.Is(err, ErrNonEphemeralDatabase) {
+		t.Fatalf("openPool error %v misclassified as ErrNonEphemeralDatabase（本用例库名带 _test）", err)
+	}
+}
+
+// TestOpenPool_RejectsNonEphemeralDatabase：A1（backend-test-validity 修复计划）。
+// DSN 在连接之前就必须拒绝非一次性库名 —— 否则一条 `go test` 会把清场/断言
+// 作用到开发库上（DATA-09 的同类事故）。判定只看库名里是否有 `_test`：
+// testrun 建的是 `tellurion_test_<ts>`，CI 用的是 `*_test`，两者都命中。
+func TestOpenPool_RejectsNonEphemeralDatabase(t *testing.T) {
+	t.Setenv(AllowSharedDBEnv, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err := openPool(ctx, "postgres://postgres:postgres@127.0.0.1:1/tellurion?sslmode=disable&connect_timeout=1")
+	if !errors.Is(err, ErrNonEphemeralDatabase) {
+		t.Fatalf("openPool(non-_test db) error = %v; want ErrNonEphemeralDatabase（不得先连库）", err)
+	}
+}
+
+// TestOpenPool_AllowsEphemeralAndExplicitEscapeHatch：正腿与逃生阀。
+// 库名带 `_test` 时通过校验（随后才可能报连接错）；显式声明
+// TEST_DATABASE_ALLOW_SHARED=1 时也放行（给「就是要打共享库」的人一条
+// 明示路径，而不是让他们绕过 helper 手连）。
+func TestOpenPool_AllowsEphemeralAndExplicitEscapeHatch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	t.Setenv(AllowSharedDBEnv, "")
+	_, err := openPool(ctx, "postgres://postgres:postgres@127.0.0.1:1/tellurion_test_20261212?sslmode=disable&connect_timeout=1")
+	if errors.Is(err, ErrNonEphemeralDatabase) {
+		t.Fatalf("openPool(_test db) misclassified as ErrNonEphemeralDatabase: %v", err)
+	}
+
+	t.Setenv(AllowSharedDBEnv, "1")
+	_, err = openPool(ctx, "postgres://postgres:postgres@127.0.0.1:1/tellurion?sslmode=disable&connect_timeout=1")
+	if errors.Is(err, ErrNonEphemeralDatabase) {
+		t.Fatalf("openPool with %s=1 must not be rejected: %v", AllowSharedDBEnv, err)
+	}
+}
+
+// TestValidateEphemeralDSN：纯函数表测（不连库）。
+func TestValidateEphemeralDSN(t *testing.T) {
+	cases := []struct {
+		dsn         string
+		allowShared bool
+		wantErr     bool
+	}{
+		{"postgres://postgres:postgres@localhost:5432/tellurion_test_123?sslmode=disable", false, false},
+		{"postgres://postgres:postgres@localhost:5432/tellurion_agent_test?sslmode=disable", false, false},
+		{"postgres://postgres:postgres@localhost:5432/Tellurion_TEST?sslmode=disable", false, false},
+		{"postgres://postgres:postgres@localhost:5432/tellurion?sslmode=disable", false, true},
+		{"postgres://postgres:postgres@localhost:5432/tellurion", true, false},
+		// 解析不出库名（无 path）→ 拒绝：宁可 fail-loud，不可默认放行。
+		{"postgres://postgres:postgres@localhost:5432", false, true},
+	}
+	for _, tc := range cases {
+		err := validateEphemeralDSN(tc.dsn, tc.allowShared)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("validateEphemeralDSN(%q, allowShared=%v) err = %v; wantErr=%v", tc.dsn, tc.allowShared, err, tc.wantErr)
+		}
 	}
 }
 
@@ -149,7 +211,7 @@ func TestOpenPoolForTest_Subprocess(t *testing.T) {
 
 	t.Run("set-but-unreachable fails loud", func(t *testing.T) {
 		code, out := run("bad-dsn",
-			[]string{DatabaseDSNEnv + "=postgres://postgres:postgres@127.0.0.1:1/nope?sslmode=disable&connect_timeout=1"},
+			[]string{DatabaseDSNEnv + "=postgres://postgres:postgres@127.0.0.1:1/nope_test?sslmode=disable&connect_timeout=1"},
 			false)
 		if code == 0 {
 			t.Fatalf("bad-DSN subprocess exit = 0; want non-zero (fail-loud). output:\n%s", out)

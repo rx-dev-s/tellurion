@@ -52,14 +52,17 @@ func authTestPool(t *testing.T) *pgxpool.Pool {
 }
 
 // requireEmptyUsers insists the window is open before the test starts, and
-// cleans the table back to empty afterwards.
+// cleans back to that state afterwards.
 //
 // This is the "前置与断言同源" case: the assertion is *about* the empty-table
 // state, so the fixture must establish exactly that state rather than something
 // merely correlated with it. It is also non-destructive by construction — it
-// only ever deletes rows it wrote, and it refuses to run at all if the table
-// already has rows (someone else's accounts).
-func requireEmptyUsers(t *testing.T, pool *pgxpool.Pool) {
+// only ever deletes rows written after the baseline, and it refuses to run at
+// all if the table already has rows (someone else's accounts).
+//
+// Returns the baseline id: cleanup scopes to `id > baseline` (A1, 2026-12-12:
+// no more unscoped DELETE FROM users in tests).
+func requireEmptyUsers(t *testing.T, pool *pgxpool.Pool) int64 {
 	t.Helper()
 	ctx := context.Background()
 	var n int
@@ -67,11 +70,15 @@ func requireEmptyUsers(t *testing.T, pool *pgxpool.Pool) {
 	if n != 0 {
 		t.Skipf("skipping: users table already holds %d rows; the bootstrap window is already closed on this database", n)
 	}
+	var baseline int64
+	require.NoError(t, pool.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) FROM users`).Scan(&baseline))
+	// 起点为空（上面已断言），所以基线之后的行只可能是本用例写的。
 	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(), `DELETE FROM users`); err != nil {
-			t.Logf("cleanup: failed to empty users table: %v", err)
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id > $1`, baseline); err != nil {
+			t.Logf("cleanup: failed to empty users written by this test: %v", err)
 		}
 	})
+	return baseline
 }
 
 // ── auth disabled: inert, and no database needed ─────────────────────
@@ -143,10 +150,10 @@ func TestCreateFirstAdmin_OnlyOnce(t *testing.T) {
 	assert.ErrorIs(t, err, ErrBootstrapClosed)
 
 	// Finally, prove the gate keys off the table rather than off "we already
-	// tried once": empty it and the window is open again.
-	_, err = pool.Exec(ctx, `DELETE FROM users`)
+	// tried once": remove only the row this test created and the window reopens.
+	_, err = pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, first.ID)
 	require.NoError(t, err)
-	assert.True(t, mustBootstrapRequired(t, svc), "删空 users 后窗口应当重新打开")
+	assert.True(t, mustBootstrapRequired(t, svc), "删掉本用例创建的用户后窗口应当重新打开")
 }
 
 // TestCreateFirstAdmin_SerialisedByAdvisoryLock pins the *mechanism*, not the

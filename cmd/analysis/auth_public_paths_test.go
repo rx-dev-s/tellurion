@@ -254,7 +254,7 @@ func analysisTestPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-func requireEmptyUsersForAnalysis(t *testing.T, pool *pgxpool.Pool) {
+func requireEmptyUsersForAnalysis(t *testing.T, pool *pgxpool.Pool) int64 {
 	t.Helper()
 	ctx := context.Background()
 	var n int
@@ -262,9 +262,13 @@ func requireEmptyUsersForAnalysis(t *testing.T, pool *pgxpool.Pool) {
 	if n != 0 {
 		t.Skipf("skipping: users 表已有 %d 行，窗口在本库上已经关了", n)
 	}
+	var baseline int64
+	require.NoError(t, pool.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) FROM users`).Scan(&baseline))
+	// 起点为空（上面已断言），所以基线之后的行只可能是本用例写的（A1）。
 	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(), `DELETE FROM users`); err != nil {
-			t.Logf("cleanup: 清空 users 失败: %v", err)
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id > $1`, baseline); err != nil {
+			t.Logf("cleanup: 清空本用例写入的 users 失败: %v", err)
 		}
 	})
+	return baseline
 }
