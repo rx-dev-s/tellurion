@@ -16,6 +16,7 @@ import (
 	"github.com/ruoxizhnya/tellurion-contracts/shadow"
 
 	"tellurion/pkg/backtest"
+	"tellurion/pkg/backtest/metrics"
 	"tellurion/pkg/persistence"
 )
 
@@ -39,6 +40,10 @@ type Outcome struct {
 	// 生效值**锁出，随完成上报带给编排侧落 `kind=shadow_spec` 证据。
 	// nil = 本次执行没有产出锁档（非回测内核 / 引擎未走 provenance 路径）。
 	ShadowSpec *shadow.Spec
+	// MetricsBasis 是结果口径版本（ODR-078 D2）：与 metrics 包选分母的判据
+	// 同源（有初始资金 = init_capital_v2；缺省才回退首日权益）。空 = 非回测
+	// 内核，未评估；不许拿空字符串冒充「默认口径」。
+	MetricsBasis string
 }
 
 // ArtifactPublisher 是 run 终态后的产物发布钩子（QT-78）。
@@ -321,6 +326,7 @@ func (e *Executor) Execute(ctx context.Context, req contracts.BacktestRequest) (
 		ResultStatus: resp.Status,
 		ResultURI:    ResultURI(resp.ID),
 		ShadowSpec:   lockedShadow,
+		MetricsBasis: metrics.BasisForInitialCapital(req.InitialCapital),
 	}, nil
 }
 

@@ -164,14 +164,18 @@ func (c *Client) RenewLease(ctx context.Context, runID, workerID string) error {
 // spec 是本 run 的口径锁档（V-25.P2）：编排侧据此落 `kind=shadow_spec` 证据，
 // 后续影子对照收单按 `baseline.run_id` 读它搬运指纹。nil = 本次执行没有产出
 // 锁档（非回测内核），字段不上线。
-func (c *Client) Complete(ctx context.Context, runID, workerID, resultStatus, resultURI string, spec *shadow.Spec) error {
+//
+// metricsBasis 是结果口径版本（ODR-078 D2）：由 metrics 包按初始资金是否
+// 缺省给出；空 = 未评估，不上线——空串不能被读成「默认口径」。
+func (c *Client) Complete(ctx context.Context, runID, workerID, resultStatus, resultURI string, spec *shadow.Spec, metricsBasis string) error {
 	body := struct {
 		WorkerID     string       `json:"worker_id"`
 		Status       string       `json:"status"`
 		ResultStatus string       `json:"result_status"`
 		ResultURI    string       `json:"result_uri"`
 		ShadowSpec   *shadow.Spec `json:"shadow_spec,omitempty"`
-	}{WorkerID: workerID, Status: "completed", ResultStatus: resultStatus, ResultURI: resultURI, ShadowSpec: spec}
+		MetricsBasis string       `json:"metrics_basis,omitempty"`
+	}{WorkerID: workerID, Status: "completed", ResultStatus: resultStatus, ResultURI: resultURI, ShadowSpec: spec, MetricsBasis: metricsBasis}
 	return c.post(ctx, "/api/runs/jobs/"+pathEscape(runID)+"/result", body, nil)
 }
 
