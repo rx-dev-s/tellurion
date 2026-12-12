@@ -3175,6 +3175,104 @@ paths:
                 $ref: '#/components/schemas/Error'
 
   # ============================================================
+  # Order ledger (F9 / ODR-078 D8)
+  # ============================================================
+  /api/execution/ledger:
+    get:
+      tags: [Execution]
+      summary: Read the local order ledger
+      description: |
+        Returns the latest ledger event per `client_order_id`, newest first.
+        The ledger is append-only (`quant.order_ledger`): submitted, recovered
+        after an unknown submit, emergency flatten, and reconciliation drift are
+        separate rows. A 503 means the ledger is not wired in this deployment —
+        it is never an empty list pretending "no orders".
+      operationId: listOrderLedger
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        '200':
+          description: Latest ledger entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                  orders:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrderLedgerEvent'
+        '503':
+          description: Order ledger not configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/execution/ledger/reconcile:
+    post:
+      tags: [Execution]
+      summary: Reconcile the local ledger against broker state
+      description: |
+        For each latest ledger entry, queries the broker by `client_order_id`
+        and compares status. A mismatch appends one `reconciled` event to the
+        ledger (matched entries write nothing). This endpoint never submits or
+        cancels orders.
+      operationId: reconcileOrderLedger
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 500
+                  default: 100
+                client_order_id:
+                  type: string
+                  description: Reconcile only this order (optional).
+      responses:
+        '200':
+          description: Reconciliation summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  checked:
+                    type: integer
+                  matched:
+                    type: integer
+                  mismatched:
+                    type: integer
+                  errors:
+                    type: integer
+                  details:
+                    type: array
+                    items:
+                      type: string
+        '503':
+          description: Order ledger or trader not configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ============================================================
   # Compliance
   # ============================================================
   /api/compliance/check:
@@ -7360,6 +7458,47 @@ components:
           type: string
         latency_ms:
           type: integer
+
+    OrderLedgerEvent:
+      type: object
+      description: |
+        One append-only order ledger event (F9). `event_type` is one of
+        `submitted` / `unknown_recovered` / `emergency_flatten` / `reconciled`.
+      properties:
+        seq:
+          type: integer
+          description: Database-generated sequence (read-only).
+        client_order_id:
+          type: string
+          description: Idempotency key and broker lookup key.
+        event_type:
+          type: string
+          enum: [submitted, unknown_recovered, emergency_flatten, reconciled]
+        decision_id:
+          type: string
+        symbol:
+          type: string
+          example: "600000.SH"
+        direction:
+          type: string
+        order_type:
+          type: string
+        quantity:
+          type: number
+        price:
+          type: number
+        broker_order_id:
+          type: string
+        status:
+          type: string
+        message:
+          type: string
+        source:
+          type: string
+          enum: [manual, emergency_flatten, reconcile]
+        as_of:
+          type: string
+          format: date-time
 
     ComplianceCheckRequest:
       type: object

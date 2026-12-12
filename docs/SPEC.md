@@ -2852,6 +2852,8 @@ GET  /api/execution/orders/:id        - Get order status
 POST /api/execution/orders/:id/cancel - Cancel order
 GET  /api/execution/positions         - Get current positions
 GET  /api/execution/account          - Get account summary
+GET  /api/execution/ledger           - Latest order-ledger event per client_order_id (F9)
+POST /api/execution/ledger/reconcile - Compare ledger state against broker by client_order_id (F9)
 
 # Legacy aliases (root-level, backward compat):
 POST /orders                          - legacy alias

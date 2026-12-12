@@ -145,6 +145,9 @@ var analysisRoutePolicy = authz.Policy{
 		"POST /api/execution/orders",
 		"POST /api/execution/orders/:id/cancel",
 		"POST /api/execution/emergency-flatten", // kill-switch：能一键清仓，属交易动作
+		// F9（ODR-078 D8）：对账只读 broker，不改订单；但会追加账本事件，
+		// 归交易员级（与下单同权），避免 viewer 触发对账写路径。
+		"POST /api/execution/ledger/reconcile",
 
 		// 选股 / 信号
 		"POST /api/screen",

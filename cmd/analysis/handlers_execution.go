@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ruoxizhnya/tellurion-kit/httpserver"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 	cdom "github.com/ruoxizhnya/tellurion-contracts/domain"
 	apperrors "github.com/ruoxizhnya/tellurion-kit/errors"
 	"tellurion/pkg/auth"
+	"tellurion/pkg/persistence"
 	"tellurion/pkg/risk"
 	"tellurion/pkg/trading"
 )
@@ -75,6 +78,10 @@ type ExecutionHandler struct {
 	// 而不是在请求期悄悄跳过。接线后取数失败/零 as-of 一律交给门判 not_evaluated。
 	quoteReader risk.ReferenceQuoteReader
 
+	// ledger 是订单账本（F9 / ODR-078 D8）。nil = 未接线：账本读面与对账端点
+	// 返回 503，但**不阻塞下单**——账本是旁路留痕，不是订单前置条件。
+	ledger persistence.OrderLedger
+
 	mu     sync.RWMutex
 	orders map[string]*trading.OrderResult
 	// orderQueue 维护 orders 的插入顺序（REV-23(2)）：封顶驱逐时按它
@@ -130,6 +137,14 @@ type OrderChainEvaluator interface {
 // nil = 未接线：行为与接线前一致，但启动日志必须点名（不静默）。
 func WithExecutionOrderChain(chain OrderChainEvaluator) ExecutionHandlerOption {
 	return func(h *ExecutionHandler) { h.orderChain = chain }
+}
+
+// WithExecutionLedger 注入订单账本（F9 / ODR-078 D8）。
+//
+// 这是**可选**装配项：未注入时下单照旧、账本读面与对账端点显式 503。
+// 生产由 main.go 用 storage.NewPostgresOrderLedger(deps.Store) 注入。
+func WithExecutionLedger(l persistence.OrderLedger) ExecutionHandlerOption {
+	return func(h *ExecutionHandler) { h.ledger = l }
 }
 
 // WithExecutionReferenceQuote 注入带 as-of 的参考价取数口（V-42.P4 输入新鲜度）。
@@ -345,6 +360,11 @@ func (h *ExecutionHandler) RegisterRoutes(router *gin.Engine) {
 		// is registered even when the token is empty so a
 		// misconfigured token returns 503 instead of 404.
 		execGroup.POST("/emergency-flatten", h.emergencyFlattenHandler)
+
+		// F9（ODR-078 D8）：订单账本读面与对账。路径用 /ledger 而不是
+		// /orders/ledger —— 避免与 /orders/:id 的静态/参数路由混排。
+		execGroup.GET("/ledger", h.listLedgerOrders)
+		execGroup.POST("/ledger/reconcile", h.requireTrader(), h.reconcileLedgerOrders)
 	}
 
 	// Legacy compatibility routes (no /api/execution prefix).
@@ -524,6 +544,19 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 			if id := trading.ClientOrderIDFromContext(ctx); id != "" {
 				if recovered, lookupErr := h.trader.GetOrder(ctx, id); lookupErr == nil && recovered != nil {
 					h.rememberOrder(recovered)
+					h.appendOrderEvent(ctx, persistence.OrderLedgerEvent{
+						ClientOrderID: recovered.OrderID,
+						EventType:     persistence.OrderLedgerEventRecovered,
+						DecisionID:    req.DecisionID,
+						Symbol:        req.Symbol,
+						Direction:     string(req.Direction),
+						OrderType:     string(req.OrderType),
+						Quantity:      req.Quantity,
+						Price:         req.Price,
+						Status:        recovered.Status,
+						Message:       "submit timed out/unknown; recovered by client_order_id",
+						Source:        persistence.OrderLedgerSourceManual,
+					})
 					h.logger.Warn().Str("client_order_id", id).Str("symbol", req.Symbol).
 						Msg("submit timed out/unknown; recovered existing order by client_order_id")
 					c.JSON(http.StatusOK, createOrderResponse{
@@ -547,6 +580,19 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	}
 
 	h.rememberOrder(result)
+	h.appendOrderEvent(ctx, persistence.OrderLedgerEvent{
+		ClientOrderID: result.OrderID,
+		EventType:     persistence.OrderLedgerEventSubmitted,
+		DecisionID:    req.DecisionID,
+		Symbol:        req.Symbol,
+		Direction:     string(req.Direction),
+		OrderType:     string(req.OrderType),
+		Quantity:      req.Quantity,
+		Price:         req.Price,
+		Status:        result.Status,
+		Message:       result.Message,
+		Source:        persistence.OrderLedgerSourceManual,
+	})
 
 	c.JSON(http.StatusCreated, createOrderResponse{OrderResult: result, RiskChain: chainReport})
 }
@@ -573,6 +619,126 @@ func (h *ExecutionHandler) rememberOrder(order *trading.OrderResult) {
 		h.orderQueue = append(h.orderQueue, order.OrderID)
 	}
 	h.orders[order.OrderID] = order
+}
+
+// appendOrderEvent 向订单账本追加一条事件。
+//
+// 账本是**旁路留痕**：写入失败只记日志，不改订单响应——订单已经在 broker
+// 侧生效，把「账本写失败」翻译成下单失败会诱导调用方重下，产生重复单。
+func (h *ExecutionHandler) appendOrderEvent(ctx context.Context, ev persistence.OrderLedgerEvent) {
+	if h.ledger == nil || ev.ClientOrderID == "" {
+		return
+	}
+	if ev.AsOf.IsZero() {
+		ev.AsOf = time.Now().UTC()
+	}
+	if err := h.ledger.AppendOrderEvent(ctx, ev); err != nil {
+		h.logger.Warn().Err(err).
+			Str("client_order_id", ev.ClientOrderID).
+			Str("event_type", ev.EventType).
+			Msg("order ledger append failed — order flow unaffected")
+	}
+}
+
+// listLedgerOrders 是订单账本读面（每个 client_order_id 的最新事件）。
+func (h *ExecutionHandler) listLedgerOrders(c *gin.Context) {
+	if h.ledger == nil {
+		httpserver.Fail(c, http.StatusServiceUnavailable, "order ledger not configured")
+		return
+	}
+	limit := 100
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil {
+			limit = v
+		}
+	}
+	events, err := h.ledger.ListLatestOrders(c.Request.Context(), limit)
+	if err != nil {
+		httpserver.FailCause(c, http.StatusInternalServerError, "read order ledger failed", err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"orders": events, "count": len(events)})
+}
+
+// reconcileLedgerRequest 是对账请求体；空 body 等价于全量（默认 limit）。
+type reconcileLedgerRequest struct {
+	Limit         int    `json:"limit"`
+	ClientOrderID string `json:"client_order_id"`
+}
+
+// reconcileLedgerResult 是对账结论：逐条按 client_order_id 查 broker，
+// 状态不一致才追加 reconciled 事件（matched 不写库，避免对账本身刷屏账本）。
+type reconcileLedgerResult struct {
+	Checked    int      `json:"checked"`
+	Matched    int      `json:"matched"`
+	Mismatched int      `json:"mismatched"`
+	Errors     int      `json:"errors"`
+	Details    []string `json:"details,omitempty"`
+}
+
+// reconcileLedgerOrders 把账本最新状态与 broker 侧现状做独立对账（F9）。
+func (h *ExecutionHandler) reconcileLedgerOrders(c *gin.Context) {
+	if h.ledger == nil {
+		httpserver.Fail(c, http.StatusServiceUnavailable, "order ledger not configured")
+		return
+	}
+	if h.trader == nil {
+		httpserver.Fail(c, http.StatusServiceUnavailable, "trader not configured")
+		return
+	}
+	var req reconcileLedgerRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		httpserver.Error(c, http.StatusBadRequest, err)
+		return
+	}
+	limit := req.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+
+	events, err := h.ledger.ListLatestOrders(ctx, limit)
+	if err != nil {
+		httpserver.FailCause(c, http.StatusInternalServerError, "read order ledger failed", err)
+		return
+	}
+
+	result := reconcileLedgerResult{}
+	for _, ev := range events {
+		if req.ClientOrderID != "" && ev.ClientOrderID != req.ClientOrderID {
+			continue
+		}
+		current, lookupErr := h.trader.GetOrder(ctx, ev.ClientOrderID)
+		if lookupErr != nil || current == nil {
+			result.Errors++
+			result.Details = append(result.Details,
+				fmt.Sprintf("%s: broker lookup failed", ev.ClientOrderID))
+			continue
+		}
+		result.Checked++
+		if current.Status == ev.Status {
+			result.Matched++
+			continue
+		}
+		result.Mismatched++
+		result.Details = append(result.Details,
+			fmt.Sprintf("%s: ledger=%s broker=%s", ev.ClientOrderID, ev.Status, current.Status))
+		h.appendOrderEvent(ctx, persistence.OrderLedgerEvent{
+			ClientOrderID: ev.ClientOrderID,
+			EventType:     persistence.OrderLedgerEventReconciled,
+			DecisionID:    ev.DecisionID,
+			Symbol:        ev.Symbol,
+			Direction:     ev.Direction,
+			OrderType:     ev.OrderType,
+			Quantity:      ev.Quantity,
+			Price:         ev.Price,
+			Status:        current.Status,
+			Message:       fmt.Sprintf("ledger=%s broker=%s", ev.Status, current.Status),
+			Source:        persistence.OrderLedgerSourceReconcile,
+		})
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 func (h *ExecutionHandler) listOrders(c *gin.Context) {
@@ -773,6 +939,22 @@ func (h *ExecutionHandler) emergencyFlattenHandler(c *gin.Context) {
 		CompletedAt: result.CompletedAt,
 		Reason:      result.Reason,
 		LatencyMS:   result.CompletedAt.Sub(result.StartedAt).Milliseconds(),
+	}
+	// F9：清仓卖出的每一单同样进账本——否则「紧急清仓」是唯一绕开账本的
+	// 下单路径，对账时这些持仓变动查不到来源。
+	for _, sold := range result.Sold {
+		h.appendOrderEvent(ctx, persistence.OrderLedgerEvent{
+			ClientOrderID: sold.OrderID,
+			EventType:     persistence.OrderLedgerEventEmergencyFlatten,
+			Symbol:        sold.Symbol,
+			Direction:     "sell",
+			Quantity:      sold.Quantity,
+			Price:         sold.FillPrice,
+			Status:        "filled",
+			Message:       result.Reason,
+			Source:        persistence.OrderLedgerSourceEmergencyFlatten,
+			AsOf:          sold.SubmittedAt,
+		})
 	}
 	// F9：紧急清仓「部分未成交」不是成功。用 409 明确告诉调用方（与 200 的
 	// 「全部清掉」可区分），响应体仍带完整已卖/未卖清单与原因。

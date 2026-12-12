@@ -20,6 +20,7 @@ import (
 	"tellurion/pkg/domain"
 	"tellurion/pkg/observability"
 	"tellurion/pkg/risk"
+	"tellurion/pkg/storage"
 	"tellurion/pkg/strategy"
 	"tellurion/pkg/trading/reconciliation"
 	// 注册内置表达式策略 expression_template。agent 侧 HTTP 化后无法再在
@@ -743,6 +744,9 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 	NewExecutionHandler(deps.ExecutionTrader, deps.Logger, deps.EmergencyToken,
 		WithExecutionAuth(deps.AuthSvc), WithExecutionRiskGate(deps.RiskGate),
 		WithExecutionReferenceQuote(deps.QuoteReader),
+		// F9：订单账本落在 core 自有库（quant.order_ledger），与 broker 快照
+		// 独立对账；写失败只记日志，不阻塞下单。
+		WithExecutionLedger(storage.NewPostgresOrderLedger(deps.Store)),
 		WithExecutionOrderChain(orderChain)).RegisterRoutes(router)
 
 	// P2-4 (ODR-028): investor suitability (compliance) endpoints.

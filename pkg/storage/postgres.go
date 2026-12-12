@@ -760,6 +760,11 @@ func allMigrationStatements() []string {
 	// event_run_id 需要一个真实落库的坐标；本表只存坐标与指标摘要。
 	// 幂等口径与 run_provenance 一致（同 run_id 换输入身份即拒）。
 	migrations = append(migrations, ReferenceRunSchemaDDL...)
+	// Migration 086（F9 / ODR-078 D8）：quant.order_ledger —— 订单账本。
+	// 只追加（每次下单 / 恢复 / 紧急清仓 / 对账观测一条 INSERT），主键自增；
+	// 读面按 client_order_id 取最新一条。写入/读取经 pkg/storage/order_ledger.go
+	// 的 PostgresOrderLedger，端口在 pkg/persistence/order_ledger.go。
+	migrations = append(migrations, OrderLedgerSchemaDDL...)
 	return migrations
 }
 
