@@ -23,7 +23,7 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 | B3 | data | `a92023e` | 15m 聚合对缺 `VisibleAt` 的输入 fail-closed（`ErrVisibleAtMissing`）；bucket 可见时间取 `max(派生, 桶内最新输入)`；「先聚合后过滤」纪律保留 |
 | B4 | core | `2bc83ab` | 删除无生产调用方且语义与 tracker 相反的 `settlement.RollOver` 与三条用例，包注释登记退役原因；`t1_test.go` 按 tracker 口径演算并加 150+500=650 断言 |
 | C1 | orchestration | `64f1ace` | `parseOutcome` 接受 202 + `job_id`（裁决：不轮询，`completed` = 已受理，`core_run_id` 指向 job）；`skillSubmitTimeout = 2m` 覆盖 `DefaultTimeout`；技能夹具补 `universe` |
-| C2 | agent | `7bbf7fc` | 跨仓守卫改「活 core → 仓内快照 → `t.Fatalf`」，新增 `tools/core_snapshot`（`-check` 不一致 exit 1）与 `cross-repo-guards` CI job（出现 `--- SKIP` 即红）；快照 22 张表 / openapi 7603 行 |
+| C2 | agent | `7bbf7fc`；快照伪名修正 `a534530` | 跨仓守卫改「活 core → 仓内快照 → `t.Fatalf`」，新增 `tools/core_snapshot`（`-check` 不一致 exit 1）与 `cross-repo-guards` CI job（出现 `--- SKIP` 即红）；快照 21 张表（动态建表语句的 `IF` 不再被当成表名）/ openapi 7603 行 |
 | C3 | risk `004486c`；broker `e224cf6`；orchestration `ac56c5c`；data `6f00be1` | 同左 | `PutBreaker` 首写/重放/冲突/空 reason/8 并发恰 1 created；PgStore 接入网关 `PlaceOrder` 生命周期（重启重放、同 ID 改载荷 409、SaveAck 故障 unknown 且占位保持、拒单跨实例恢复）；技能任务非 owner 在有效租约与过期租约下均 `ErrLeaseLost`；证据 PG 腿自建 `ingest.raw` |
 | C4 | kit `f0736ab`；strategy `a1a901c` | 同左 | kit 新增 `integration` CI job（postgres:16 + redis:7，`--- SKIP` 即红）；strategy 真 TinyGo 腿改 `tinygo-nightly.yml`（cron + 手动，SKIP 即红） |
 | D1 | core | `e1d1bea` | 生产 router 真库闸门腿：viewer POST `/api/ingest/raw` 403、trader 410 含哨兵、无能力服务令牌 403 `analysis plane denied`、第二态 POST 503 且 `/metrics` 200 |
