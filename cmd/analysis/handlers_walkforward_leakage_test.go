@@ -320,6 +320,86 @@ func TestAD3_AD4_AD5_WalkForwardTriState(t *testing.T) {
 	})
 }
 
+// TestF3_WFAWireContract 是 F3 的消费者判据：页面表单值必须等于后端实际窗口。
+//
+// 审计 §3.3 的断点不是「测试没发对象」，而是「发了对象但键名不匹配、后端静默
+// 回落默认值」。所以这条用例不看源码里有没有 tag，而是拿一份**与页面同形**的
+// snake_case 请求打到生产 router，断言响应里的折数与窗口跨度就是表单值。
+func TestF3_WFAWireContract(t *testing.T) {
+	days := leakageTestDays(400)
+
+	t.Run("snake_case 表单值 = 响应窗口", func(t *testing.T) {
+		h := newLeakageRouter(t, days)
+		form := map[string]any{"train_days": 40, "test_days": 20, "step_days": 20}
+		w := h.post(t, leakageBody(t, func(m map[string]any) {
+			// 页面不填 min_train_days：省略，由引擎按 train/2 取。
+			m["walk_forward_params"] = form
+		}))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		var got leakageReport
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		require.NotEmpty(t, got.Windows, "40/20/20 在 400 个交易日上必须切出窗口")
+
+		assert.Equal(t, 35, spanDays(t, got.Windows[0].TrainStart, got.Windows[0].TrainEnd),
+			"train_days=40 生效（报告段已扣 purge 5）")
+		assert.Equal(t, 20, spanDays(t, got.Windows[0].TestStart, got.Windows[0].TestEnd),
+			"test_days=20 生效")
+
+		want, err := walkforward.LockTestWindows(days, domain.WalkForwardParams{
+			TrainDays: ptrInt(40), TestDays: ptrInt(20), StepDays: ptrInt(20),
+		}, leakageTestGap())
+		require.NoError(t, err)
+		assert.Equal(t, len(want.Folds), len(got.Windows),
+			"折数必须与同一份日历/参数算出的窗口计划一致（不是默认 250/60/60 的折数）")
+	})
+
+	t.Run("大驼峰/未知键 ⇒ 400 而不是静默回落默认值", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			mutate func(m map[string]any)
+		}{
+			{"walk_forward_params 里的大驼峰", func(m map[string]any) {
+				m["walk_forward_params"] = map[string]any{
+					"TrainDays": 40, "TestDays": 20, "StepDays": 20,
+				}
+			}},
+			{"顶层未知键", func(m map[string]any) { m["trainDays"] = 40 }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				h := newLeakageRouter(t, days)
+				w := h.post(t, leakageBody(t, tc.mutate))
+				require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+				assert.Contains(t, w.Body.String(), "unknown field",
+					"错误必须说明是未知字段，而不是跑出一份默认窗口的报告")
+				assert.Zero(t, h.runner.callCount(), "被拒的请求不得开跑任何窗口")
+			})
+		}
+	})
+
+	t.Run("min_train_days 三态", func(t *testing.T) {
+		// 省略：合法，按 train/2。
+		h := newLeakageRouter(t, days)
+		w := h.post(t, leakageBody(t, func(m map[string]any) {
+			m["walk_forward_params"] = map[string]any{"train_days": 60, "test_days": 20, "step_days": 20}
+		}))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+		// 显式 0 / 负数：非法。
+		for _, v := range []int{0, -1} {
+			h := newLeakageRouter(t, days)
+			value := v
+			w := h.post(t, leakageBody(t, func(m map[string]any) {
+				m["walk_forward_params"] = map[string]any{
+					"train_days": 60, "test_days": 20, "step_days": 20, "min_train_days": value,
+				}
+			}))
+			require.Equal(t, http.StatusBadRequest, w.Code, "min_train_days=%d 应被拒", value)
+			assert.Contains(t, w.Body.String(), "min_train_days", "错误必须点名该字段")
+		}
+	})
+}
+
 // TestADV_BandAndLockAreAttested 钉住自证块：成功报告必须写明生效的隔离带与
 // 服务端签发的锁，且 digest 与「同一份日历 + 同一参数」独立算出的锁一致。
 func TestADV_BandAndLockAreAttested(t *testing.T) {

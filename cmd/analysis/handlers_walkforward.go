@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -82,8 +83,36 @@ func (p walkForwardRequestPayload) engineRequest() backtest.WalkForwardRequest {
 	}
 }
 
-// walkForwardWriteBudget 是 WFA 同步响应的写截止预算。
+// bindStrictWalkForwardJSON 严格解码 WFA 请求：未知字段一律 400。
 //
+// 为什么不用 `c.ShouldBindJSON`：gin 默认 decoder 不启用 DisallowUnknownFields，
+// 而 encoding/json 对 `TrainDays`（Go 字段名形状）不会匹配 `train_days` tag ——
+// 整段被静默丢弃、按 250/60/60 跑。这正是审计 §3.3 复现的断点：用户在页面上
+// 改了窗口，后端却在跑默认值。严格模式把「拼错」变成可诊断的 400。
+//
+// 必填字段仍按原 `binding:"required"` 的口径手工校验：严格解码只替换解码器，
+// 不改变校验语义。
+func bindStrictWalkForwardJSON(c *gin.Context, payload *walkForwardRequestPayload) error {
+	dec := json.NewDecoder(c.Request.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(payload); err != nil {
+		return err
+	}
+	// 与 binding:"required" 同口径：空字符串 / 空数组都算缺失。
+	switch {
+	case strings.TrimSpace(payload.Strategy) == "":
+		return fmt.Errorf("strategy is required")
+	case len(payload.StockPool) == 0:
+		return fmt.Errorf("stock_pool is required")
+	case strings.TrimSpace(payload.StartDate) == "":
+		return fmt.Errorf("start_date is required")
+	case strings.TrimSpace(payload.EndDate) == "":
+		return fmt.Errorf("end_date is required")
+	}
+	return nil
+}
+
+// walkForwardWriteBudget 是 WFA 同步响应的写截止预算。//
 // 服务级 `WriteTimeout=60s` 是绝对截止，而 WFA 的时长随「折数 × 窗口」增长；
 // 预算与同步回测同一量级（一次 WFA 最多几十次回测），只对**本端点**延长，
 // 不改 `pkg/bootstrap/server.go` 的全局值。
@@ -97,7 +126,11 @@ func runWalkForwardHandler(
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var payload walkForwardRequestPayload
-		if err := c.ShouldBindJSON(&payload); err != nil {
+		// F3：未知字段 fail-closed。普通 ShouldBindJSON 对「键拼错」只做静默丢弃
+		// （`TrainDays` 既不是 `TrainDays` 也不匹配 `train_days` 时会整段忽略），
+		// 用户看到的窗口与实际执行的不同却没有任何报错。严格解码把这类拼写
+		// 不匹配变成 400，而不是回落默认值。
+		if err := bindStrictWalkForwardJSON(c, &payload); err != nil {
 			httpserver.Wrap(c, http.StatusBadRequest, err, "invalid request: ")
 			return
 		}

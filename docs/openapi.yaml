@@ -6451,21 +6451,23 @@ components:
         walk_forward_params:
           type: object
           description: >-
-            切窗参数（交易日粒度）。字段名就是线上口径（snake_case）：服务端按
-            此名字绑定，改成 camelCase 会被静默忽略并按默认值跑。
+            切窗参数（交易日粒度）。**未知字段一律 400**（严格解码）：键名必须
+            与下面的 snake_case 完全一致，拼错不会被静默忽略。
           properties:
             train_days:
               type: integer
-              default: 250
+              description: 省略 = 250；显式 0 / 负数 400。
             test_days:
               type: integer
-              default: 60
+              description: 省略 = 60；显式 0 / 负数 400。
             step_days:
               type: integer
-              default: 60
+              description: 省略 = 60；显式 0 / 负数 400。
             min_train_days:
               type: integer
-              description: 缺省（或 <=0）= train_days / 2。
+              description: >-
+                省略 = 引擎按 train_days / 2 取；显式 0 / 负数非法（400）。
+                「0 = 由后端取 train/2」的旧口径已废止。
         purge_embargo:
           $ref: '#/components/schemas/PurgeEmbargoSpec'
         test_window_lock:
