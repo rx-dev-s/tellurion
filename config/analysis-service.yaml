@@ -60,10 +60,15 @@ auth:
   access_token_ttl: 15m
   refresh_token_ttl: 168h      # 7d
 
-# 网关限流（每 ClientIP / 每分钟窗口）。env 覆盖：RATE_LIMIT_PER_MINUTE
+# 网关限流（每分桶 / 每分钟窗口）。分桶键：已认证身份优先（用户名 / 服务
+# subject），未认证退回 ClientIP。env 覆盖：RATE_LIMIT_PER_MINUTE
 # （viper AutomaticEnv）；e2e/压测调高、事故响应调低（ODR-013 模式）。
+#
+# ODR-079 F1：缺省从 100 提到 600 —— 100/分钟会被一次正常 SPA 导航（多路由 +
+# 轮询）耗尽，UI 随即整站降级成「连不上后端服务」。600 仍是真实限额；e2e 若
+# 仍不够，按既有姿势用命令行 RATE_LIMIT_PER_MINUTE=100000 覆盖。
 rate_limit:
-  per_minute: 100
+  per_minute: 600
 
 # 数据库。密码**只能**从 env 注入（DATABASE_PASSWORD）。
 #

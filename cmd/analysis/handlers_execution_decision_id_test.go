@@ -2,6 +2,10 @@ package main
 
 // V3 M1 T5 的 HTTP 腿：手工单（`POST /api/execution/orders`）的 `decision_id` 必填。
 //
+// F2（ODR-079）：这里的判据就是 F2 的机械验收依据——无 decision_id 的手工单必须
+// 回**结构化、UI 可渲染**的 400（`code`+`field`+`error`/`message`），而不是让 UI
+// 只能显示「请求失败」。语义裁决为「保持强制决策身份」：本入口不生成、不派生。
+//
 // 为什么这条必须存在：`risk.CheckOrder` 对空 `decision_id` 一律拒绝（fail-closed
 // 不变量），但那道拒绝的文案是「决策缺失」——调用方读到它只会以为风控在拦单，
 // 而真正的问题是**请求漏了一个必填字段**。手工单入口必须在请求层就说清楚，

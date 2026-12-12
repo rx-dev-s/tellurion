@@ -439,11 +439,18 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	if strings.TrimSpace(req.DecisionID) == "" {
 		h.logger.Warn().Str("symbol", req.Symbol).
 			Msg("manual order rejected: decision_id missing — 手工单必须引用一条已存在的决策")
+		// F2（ODR-079）：无决策的手工单回**结构化**结论，UI 可原样渲染——
+		// `error`/`message` 是同一句人读文案（前端 apiMessage 读 `error`，其余
+		// 客户端读 `message`），`code`+`field` 供前端定位到具体输入框并给出
+		// 修复提示，而不是只弹一句「请求失败」。语义仍为「必填」：本入口不生成、
+		// 不派生决策身份（见上方 createOrder 注释），故这里**不**放行。
+		const decisionIDRequiredMsg = "decision_id is required: 手工单必须引用一条已存在的决策（空串会让订单→决策的身份链断裂，fail-closed 失效）"
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error":  "decision_id is required: 手工单必须引用一条已存在的决策（空串会让订单→决策的身份链断裂，fail-closed 失效）",
-			"status": "invalid_request",
-			"code":   errCodeDecisionIDRequired,
-			"field":  "decision_id",
+			"error":   decisionIDRequiredMsg,
+			"message": decisionIDRequiredMsg,
+			"status":  "invalid_request",
+			"code":    errCodeDecisionIDRequired,
+			"field":   "decision_id",
 		})
 		return
 	}

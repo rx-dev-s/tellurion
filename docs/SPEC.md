@@ -2878,8 +2878,12 @@ GET  /account                        - legacy alias
 >
 > **`decision_id` 必填（V3 M1 §5.3，2026-12-07）**：手工单请求必须携带 `decision_id`
 > （32 位小写 hex，由产出 `RebalanceDecision` 的那一处生成一次）。缺失/空白 ⇒ `400`，
-> body 含 `{"status":"invalid_request","code":"decision_id_required","field":"decision_id","error":"..."}`
+> body 含 `{"status":"invalid_request","code":"decision_id_required","field":"decision_id","error":"...","message":"..."}`
 > —— 这是**请求不合法**，与上面的 `422 risk_rejected`（订单被风控拒绝）不是一回事。
+> F2（ODR-079）：这条 `400` 的语义裁决为「**保持强制决策身份**」——`code`+`field` 供
+> 前端定位输入框并给出修复提示，`error`/`message` 是同一句人读文案（SPA 读 `error`，
+> 其余客户端可读 `message`），UI 不再只能显示「请求失败」。`decision_id` 由 UI 的
+> 手工单表单采集，服务端仍不放行无决策单。
 > 服务端**不生成、不派生**该值（uuid / 时间戳 / 订单号顶替都不允许）：伪造的 id 指向
 > 一条不存在的决策，比空串更坏（它能骗过所有「非空」校验）。
 > `risk.CheckOrder` 入口另有一道 fail-closed 拒绝（`Reason=decision_id_missing`），
@@ -4291,7 +4295,7 @@ agent 仓时，还会比它的 `database.*` 与 compose 的 `ai-service` env。
 |---|---|---|
 | `server` | `host` / `port` / `gin_mode` / `cors.allowed_origins` | `internal/httpserver` |
 | `auth` | `jwt_secret`（env `JWT_SECRET` 或 `AUTH_JWT_SECRET`）/ `allow_insecure`（env `AUTH_INSECURE`）/ `insecure_exposure`（env `AUTH_INSECURE_EXPOSURE`，只认 `loopback-published`）/ `issuer` / `access_token_ttl` / `refresh_token_ttl` | `pkg/bootstrap.InitAuth` → `DecideAuthStartup`（P0-4 三态启动裁决）+ `pkg/auth`（Middleware / RequireRole 执行 401 / 403 / `503 auth_unavailable`）+ `pkg/authz`（写面策略表） |
-| `rate_limit` | `per_minute`（env `RATE_LIMIT_PER_MINUTE`） | 网关限流中间件 |
+| `rate_limit` | `per_minute`（env `RATE_LIMIT_PER_MINUTE`，缺省 600） | 网关限流中间件（ODR-079 F1）：**每分桶**固定窗口每分钟；分桶键 = 已认证身份（用户名 / 服务 subject），未认证退回 ClientIP；限流挂在鉴权之后，公开路径（登录 / 刷新 / 探针）仍按 IP 分桶。启动日志 `gateway rate limit configured` 暴露当前限额 |
 | `database` | `url`（整串 DSN 覆盖点）/ `host` / `port` / `user` / `password` / `database` / `sslmode` | `pkg/storage.BuildDSN` |
 | ~~`redis`~~ | ~~`url`~~ | **已于 2026-11-12 移除**（`CORE-REDIS-EXIT`）：三处死代码、`go-redis` 依赖、`redis.url` 配置段、k8s 清单与 `wait-for-deps.sh` 等待段同批删除，本仓无缓存层 |
 | `data_service` | `url` / `token` | 服务间 HTTP 调用（`pkg/bootstrap` 启动期要求绝对 URL） |

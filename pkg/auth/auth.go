@@ -36,6 +36,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -486,6 +487,38 @@ func (s *Service) IssueTokens(u *User) (access, refresh string, err error) {
 		return "", "", err
 	}
 	return access, refresh, nil
+}
+
+// IssueServiceToken mints a long-lived access token for a service principal.
+//
+// 用途（ODR-079 F8）：JWT 全闸部署下，core 反向调用下游（如 agent 的
+// `/api/explore/review/pending`）时必须在 `Authorization` 里带一个可被同一
+// 部署校验通过的身份。subject 由调用方给（约定 `service:<repo>`），role 传
+// `service`（`RoleService`）；下游用同一份 JWT_SECRET 校验，kit 的中间件对
+// 非数字 sub 的服务令牌免掉「必须是 int64 用户 id」的检查（裁-17）。
+//
+// 只签 access 半枚：服务令牌没有 refresh 轮换。轮换/分发由部署方负责，本方法
+// 不落库、不留吊销表，与 tellurion-kit 的 IssueServiceToken 同口径。
+func (s *Service) IssueServiceToken(subject, role string, ttl time.Duration) (string, error) {
+	if !s.Enabled() {
+		return "", errors.New("auth: cannot issue service token: JWT secret not configured")
+	}
+	if strings.TrimSpace(subject) == "" || strings.TrimSpace(role) == "" || ttl <= 0 {
+		return "", errors.New("auth: service token requires non-empty subject/role and positive ttl")
+	}
+	now := time.Now().UTC()
+	claims := Claims{
+		Username: subject,
+		Role:     role,
+		Kind:     "access",
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   subject,
+			Issuer:    s.cfg.Issuer,
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		},
+	}
+	return s.mint(claims)
 }
 
 // Refresh validates a refresh token and mints a new access token (and rotates

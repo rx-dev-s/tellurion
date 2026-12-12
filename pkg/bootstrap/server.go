@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -27,19 +28,30 @@ type RateLimiter struct {
 	visitors map[string]*visitorInfo
 	rate     int
 	window   time.Duration
+	// now 便于测试把时间钉死（固定窗口的重置行为必须可确定性验证）。
+	now func() time.Time
 }
 
+// visitorInfo 是单个分桶的**固定窗口**计数。
+//
+// 旧实现用 lastSeen 当窗口起点，只有在「两次请求间隔 > window」时才清零；
+// 持续轮询 / 导航的客户端间隔永远 < window，于是计数只增不减 —— 额度在第
+// N 次用完后，要整整空转一分钟才恢复。这不是「每分钟 N 次」，而是「一直
+// 用到 N 次、然后闲置一分钟」，正是 ODR-079 F1 里 SPA 全站降级成「连不上
+// 后端服务」的机理。现在改为窗口按 `windowStart` 滚动：跨过窗口就重新计数。
 type visitorInfo struct {
-	count    int
-	lastSeen time.Time
+	count       int
+	windowStart time.Time
 }
 
-// NewRateLimiter 构造 per-ClientIP 滑动窗口限流器。
+// NewRateLimiter 构造限流器。分桶键由 Middleware 决定（已认证身份优先，
+// 未认证退回 ClientIP），所以这里只关心「每个桶每分钟多少次」。
 func NewRateLimiter(rate int, window time.Duration) *RateLimiter {
 	rl := &RateLimiter{
 		visitors: make(map[string]*visitorInfo),
 		rate:     rate,
 		window:   window,
+		now:      time.Now,
 	}
 	go rl.cleanup()
 	return rl
@@ -98,8 +110,7 @@ func (rl *RateLimiter) Middleware() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		ip := c.ClientIP()
-		if !rl.allow(ip) {
+		if !rl.allow(rateLimitKey(c)) {
 			httpserver.Fail(c, http.StatusTooManyRequests, "rate limit exceeded")
 			c.Abort()
 			return
@@ -108,18 +119,31 @@ func (rl *RateLimiter) Middleware() gin.HandlerFunc {
 	}
 }
 
-func (rl *RateLimiter) allow(ip string) bool {
+// rateLimitKey 决定限流分桶：已认证请求按身份（用户名 / 服务 subject）分桶，
+// 未认证（登录、刷新、探针等公开路径）退回 ClientIP。
+//
+// 为什么按身份而不是永远按 ClientIP：网关在反向代理后面时所有用户共享一个
+// 代理 IP，一个用户翻页就会挤掉其他人；按身份分桶让每个账户各自持有一份
+// 额度（与 tellurion-analytics 的 principal 分桶同口径）。这**不改变**每个
+// 桶的额度语义，只改变「谁和谁共用一个桶」。
+func rateLimitKey(c *gin.Context) string {
+	if u := strings.TrimSpace(c.GetString(auth.CtxUsername)); u != "" {
+		return "user:" + u
+	}
+	return "ip:" + c.ClientIP()
+}
+
+func (rl *RateLimiter) allow(key string) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	v, exists := rl.visitors[ip]
-	now := time.Now()
-	if !exists || now.Sub(v.lastSeen) > rl.window {
-		rl.visitors[ip] = &visitorInfo{count: 1, lastSeen: now}
+	now := rl.now()
+	v, exists := rl.visitors[key]
+	if !exists || !now.Before(v.windowStart.Add(rl.window)) {
+		rl.visitors[key] = &visitorInfo{count: 1, windowStart: now}
 		return true
 	}
 	v.count++
-	v.lastSeen = now
 	return v.count <= rl.rate
 }
 
@@ -127,10 +151,10 @@ func (rl *RateLimiter) cleanup() {
 	for {
 		time.Sleep(time.Minute)
 		rl.mu.Lock()
-		now := time.Now()
-		for ip, v := range rl.visitors {
-			if now.Sub(v.lastSeen) > rl.window {
-				delete(rl.visitors, ip)
+		now := rl.now()
+		for key, v := range rl.visitors {
+			if !now.Before(v.windowStart.Add(rl.window)) {
+				delete(rl.visitors, key)
 			}
 		}
 		rl.mu.Unlock()
@@ -139,13 +163,18 @@ func (rl *RateLimiter) cleanup() {
 
 // ─── 路由与 HTTP 生命周期（原 setup.go，逐字搬运 + 服务名参数化）──────
 
-// RateLimitPerMinute 返回网关限流值（每 ClientIP 每分钟），来自
-// rate_limit.per_minute，缺省 100。env 可经 RATE_LIMIT_PER_MINUTE 覆盖。
+// RateLimitPerMinute 返回网关限流值（每分桶每分钟），来自
+// rate_limit.per_minute，缺省 600。env 可经 RATE_LIMIT_PER_MINUTE 覆盖。
+//
+// 缺省从 100 提到 600 是 ODR-079 F1 的裁决：100/分钟会被一次正常 SPA 导航
+// （多路由 + 轮询）耗尽，UI 随即整站降级成「连不上后端服务」。600 仍是**真实
+// 限额**——不是「关掉限流」；e2e 若仍不够，按既有姿势用命令行
+// `RATE_LIMIT_PER_MINUTE=100000` 覆盖，而不是再调高默认值。
 func RateLimitPerMinute(v *viper.Viper) int {
 	if n := v.GetInt("rate_limit.per_minute"); n > 0 {
 		return n
 	}
-	return 100
+	return 600
 }
 
 // ApplyGinMode 按 server.gin_mode 设置 gin 进程级运行模式。
@@ -164,8 +193,8 @@ func ApplyGinMode(v *viper.Viper, logger zerolog.Logger) {
 	}
 }
 
-// BuildRouter 创建 gin router：recovery、CORS、限流、请求日志、
-// 鉴权中间件（启用时）。
+// BuildRouter 创建 gin router：recovery、CORS、请求日志、鉴权中间件（启用时）、
+// 限流（挂鉴权之后，以便按已认证身份分桶 —— ODR-079 F1）。
 //
 // gin 的运行模式刻意不在这里设。它是进程级全局，由启动期的 ApplyGinMode
 // 恰好设一次（AUD-29）；测试会直接调 BuildRouter，在这里改全局会与并行
@@ -176,7 +205,6 @@ func BuildRouter(authSvc *auth.Service, v *viper.Viper, logger zerolog.Logger) *
 	// P0-4: CORS 按白名单回显，白名单来自 server.cors.allowed_origins。
 	// 未配置 = 不回显任何 ACAO（fail closed），不再是硬编码的 `*`。
 	router.Use(httpserver.CORS(httpserver.AllowedOrigins(v)))
-	router.Use(NewRateLimiter(RateLimitPerMinute(v), time.Minute).Middleware())
 	router.Use(RequestLogger(logger))
 	// P1-2: JWT auth middleware + audit log middleware. Both run before route
 	// registration so the handlers can rely on the context values being set.
@@ -203,6 +231,16 @@ func BuildRouter(authSvc *auth.Service, v *viper.Viper, logger zerolog.Logger) *
 			router.Use(loopbackOnly())
 		}
 	}
+	// 限流必须**在鉴权之后**挂：rateLimitKey 要读已认证身份做分桶（ODR-079 F1）。
+	// 公开路径（登录 / 刷新 / 探针）此时没有身份，仍按 ClientIP 分桶，口令爆破
+	// 的第一道闸不受影响；被鉴权拒绝（401/403）的请求不消耗任何身份桶的额度。
+	limit := RateLimitPerMinute(v)
+	router.Use(NewRateLimiter(limit, time.Minute).Middleware())
+	// 可观测：把当前限额写进启动日志，避免「配置了却不知道生效成多少」。
+	logger.Info().
+		Int("rate_limit_per_minute", limit).
+		Str("rate_limit_scope", "authenticated-user-else-client-ip").
+		Msg("gateway rate limit configured")
 	return router
 }
 

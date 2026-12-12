@@ -2982,7 +2982,31 @@ paths:
             `decision_id` also lands here with `code=decision_id_required`
             (request-invalid, not a risk rejection — do not retry with other
             order parameters, supply the decision reference).
-          $ref: '#/components/responses/BadRequest'
+            F2 (ODR-079): this branch is a structured, UI-renderable conclusion —
+            `code` + `field` let the client point at the exact input, and
+            `error`/`message` carry the same human text (the SPA reads `error`,
+            other clients may read `message`); the order does **not** reach the
+            broker.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    description: Human-readable reason (display-safe).
+                  message:
+                    type: string
+                    description: Same text as `error`, for clients that read `message`.
+                  status:
+                    type: string
+                    description: '`invalid_request` for a client-side field error.'
+                  code:
+                    type: string
+                    description: '`decision_id_required` when `decision_id` is missing/blank.'
+                  field:
+                    type: string
+                    description: '`decision_id` — the field the client must supply.'
         '401':
           description: Missing or invalid access token
         '403':
@@ -4580,6 +4604,13 @@ paths:
 
         Upstream contract (owned by `ai-service`): `GET /api/explore/review/pending`
         → `200 {"pending": <int>, "as_of": "<RFC3339>"}`.
+
+        F8 (ODR-079): under a full-JWT deployment core mints a short-lived
+        `service:analysis` (role=service) access token with the shared
+        `JWT_SECRET` and sends it as `Authorization: Bearer …` on the upstream
+        call; without it the agent's global auth middleware answered `401` and
+        this source was permanently `unavailable`. In open-access deployments
+        no header is sent.
       operationId: getReviewPending
       responses:
         '200':

@@ -34,6 +34,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
+
+	"tellurion/pkg/auth"
 )
 
 const (
@@ -53,9 +55,12 @@ type reviewPendingSource interface {
 type aiReviewPendingSource struct {
 	baseURL string
 	client  *http.Client
+	// token 在 JWT 全闸部署下为每次调用现签一枚服务令牌（ODR-079 F8）。
+	// nil / 返回空串表示本部署没有鉴权（open access），不带 Authorization。
+	token func() (string, error)
 }
 
-func newAIReviewPendingSource(baseURL string) *aiReviewPendingSource {
+func newAIReviewPendingSource(baseURL string, token func() (string, error)) *aiReviewPendingSource {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
 		return nil
@@ -63,6 +68,7 @@ func newAIReviewPendingSource(baseURL string) *aiReviewPendingSource {
 	return &aiReviewPendingSource{
 		baseURL: base,
 		client:  &http.Client{Timeout: reviewPendingTimeout},
+		token:   token,
 	}
 }
 
@@ -82,6 +88,18 @@ func (s *aiReviewPendingSource) Pending(ctx context.Context) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+reviewPendingPath, nil)
 	if err != nil {
 		return 0, fmt.Errorf("build review pending request: %w", err)
+	}
+	// F8：JWT 全闸下 agent 的 /api/explore/review/pending 在全局鉴权之后，
+	// 不带 Authorization 会被 401（缺头），聚合面因此恒 unavailable。这里注入
+	// 服务身份令牌；签不出来就如实报错（不静默退化成「没带头」）。
+	if s.token != nil {
+		tok, err := s.token()
+		if err != nil {
+			return 0, fmt.Errorf("mint internal service token: %w", err)
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -191,12 +209,28 @@ func (h *ReviewPendingHandler) getPending(c *gin.Context) {
 
 // reviewPendingSources 依据配置装配源头集合。当前只有 ai-service 一个源；
 // 未配置时返回空集合（读面照常注册，返回 pending:null）。
-func reviewPendingSources(aiBaseURL string, logger zerolog.Logger) []reviewPendingSource {
-	if src := newAIReviewPendingSource(aiBaseURL); src != nil {
+func reviewPendingSources(aiBaseURL string, token func() (string, error), logger zerolog.Logger) []reviewPendingSource {
+	if src := newAIReviewPendingSource(aiBaseURL, token); src != nil {
 		logger.Info().Str("source", src.Name()).Str("base_url", src.baseURL).
+			Bool("internal_auth", token != nil).
 			Msg("review pending aggregate enabled")
 		return []reviewPendingSource{src}
 	}
 	logger.Warn().Msg("review pending aggregate has no configured source; GET /api/review/pending returns pending=null")
 	return nil
+}
+
+// reviewPendingTokenProvider 为 core→agent 内部调用提供一枚短期服务令牌。
+//
+// F8（ODR-079）：若本部署没开 JWT（authSvc 为 nil 或未启用），返回 nil —— 此时
+// agent 也是 open access，不带 Authorization 即可。JWT 全闸时每次调用现签一枚
+// `service:analysis` / role=service 的 access 令牌（TTL 1h），与下游共享同一
+// JWT_SECRET，因此 agent 的全局鉴权中间件会放行。
+func reviewPendingTokenProvider(svc *auth.Service) func() (string, error) {
+	if svc == nil || !svc.Enabled() {
+		return nil
+	}
+	return func() (string, error) {
+		return svc.IssueServiceToken("service:analysis", string(auth.RoleService), time.Hour)
+	}
 }

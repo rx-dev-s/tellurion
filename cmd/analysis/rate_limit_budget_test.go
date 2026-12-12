@@ -74,18 +74,24 @@ func TestRateLimitPerMinute_IsAFunctionOfViper(t *testing.T) {
 		"没读 viper 的 rate_limit.per_minute —— 配置成了装饰")
 }
 
-// B. shipped 值必须是一个真实的限额，且不许被调高。
+// B. shipped 值必须是一个真实的限额，且等于 ODR-079 F1 的基线。
+//
+// 旧口径（AUD-58）是「不许把默认调高」，怕有人用调高默认来冒充修好 e2e。
+// ODR-079 F1 推翻了这条结论的一半：100/分钟会被一次正常 SPA 导航耗尽，整站
+// 降级成「连不上后端服务」——默认值本身就是缺陷，必须抬到能承载正常导航的
+// 600。反捷径判据仍在：部署面不许硬编码 100000（见
+// TestCompose_DefaultRateLimitIsOverridable），e2e 的高额度只能走命令行覆盖。
 func TestRateLimitPerMinute_ShippedDefaultIsStillARealLimit(t *testing.T) {
 	shipped := shippedRateLimit(t)
 
 	require.Greater(t, shipped, 0,
 		"config/analysis-service.yaml 必须给出一个正的限额（0 或负数等于关掉限流）")
 
-	// 上界不是审美判据，是**反捷径**判据：AUD-58 不能靠「把默认调高」来修。
-	// 真要让整套 e2e 跑得动，走命令行 env 覆盖（`RATE_LIMIT_PER_MINUTE=100000`）。
-	assert.LessOrEqual(t, shipped, 600,
-		"默认限额被调大了 —— 那是把限流从本地开发里静默删掉。"+
-			"抬高额度必须是 e2e 专用命令行 env 覆盖，不是改默认值（AUD-58）")
+	assert.Equal(t, 600, shipped,
+		"ODR-079 F1 的默认限额基线是 600；改它必须同批改本测试与 docker-compose.yml")
+	// 上界仍要有：默认值不是「越大越好」，超过这个量级等于静默删掉限流。
+	assert.LessOrEqual(t, shipped, 6000,
+		"默认限额被调到不合理的高位 —— 抬高额度应是 e2e 专用命令行 env 覆盖，不是改默认值")
 }
 
 // C. shipped 值确实流过 rateLimitPerMinute。
@@ -111,18 +117,18 @@ func TestRateLimitPerMinute_EnvOverrideActuallyTakesEffect(t *testing.T) {
 			"问题会看起来已经处理过，实际仍在 429")
 }
 
-// E. 最后一块：**默认值必须是 100、且必须可被 env 覆盖**。
+// E. 最后一块：**默认值必须是 600、且必须可被 env 覆盖**。
 //
 // 2026-11-11 单一 compose 定案后，e2e 不再有覆盖层文件：高额度改由命令行
 // `RATE_LIMIT_PER_MINUTE=100000 docker compose up ...` 表达。所以这条腿钉两件事：
-//  1. 主文件里的默认值是 `${RATE_LIMIT_PER_MINUTE:-100}`（不是死值）；
+//  1. 主文件里的默认值是 `${RATE_LIMIT_PER_MINUTE:-600}`（不是死值）；
 //  2. 部署面（*.yml / *.yaml）里**不得**再出现把 100000 写死的赋值 ——
 //     一旦硬编码，env 覆盖就会失效而测试仍绿。
 //
 // data-service **有意不接这个旋钮**：2026-11-10（`8fd415d`）起它的镜像由
 // `tellurion-data` 仓发布，限流是数据仓内的固定档（50 rps / 突发 200），**不读**
 // `RATE_LIMIT_PER_MINUTE` —— 补回去只会得到一条看起来可调、实际不生效的配置。
-func TestCompose_DefaultRateLimitIs100AndOverridable(t *testing.T) {
+func TestCompose_DefaultRateLimitIsOverridable(t *testing.T) {
 	composePath := filepath.Join(repoRootForTest(t), "docker-compose.yml")
 
 	raw := viper.New()
@@ -130,9 +136,9 @@ func TestCompose_DefaultRateLimitIs100AndOverridable(t *testing.T) {
 	raw.SetConfigType("yaml")
 	require.NoError(t, raw.ReadInConfig(), "docker-compose.yml 必须存在且可解析")
 
-	assert.Equal(t, "${RATE_LIMIT_PER_MINUTE:-100}",
+	assert.Equal(t, "${RATE_LIMIT_PER_MINUTE:-600}",
 		raw.GetString("services.analysis-service.environment.RATE_LIMIT_PER_MINUTE"),
-		"默认限流必须是可覆盖的 100（`${RATE_LIMIT_PER_MINUTE:-100}`），不能写死")
+		"默认限流必须是可覆盖的 600（`${RATE_LIMIT_PER_MINUTE:-600}`，ODR-079 F1），不能写死")
 
 	assert.False(t, raw.IsSet("services.data-service.environment.RATE_LIMIT_PER_MINUTE"),
 		"data-service 不该接 RATE_LIMIT_PER_MINUTE：它的限流是 tellurion-data 仓内的固定档")

@@ -264,10 +264,11 @@ services:
       RISK_SERVICE_RESOLVE_ENABLED: ${RISK_SERVICE_RESOLVE_ENABLED:-false}
       RISK_SERVICE_RESOLVE_URL: ${RISK_SERVICE_RESOLVE_URL:-http://risk:8089}
       LOGGING_LEVEL: info
-      # AUD-58：见 data-service 里同一行的注释。缺省 100 与
-      # config/analysis-service.yaml 的 rate_limit.per_minute 一致。
+      # AUD-58：见 data-service 里同一行的注释。缺省 600 与
+      # config/analysis-service.yaml 的 rate_limit.per_minute 一致（ODR-079 F1：
+      # 100/分钟会被正常 SPA 导航耗尽，整站降级成「连不上后端服务」）。
       # e2e 用 RATE_LIMIT_PER_MINUTE=100000 在命令行覆盖（原 e2e 覆盖层）。
-      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-100}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-600}
       # ── 执行通道（2026-11-11 接线；broker 已是默认栈成员）──────────────
       # 装配期无条件构造（cmd/analysis/kernel_wiring.go 的 BuildExecutionTrader），
       # 缺任一项都直接拒起：BROKER_URL 必填 → BROKER_CHANNEL 必填 → mock 还要

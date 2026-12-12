@@ -111,7 +111,7 @@ docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
 
 ### 4.4 测试专用开关（起栈命令行给）
 
-- `RATE_LIMIT_PER_MINUTE=100000`：默认 100，UI/综合测试高频打面必 429。**只能放在起栈命令行**（§2 ④）——写进 override 会被 `TestCompose_DefaultRateLimitIs100AndOverridable` 判红：部署面写死高额度会让 env 覆盖变成安慰剂。重启用例若重新 `up`，记得带上这个前缀。
+- `RATE_LIMIT_PER_MINUTE=100000`：默认 600（ODR-079 F1；此前 100 会被正常 UI 导航耗尽）。UI/综合测试高频打面仍可能 429，**只能放在起栈命令行**（§2 ④）——写进 override 会被 `TestCompose_DefaultRateLimitIsOverridable` 判红：部署面写死高额度会让 env 覆盖变成安慰剂。重启用例若重新 `up`，记得带上这个前缀。
 - `TRADING_EMERGENCY_TOKEN=dev-only-emergency-token`：不设时 `POST /api/execution/emergency-flatten` 恒 503（按设计）；该值仅限本机 mock 栈，由覆盖层给。
 
 ### 4.5 E-V44-3 真栈复现：让 `risk_rules_hash` 有内容寻址的指纹

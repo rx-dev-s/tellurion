@@ -127,7 +127,7 @@ func TestAIReviewPendingSource_UpstreamContract(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			src := newAIReviewPendingSource(srv.URL)
+			src := newAIReviewPendingSource(srv.URL, nil)
 			if src == nil {
 				t.Fatal("source 不应为 nil")
 			}
@@ -150,7 +150,53 @@ func TestAIReviewPendingSource_UpstreamContract(t *testing.T) {
 
 // 未配置地址 ⇒ 不构造源（读面照常注册，返回 null）。
 func TestAIReviewPendingSource_EmptyBaseURL(t *testing.T) {
-	if src := newAIReviewPendingSource("  "); src != nil {
+	if src := newAIReviewPendingSource("  ", nil); src != nil {
 		t.Fatalf("空地址应返回 nil，got %+v", src)
+	}
+}
+
+// F8（ODR-079）：core→agent 内部调用在 JWT 全闸下必须注入 Authorization。
+//
+// 上游要求 Bearer 服务令牌：带对于是 200 并返回数字；不带 / 空串 / 签不出
+// 令牌都必须报错（由聚合层转 unavailable），不得静默退化成「没带头」。
+func TestAIReviewPendingSource_F8_InjectsInternalServiceToken(t *testing.T) {
+	const wantToken = "service-token-abc"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer "+wantToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"missing Authorization header"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"pending":5,"as_of":"2026-12-13T00:00:00Z"}`))
+	}))
+	defer upstream.Close()
+
+	// 带令牌：200 → 数字。
+	src := newAIReviewPendingSource(upstream.URL, func() (string, error) { return wantToken, nil })
+	n, err := src.Pending(context.Background())
+	if err != nil {
+		t.Fatalf("F8：带服务令牌应成功，got err=%v", err)
+	}
+	if n != 5 {
+		t.Fatalf("F8：pending = %d, want 5", n)
+	}
+
+	// 不签令牌（nil provider）：401 → 报错，聚合层会标 unavailable。
+	src = newAIReviewPendingSource(upstream.URL, nil)
+	if _, err := src.Pending(context.Background()); err == nil {
+		t.Fatal("F8：未注入 Authorization 时上游 401 必须报错")
+	}
+
+	// 空令牌不得冒充已注入：等价于没带，仍 401。
+	src = newAIReviewPendingSource(upstream.URL, func() (string, error) { return "", nil })
+	if _, err := src.Pending(context.Background()); err == nil {
+		t.Fatal("F8：空令牌不得通过（不得静默退化成没带头）")
+	}
+
+	// 签不出令牌：如实报错，不吞掉原因。
+	src = newAIReviewPendingSource(upstream.URL, func() (string, error) { return "", errors.New("no secret") })
+	if _, err := src.Pending(context.Background()); err == nil {
+		t.Fatal("F8：签令牌失败必须报错")
 	}
 }
