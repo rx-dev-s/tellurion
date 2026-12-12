@@ -84,9 +84,10 @@ func newTestRiskGate(t *testing.T) risk.RiskEngine {
 // 支持按 ID 回查。SVC-CORE-BROKER-RETIRE 删除了进程内撮合，但 handler
 // 的行为契约仍需单测。
 type fakeExecutionTrader struct {
-	mu     sync.Mutex
-	seq    int
-	orders map[string]*trading.OrderResult
+	mu          sync.Mutex
+	seq         int
+	orders      map[string]*trading.OrderResult
+	cancelCalls int
 }
 
 func newFakeExecutionTrader() *fakeExecutionTrader {
@@ -114,10 +115,17 @@ func (f *fakeExecutionTrader) SubmitOrder(_ context.Context, symbol string, dir 
 func (f *fakeExecutionTrader) CancelOrder(_ context.Context, orderID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.cancelCalls++
 	if _, ok := f.orders[orderID]; !ok {
 		return fmt.Errorf("order %s not found", orderID)
 	}
 	return nil
+}
+
+func (f *fakeExecutionTrader) cancels() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cancelCalls
 }
 
 func (f *fakeExecutionTrader) GetOrder(_ context.Context, orderID string) (*trading.OrderResult, error) {
@@ -347,23 +355,98 @@ func TestExecutionHandler_RejectsZeroQuantity(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+// TestExecutionHandler_ListOrders_EmptyAndNonEmpty：D4（2026-12-12）把它从
+// 「只测空列表」补成真正的写后读回：
+//
+//	创建 → 列表非空且字段对得上 → GET 单品 → 撤单（trader 恰好被调用一次）
+//	→ 列表 / GET 都反映 cancelled。
+//
+// 原用例名字里有 NonEmpty，实际只断言了空列表的 count=0——即使 listOrders
+// 永远返回空、cancelOrder 从不调 trader，它也会绿。
 func TestExecutionHandler_ListOrders_EmptyAndNonEmpty(t *testing.T) {
 	rh := newTestRiskHandler(t)
-	eh := newTestExecutionHandler(t)
+	trader := newFakeExecutionTrader()
+	eh := NewExecutionHandler(trader, zerolog.New(nil), "",
+		WithExecutionRiskGate(newTestRiskGate(t)))
 	router := setupRouter(rh, eh)
 
-	// Empty list
+	list := func() (int, []*trading.OrderResult) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "/api/execution/orders", nil)
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+		var resp struct {
+			Orders []*trading.OrderResult `json:"orders"`
+			Count  int                    `json:"count"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		return resp.Count, resp.Orders
+	}
+
+	// ① 空列表。
+	count, orders := list()
+	require.Equal(t, 0, count)
+	require.Empty(t, orders)
+
+	// ② 创建一单（decision_id 必填；100 股 × 10 元远低于 10% 单票限额）。
+	b, _ := json.Marshal(map[string]interface{}{
+		"decision_id": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+		"symbol":      "000001.SZ",
+		"side":        "long",
+		"type":        "market",
+		"quantity":    100,
+		"price":       10.0,
+	})
 	w := httptest.NewRecorder()
-	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "/api/execution/orders", nil)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, "/api/execution/orders", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusCreated, w.Code, "body: %s", w.Body.String())
+
+	var created trading.OrderResult
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	require.NotEmpty(t, created.OrderID)
+
+	// ③ 列表必须看得见这一单，且字段与创建回执一致。
+	count, orders = list()
+	require.Equal(t, 1, count, "创建后列表必须非空")
+	require.Len(t, orders, 1)
+	assert.Equal(t, created.OrderID, orders[0].OrderID)
+	assert.Equal(t, "000001.SZ", orders[0].Symbol)
+	assert.Equal(t, 100.0, orders[0].Quantity)
+	assert.Equal(t, "filled", orders[0].Status)
+
+	// ④ GET 单品：字段完整。
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequestWithContext(context.Background(), http.MethodGet, "/api/execution/orders/"+created.OrderID, nil)
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	var got trading.OrderResult
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, created.OrderID, got.OrderID)
+	assert.Equal(t, "000001.SZ", got.Symbol)
+	assert.Equal(t, 100.0, got.Quantity)
+	assert.Equal(t, 10.0, got.Price)
+
+	// ⑤ 撤单：trader 恰好被调用一次，回执与随后的读回都是 cancelled。
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequestWithContext(context.Background(), http.MethodPost,
+		"/api/execution/orders/"+created.OrderID+"/cancel", nil)
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	assert.Equal(t, 1, trader.cancels(), "撤单必须真的打到 trader")
+
+	_, orders = list()
+	require.Len(t, orders, 1)
+	assert.Equal(t, "cancelled", orders[0].Status, "列表必须反映撤单后的状态")
+
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequestWithContext(context.Background(), http.MethodGet, "/api/execution/orders/"+created.OrderID, nil)
 	router.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
-
-	var resp struct {
-		Orders []*trading.OrderResult `json:"orders"`
-		Count  int                    `json:"count"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, 0, resp.Count)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, "cancelled", got.Status, "GET 必须反映撤单后的状态")
 }
 
 func TestExecutionHandler_LegacyCancelRoute(t *testing.T) {
