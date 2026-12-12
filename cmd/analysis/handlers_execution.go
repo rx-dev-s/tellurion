@@ -161,6 +161,10 @@ type riskChainReport struct {
 type createOrderResponse struct {
 	*trading.OrderResult
 	RiskChain *riskChainReport `json:"risk_chain,omitempty"`
+	// Recovered 表示这笔单**没有**在本次调用里正常受理：提交超时/通道不可用后，
+	// 按同一 client_order_id 查单确认订单已在柜台存在（F9）。调用方据此知道
+	// 「不是新成交、是之前那笔被找回来了」，不得重复下单。
+	Recovered bool `json:"recovered,omitempty"`
 }
 
 // accountFacts 暴露 CheckOrder 的账户事实读取面（权重与参考价的**单一来源**）。
@@ -514,6 +518,22 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 		var appErr *apperrors.AppError
 		if errors.As(err, &appErr) &&
 			(appErr.Code == apperrors.ErrCodeUnavailable || appErr.Code == apperrors.ErrCodeTimeout) {
+			// F9：超时/不可用时结果可能是 unknown（订单也许已到柜台）。只要有
+			// client_order_id，就先按同一键查单——查到就把真实状态返回给调用方，
+			// 而不是回一个「失败」让用户重下一笔（重复下单）。
+			if id := trading.ClientOrderIDFromContext(ctx); id != "" {
+				if recovered, lookupErr := h.trader.GetOrder(ctx, id); lookupErr == nil && recovered != nil {
+					h.rememberOrder(recovered)
+					h.logger.Warn().Str("client_order_id", id).Str("symbol", req.Symbol).
+						Msg("submit timed out/unknown; recovered existing order by client_order_id")
+					c.JSON(http.StatusOK, createOrderResponse{
+						OrderResult: recovered,
+						RiskChain:   chainReport,
+						Recovered:   true,
+					})
+					return
+				}
+			}
 			h.logger.Warn().Err(err).Str("symbol", req.Symbol).Msg("submit order failed: broker unavailable")
 			httpserver.FailCause(c, httpserver.StatusForAppError(err), "broker unavailable", err)
 			return
@@ -526,24 +546,33 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 		return
 	}
 
+	h.rememberOrder(result)
+
+	c.JSON(http.StatusCreated, createOrderResponse{OrderResult: result, RiskChain: chainReport})
+}
+
+// rememberOrder 把订单放进 listOrders/getOrder 的进程内缓存（FIFO 上限）。
+//
+// REV-23(2)：orders 缓存此前只增不消——服务进程存活期内的每一笔订单
+// 永久滞留（每单一个 *trading.OrderResult），是慢速内存泄漏。容量封顶：
+// 超限按插入顺序逐出最旧的一单（FIFO）。这里的缓存只服务 listOrders /
+// getOrder 的只读查询，被逐出的单仍在 trader 侧可查（getOrder 未命中
+// 会回落到 h.trader.GetOrder），丢缓存不丢账。
+func (h *ExecutionHandler) rememberOrder(order *trading.OrderResult) {
+	if order == nil {
+		return
+	}
 	h.mu.Lock()
-	// REV-23(2)：orders 缓存此前只增不消——服务进程存活期内的每一笔订单
-	// 永久滞留（每单一个 *trading.OrderResult），是慢速内存泄漏。容量封顶：
-	// 超限按插入顺序逐出最旧的一单（FIFO）。这里的缓存只服务 listOrders /
-	// getOrder 的只读查询，被逐出的单仍在 trader 侧可查（getOrder 未命中
-	// 会回落到 h.trader.GetOrder），丢缓存不丢账。
-	if _, exists := h.orders[result.OrderID]; !exists {
+	defer h.mu.Unlock()
+	if _, exists := h.orders[order.OrderID]; !exists {
 		for len(h.orders) >= maxCachedOrders && len(h.orderQueue) > 0 {
 			oldest := h.orderQueue[0]
 			h.orderQueue = h.orderQueue[1:]
 			delete(h.orders, oldest)
 		}
-		h.orderQueue = append(h.orderQueue, result.OrderID)
+		h.orderQueue = append(h.orderQueue, order.OrderID)
 	}
-	h.orders[result.OrderID] = result
-	h.mu.Unlock()
-
-	c.JSON(http.StatusCreated, createOrderResponse{OrderResult: result, RiskChain: chainReport})
+	h.orders[order.OrderID] = order
 }
 
 func (h *ExecutionHandler) listOrders(c *gin.Context) {

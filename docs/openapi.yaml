@@ -2953,6 +2953,16 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
+        '200':
+          description: |
+            Submit outcome was unknown (timeout / channel unavailable), and a
+            lookup by the same `client_order_id` found the order at the broker.
+            The body is the *previous* order with `recovered: true` — it is not
+            a new fill; do not submit again based on it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateOrderResponse'
         '201':
           description: |
             Order created.
@@ -7219,8 +7229,11 @@ components:
 
     CreateOrderResponse:
       description: |
-        `POST /api/execution/orders` 的 201 响应：订单结果 + 闸门链结论。
+        `POST /api/execution/orders` 的响应：订单结果 + 闸门链结论。
 
+        正常受理是 **201**。若提交经历超时/通道不可用（结果 unknown），core 会按
+        同一 `client_order_id` 查单；查到则返回 **200** 且 `recovered: true`——
+        这是**此前那笔旧单**，不是本次新成交，调用方不得据此再下单。
         `risk_chain` 与逐门明细并列给出，不许只给明细——六道门全部未评估时，
         单看六个字段读起来仍然像「过了」。服务端未接线闸门链时该字段缺席
         （那时无法判断订单是否经风控裁决，客户端不得把缺席读成通过）。
@@ -7230,6 +7243,11 @@ components:
           properties:
             risk_chain:
               $ref: '#/components/schemas/RiskChainReport'
+            recovered:
+              type: boolean
+              description: >-
+                提交超时/不可用后按 `client_order_id` 查单命中的旧单（200 响应）。
+                缺省/`false` = 本次正常受理。
 
     RiskChainReport:
       description: |
