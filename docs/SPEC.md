@@ -3537,7 +3537,7 @@ POST /api/paper/run-day
 200  = contracts RunRecord 字段 + "metrics" 对象（停止条件的唯一输入）
 ```
 
-**探针**：`GET /healthz`（进程活着）/ `GET /readyz`（库能连 + `quant.paper_equity` 随启动迁移建到位）。
+**探针**：`GET /healthz`（进程活着；响应含构建注入的 `commit`，供 e2e `E2E_REQUIRE_STACK=1` 核验栈由当前提交构建，D5 2026-12-12）/ `GET /readyz`（库能连 + `quant.paper_equity` 随启动迁移建到位）。
 
 **v1 执行语义（诚实、有界）**：
 

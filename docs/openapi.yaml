@@ -5886,6 +5886,13 @@ components:
         service:
           type: string
           example: analysis-service
+        commit:
+          type: string
+          description: |
+            Build-injected git commit (`-X main.Commit=<sha>`); `unknown` when
+            the binary was built without ldflags. Added for E2E
+            `E2E_REQUIRE_STACK=1` verification (D5, 2026-12-12).
+          example: 2bc83ab
         timestamp:
           type: string
           format: date-time

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,17 @@ var (
 	baseURL        = envOr("E2E_BASE_URL", "http://localhost:8085")
 	dataServiceURL = envOr("E2E_DATA_SERVICE_URL", "http://localhost:8081")
 )
+
+// skipOrFail 是「未验证」的统一出口（D5，2026-12-12）：REQUIRE_STACK=1 时
+// 环境前置缺失不再允许静默 skip——「要求栈」的调用方拿到 skip 只会误读成通过。
+func skipOrFail(t *testing.T, format string, args ...interface{}) {
+	t.Helper()
+	msg := fmt.Sprintf(format, args...)
+	if os.Getenv("E2E_REQUIRE_STACK") == "1" {
+		t.Fatalf("e2e: FAIL — E2E_REQUIRE_STACK=1，但环境前置不满足：%s", msg)
+	}
+	t.Skipf("未验证：%s", msg)
+}
 
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
@@ -81,8 +93,17 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 //	  也没有首个管理员的引导可以拿 token（CreateUser 在 RequireRole(admin)
 //	  后面，鸡生蛋）。报红只会变成长期噪声。
 func TestMain(m *testing.M) {
+	// D5（2026-12-12）：两个环境变量语义互斥——FORCE_SKIP 说「一条都不跑」，
+	// REQUIRE_STACK 说「缺栈即失败」。同时设置时以前 FORCE_SKIP 先命中、静默
+	// exit 0，把「要求栈」的调用方骗成通过。这里按配置矛盾直接失败。
+	if os.Getenv("E2E_FORCE_SKIP") == "1" && os.Getenv("E2E_REQUIRE_STACK") == "1" {
+		fmt.Fprintln(os.Stderr,
+			"e2e: FAIL — E2E_FORCE_SKIP=1 与 E2E_REQUIRE_STACK=1 同时设置，配置自相矛盾。\n"+
+				"     要么不跑（只设 FORCE_SKIP），要么要求栈并由当前提交构建（只设 REQUIRE_STACK）。")
+		os.Exit(1)
+	}
 	if os.Getenv("E2E_FORCE_SKIP") == "1" {
-		fmt.Println("e2e: 本套件未验证任何东西 —— E2E_FORCE_SKIP=1（0 条用例执行），" +
+		fmt.Println("e2e: INCONCLUSIVE — 本套件未验证任何东西（E2E_FORCE_SKIP=1，0 条用例执行）。" +
 			"这个结果不构成任何证据")
 		os.Exit(0)
 	}
@@ -101,8 +122,8 @@ func TestMain(m *testing.M) {
 	// 取决于环境而非被测提交。现在默认一条都不跑：要真验，明确设 E2E_REQUIRE_STACK=1，
 	// 且栈必须由当前提交构建。这样 `go test ./...` 在无栈 / 旧栈机器上不再随环境飘。
 	if os.Getenv("E2E_REQUIRE_STACK") != "1" {
-		fmt.Println("e2e: 本套件未验证任何东西 —— 需要 E2E_REQUIRE_STACK=1 且栈由当前提交构建（0 条用例执行）。")
-		fmt.Println("     起栈后：E2E_REQUIRE_STACK=1 go test ./e2e/tests")
+		fmt.Println("e2e: INCONCLUSIVE — 本套件未验证任何东西：需要 E2E_REQUIRE_STACK=1 且栈由当前提交构建（0 条用例执行）。")
+		fmt.Println("     起栈后：E2E_REQUIRE_STACK=1 E2E_EXPECT_COMMIT=$(git rev-parse HEAD) go test ./e2e/tests")
 		os.Exit(0)
 	}
 
@@ -119,10 +140,17 @@ func TestMain(m *testing.M) {
 					"     起栈：tools/local-stack.sh start")
 			os.Exit(1)
 		}
-		fmt.Println("e2e: 本套件未验证任何东西 —— analysis 服务不可达（" + baseURL + "），0 条用例执行。")
+		fmt.Println("e2e: INCONCLUSIVE — 本套件未验证任何东西：analysis 服务不可达（" + baseURL + "），0 条用例执行。")
 		fmt.Println("     起栈：tools/local-stack.sh start")
-		fmt.Println("     要求「必须有栈、缺了就算失败」：E2E_REQUIRE_STACK=1 go test ./e2e/tests")
+		fmt.Println("     要求「必须有栈、缺了就算失败」：E2E_REQUIRE_STACK=1 E2E_EXPECT_COMMIT=$(git rev-parse HEAD) go test ./e2e/tests")
 		os.Exit(0)
+	}
+	if st.analysisUp {
+		// D5（2026-12-12）：REQUIRE_STACK 的语义是「栈由**当前提交**构建」。
+		// 以前代码里没有任何版本核验——端口上任何一个旧镜像都能满足它。
+		// 现在 /healthz 暴露构建注入的 commit，测试要求 E2E_EXPECT_COMMIT 与之
+		// 逐字相等；未知/不一致都按失败处理（宁可红，不可假绿）。
+		verifyStackCommit()
 	}
 	if st.executionMissing {
 		fmt.Fprintln(os.Stderr,
@@ -145,16 +173,77 @@ func TestMain(m *testing.M) {
 					"     读面（strategies / ohlcv / execution）走角色策略，service 身份会被拒，需要 admin 角色的 token。")
 			os.Exit(1)
 		}
+		// D5（2026-12-12）：走到这里一定 REQUIRE_STACK=1。「要求栈」的调用方
+		// 得到的必须是可判定的结论，而不是「未验证也退出 0」。本套件不带 token
+		// 时无法验证任何断言，所以按失败处理，并点明怎么改姿势。
 		fmt.Fprintln(os.Stderr,
-			"e2e: 未验证任何东西 —— analysis 在跑，但要求鉴权，而本套件不带 token（0 条用例执行）。\n"+
-				"     这是环境形态不匹配，不是通过：这份结果不构成证据。\n"+
-				"     The suite (like the whole e2e/ Playwright suite and the SPA) assumes an\n"+
-				"     OPEN-ACCESS stack: AUTH_INSECURE=true + AUTH_INSECURE_EXPOSURE=loopback-published\n"+
-				"     (see docker-compose.yml). There is deliberately no way to mint a token here:\n"+
-				"     the first admin cannot be created through the API (chicken-and-egg).")
-		os.Exit(0)
+			"e2e: FAIL — E2E_REQUIRE_STACK=1，但栈要求鉴权而本套件不带 token（0 条用例执行，不构成证据）。\n"+
+				"     这是环境形态不匹配，不是通过。请让栈保持 OPEN-ACCESS：\n"+
+				"     AUTH_INSECURE=true + AUTH_INSECURE_EXPOSURE=loopback-published（见 docker-compose.yml），\n"+
+				"     或提供 E2E_SERVICE_TOKEN 让请求带上有效 token。")
+		os.Exit(1)
 	}
-	os.Exit(m.Run())
+	// 显式三态（D5）：PASS 只在真有断言跑过并全绿时成立；FAIL 非零退出；
+	// 其余「未验证」路径已经在上面各自打印 INCONCLUSIVE。
+	code := m.Run()
+	if code == 0 {
+		fmt.Println("e2e: PASS — 活栈断言全部通过（栈由 E2E_EXPECT_COMMIT 指定的提交构建）。")
+	} else {
+		fmt.Fprintln(os.Stderr, "e2e: FAIL — 活栈断言未通过，见上方失败明细。")
+	}
+	os.Exit(code)
+}
+
+// verifyStackCommit 核验「栈由当前提交构建」（D5，2026-12-12）。
+//
+// 环境变量形态（二选一都不是可选项：REQUIRE_STACK=1 时必须给 E2E_EXPECT_COMMIT）：
+//
+//	E2E_EXPECT_COMMIT  期望的 git 提交（通常 $(git rev-parse HEAD)）
+//
+// 服务端通过 /healthz 的 commit 字段自报构建注入值；未注入时为 "unknown"。
+// 任何「未知 / 不一致 / 探针读不出来」都按失败处理：这条门的价值就在于
+// 不让旧镜像冒充当前提交。
+func verifyStackCommit() {
+	expect := strings.TrimSpace(os.Getenv("E2E_EXPECT_COMMIT"))
+	if expect == "" {
+		fmt.Fprintln(os.Stderr,
+			"e2e: FAIL — E2E_REQUIRE_STACK=1，但没有 E2E_EXPECT_COMMIT。\n"+
+				"     REQUIRE_STACK 要求栈由当前提交构建；请设置 E2E_EXPECT_COMMIT=$(git rev-parse HEAD)\n"+
+				"     并用同一提交构建/启动 analysis（容器需 -ldflags \"-X main.Commit=$E2E_EXPECT_COMMIT\"）。")
+		os.Exit(1)
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(baseURL + "/healthz")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: FAIL — 版本核验读取 %s/healthz 失败：%v\n", baseURL, err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Commit string `json:"commit"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: FAIL — /healthz 响应不是 JSON，无法核验构建版本：%v\n", err)
+		os.Exit(1)
+	}
+	switch strings.TrimSpace(body.Commit) {
+	case "":
+		fmt.Fprintln(os.Stderr,
+			"e2e: FAIL — /healthz 没有 commit 字段：服务端镜像早于 D5 版本核验，无法证明它由当前提交构建。")
+		os.Exit(1)
+	case "unknown":
+		fmt.Fprintln(os.Stderr,
+			"e2e: FAIL — 服务端 commit=unknown：构建时没有注入 -X main.Commit，无法证明它由当前提交构建。")
+		os.Exit(1)
+	}
+	if strings.TrimSpace(body.Commit) != expect {
+		fmt.Fprintf(os.Stderr,
+			"e2e: FAIL — 栈不是当前提交构建的：服务端 commit=%s，期望 %s。\n"+
+				"     重建并重启栈后重跑（E2E_REQUIRE_STACK 不允许旧镜像冒充）。\n",
+			strings.TrimSpace(body.Commit), expect)
+		os.Exit(1)
+	}
 }
 
 // integrationEnv 是门判出来的环境形态（AUD-52）。
@@ -466,14 +555,14 @@ func seedReferencePrice(t *testing.T, symbol string) {
 		dsn = os.Getenv("TEST_DATABASE_DSN")
 	}
 	if dsn == "" {
-		t.Skip("未验证：本机没有数据库 DSN（E2E_DATABASE_DSN / TEST_DATABASE_DSN），" +
+		skipOrFail(t, "本机没有数据库 DSN（E2E_DATABASE_DSN / TEST_DATABASE_DSN），"+
 			"造不出参考价 —— 这条用例本次没有证明订单持久化")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		t.Skipf("未验证：连不上数据库，造不出参考价（%v）—— 这条用例本次没有证明订单持久化", err)
+		skipOrFail(t, "连不上数据库，造不出参考价（%v）—— 这条用例本次没有证明订单持久化", err)
 	}
 	defer pool.Close()
 
@@ -487,7 +576,7 @@ func seedReferencePrice(t *testing.T, symbol string) {
 			SELECT 1 FROM market.ohlcv_daily_qfq WHERE symbol = $1::text AND trade_date = $2::date
 		)`
 	if _, err := pool.Exec(ctx, insert, symbol, day); err != nil {
-		t.Skipf("未验证：参考价种子写入失败（%v）—— 这条用例本次没有证明订单持久化", err)
+		skipOrFail(t, "参考价种子写入失败（%v）—— 这条用例本次没有证明订单持久化", err)
 	}
 
 	// 种子必须真的被行情面看见，否则后面的 201 只是猜的。

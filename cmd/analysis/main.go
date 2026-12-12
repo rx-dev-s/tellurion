@@ -368,6 +368,13 @@ func main() {
 // 直接写在 main() 里，测试路径摸不到 —— 护栏看到的会是一份「少了两个族」的
 // 假快照，漂移照样漏。抽出来后 main 与测试调用同一个入口，新增第三族时
 // 只要接进这里，护栏自动覆盖。
+// Commit 是构建时注入的 git 提交（Dockerfile / CI 用
+// `-ldflags "-X main.Commit=<sha>"`）。未注入时为 "unknown"。
+//
+// D5（2026-12-12）：e2e 的 E2E_REQUIRE_STACK 用它核验「栈由当前提交构建」——
+// 探针把 commit 如实暴露出来，测试不再只能相信「端口上有人在听」。
+var Commit = "unknown"
+
 func registerAuxRoutes(router *gin.Engine, alertLoop *PeriodicAlertLoop, reconWorker *reconciliation.ReconciliationWorker, listingLoader *listingseed.Loader, logger zerolog.Logger) {
 	registerAlertRoutes(router, alertLoop)
 	NewReconciliationHandler(reconWorker, logger).RegisterRoutes(router)
@@ -389,6 +396,7 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 		c.JSON(http.StatusOK, gin.H{
 			"status":    "healthy",
 			"service":   "analysis-service",
+			"commit":    Commit,
 			"timestamp": time.Now().Format(time.RFC3339),
 		})
 	}

@@ -130,17 +130,21 @@ check:
 #   1) 对**隔离栈**的库（E2E_DATABASE_DSN 指向它）清掉 e2e 窗口用到的 qfq 复权
 #      基准锚点，让被修订的行情在下一次 run 重新冻结基准（详情见脚本头注释）；
 #      绝不指向部署库 / 开发库 —— E2E_DATABASE_DSN 为空时本目标拒绝运行；
-#   2) 以 E2E_REQUIRE_STACK=1 跑 e2e（栈必须由当前提交构建）。
+#   2) 以 E2E_REQUIRE_STACK=1 跑 e2e（栈必须由当前提交构建）。D5（2026-12-12）：
+#      e2e 用 /healthz 的 commit 字段核验服务端构建，所以这里注入
+#      E2E_EXPECT_COMMIT（默认当前 HEAD；栈也必须用同一提交构建，容器构建参数
+#      需要 -ldflags "-X main.Commit=<sha>"）。
 # 需要 psql 与一台隔离栈。无 make 时等价手跑：
 #     psql "$E2E_DATABASE_DSN" -v ON_ERROR_STOP=1 -f tools/ci/reset_e2e_anchors.sql
-#     E2E_REQUIRE_STACK=1 go test ./e2e/... -count=1
+#     E2E_REQUIRE_STACK=1 E2E_EXPECT_COMMIT=$(git rev-parse HEAD) go test ./e2e/... -count=1
+E2E_EXPECT_COMMIT ?= $(shell git rev-parse HEAD)
 e2e:
 	@if [ -z "$$E2E_DATABASE_DSN" ]; then \
 		echo "e2e: E2E_DATABASE_DSN 未设置（应指向隔离栈的库）；拒绝重置锚点。"; \
 		exit 1; \
 	fi
 	psql "$$E2E_DATABASE_DSN" -v ON_ERROR_STOP=1 -f tools/ci/reset_e2e_anchors.sql
-	E2E_REQUIRE_STACK=1 go test ./e2e/... -count=1
+	E2E_REQUIRE_STACK=1 E2E_EXPECT_COMMIT=$(E2E_EXPECT_COMMIT) go test ./e2e/... -count=1
 	@echo "✅ e2e completed"
 
 # QT-18：过渡期（S0~S3）agent 编译期依赖 core 源码，而 W0/W1 的改动全是 breaking

@@ -333,9 +333,10 @@ func TestManualOrderChainAdjudicated_AssertionIsLive(t *testing.T) {
 // 硬边界与冷静期（库里无冷却记录 ⇒ pass），熔断只核查接管态。
 //
 // 环境规矩（与 `e2e/tests` 一致）：
-//   - analysis 不可达 ⇒ 打印「未验证」并 skip；`E2E_REQUIRE_STACK=1` 则失败；
-//   - 需要鉴权（401/403）⇒ 未验证（本套件不带 token）；
-//   - broker/依赖不可用（503）⇒ 未验证（这条用例本次没有证明订单链结论）。
+//   - 默认（未设 E2E_REQUIRE_STACK=1）：整条用例 skip，不构成证据；
+//   - E2E_REQUIRE_STACK=1：analysis 不可达 / 需要鉴权（401/403）/ 依赖不可用
+//     （503）全部按**失败**处理——要求栈的调用方得到 skip 只会误读成通过
+//     （D5，2026-12-12）。
 func TestManualOrderChain_RealStack(t *testing.T) {
 	// TP-G0-02（2026-12-09）：活栈用例改为显式 opt-in —— 默认不跑，避免
 	// 「结果取决于机器上恰好有个（可能是旧镜像的）栈在听」。要真验，设
@@ -359,7 +360,22 @@ func TestManualOrderChain_RealStack(t *testing.T) {
 		fmt.Println("e2e/v2: 本用例未验证任何东西 —— analysis 服务不可达（" + base + "），0 条用例执行。")
 		t.Skip("未验证：真实栈不可达")
 	}
+	var healthBody struct {
+		Commit string `json:"commit"`
+	}
+	decodeErr := json.NewDecoder(health.Body).Decode(&healthBody)
 	_ = health.Body.Close()
+	if decodeErr != nil {
+		t.Fatalf("e2e/v2: FAIL — /healthz 响应不可解析，无法核验构建版本：%v", decodeErr)
+	}
+	// D5：REQUIRE_STACK 的语义包含「由当前提交构建」，不接受未知/过期镜像。
+	expectCommit := os.Getenv("E2E_EXPECT_COMMIT")
+	if expectCommit == "" {
+		t.Fatal("e2e/v2: FAIL — E2E_REQUIRE_STACK=1，但没有 E2E_EXPECT_COMMIT，无法核验栈由当前提交构建")
+	}
+	if healthBody.Commit == "" || healthBody.Commit == "unknown" || healthBody.Commit != expectCommit {
+		t.Fatalf("e2e/v2: FAIL — 栈不是当前提交构建的：服务端 commit=%q，期望 %q", healthBody.Commit, expectCommit)
+	}
 
 	body := []byte(`{"decision_id":"0a1b2c3d4e5f60718293a4b5c6d7e8f9","symbol":"600000.SH","side":"long","type":"limit","quantity":100,"price":10.0}`)
 	resp, err := client.Post(base+"/api/execution/orders", "application/json", bytes.NewReader(body))
@@ -372,11 +388,11 @@ func TestManualOrderChain_RealStack(t *testing.T) {
 	case http.StatusCreated:
 		// 继续断言（下面统一做）。
 	case http.StatusUnauthorized, http.StatusForbidden:
-		fmt.Println("e2e/v2: 本用例未验证任何东西 —— analysis 要求鉴权，而本套件不带 token（0 条用例执行）。")
-		t.Skip("未验证：栈要求鉴权")
+		t.Fatalf("e2e/v2: FAIL — E2E_REQUIRE_STACK=1，但栈要求鉴权（%d），本套件不带 token："+
+			"这条用例本次没有证明任何订单链结论。请让栈保持 OPEN-ACCESS 或提供 E2E_SERVICE_TOKEN。", resp.StatusCode)
 	case http.StatusServiceUnavailable:
-		fmt.Printf("e2e/v2: 本用例未验证任何东西 —— 依赖不可用（503）：%s\n", truncate(string(raw), 200))
-		t.Skip("未验证：broker/风控依赖不可用")
+		t.Fatalf("e2e/v2: FAIL — E2E_REQUIRE_STACK=1，但下单依赖不可用（503）：%s。"+
+			"这不是通过，而是本次没有验证任何东西。", truncate(string(raw), 200))
 	default:
 		t.Fatalf("下单未得到 201（%d）：%s", resp.StatusCode, truncate(string(raw), 400))
 	}
