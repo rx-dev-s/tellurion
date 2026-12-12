@@ -104,11 +104,18 @@ func cnt(name string, goV, ntV float64) metricRow {
 // price 舍入到分是**口径决定**：Go 侧消费 PG 的前复权浮点价（7.566182…），
 // NT 侧 catalog 的 tick 精度是 0.01（7.57）——两侧数据链路的精度不同是
 // 记档的口径差异，不该把每一笔都打成 mismatch；量到 0.01 股精度精确比。
-// 同键两侧都有 → matched；单侧存在 → go_only / nt_only。
 //
-// K15-R1 复查修正：matched 行的费用对比必须取 **NT trade 自己的**
-// Commission（NT fee model 返回全项 total）——此前误用循环变量 t（Go
-// trade）的 Commission 分量，制造出「NT 缺过户费」的假象。
+// B2（2026-12-12）修正三处伪 oracle：
+//   - 同键两侧都存在时 matched 按 **min(go, nt)** 计，多出的一侧进
+//     go_only / nt_only —— 此前按 Go 侧条数计 matched，且 NT 侧多出的重复
+//     被整条丢弃（对称缺口）；
+//   - 同键配对里费用（佣金+过户费+印花税，到分）矛盾时产出 `mismatch` 行
+//     —— 此前费用只进 Detail，门禁消费的 `Kind=="mismatch"` 在生产侧永远
+//     不产出，「佣金/印花税漂移仍判 matched」；
+//   - 同键重复的条数写进 Detail（count=N），报告能看出是几笔。
+//
+// mismatch 行仍计入 MatchedTrades：配对的两笔在两侧都真实存在，成交笔数
+// 守恒不受费用口径影响；矛盾由门禁的 trades/mismatch 规则单独报红。
 func (r *Report) reconcileTrades(goTrades, ntTrades []domain.Trade) {
 	type key struct {
 		day    string
@@ -121,56 +128,85 @@ func (r *Report) reconcileTrades(goTrades, ntTrades []domain.Trade) {
 		return key{fmtDay(t.Timestamp), t.Symbol, tradeSide(t.Direction),
 			math.Round(t.Quantity*100) / 100, math.Round(t.Price*100) / 100}
 	}
-	goKeys := make(map[key]int, len(goTrades))
+	goBy := make(map[key][]domain.Trade, len(goTrades))
 	for _, t := range goTrades {
-		goKeys[mk(t)]++
+		k := mk(t)
+		goBy[k] = append(goBy[k], t)
 	}
-	ntBy := make(map[key]domain.Trade, len(ntTrades))
-	ntKeys := make(map[key]int, len(ntTrades))
+	ntBy := make(map[key][]domain.Trade, len(ntTrades))
 	for _, t := range ntTrades {
 		k := mk(t)
-		ntKeys[k]++
-		if _, seen := ntBy[k]; !seen {
-			ntBy[k] = t
-		}
+		ntBy[k] = append(ntBy[k], t)
 	}
 
-	seen := make(map[key]bool)
-	for _, t := range goTrades {
-		k := mk(t)
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		switch {
-		case ntKeys[k] > 0:
-			r.MatchedTrades += goKeys[k]
-			nt := ntBy[k]
-			r.TradeRows = append(r.TradeRows, tradeReconRow{Kind: "matched", Day: k.day, Symbol: k.symbol, Side: k.side,
-				Detail: fmt.Sprintf("qty=%.0f px=%.2f (fees: go=%.2f nt=%.2f)", k.qty, k.price,
-					t.Commission+t.TransferFee+t.StampTax, nt.Commission+nt.TransferFee+nt.StampTax)})
-		case ntKeys[k] == 0:
-			r.GoOnlyTrades += goKeys[k]
-			r.TradeRows = append(r.TradeRows, tradeReconRow{Kind: "go_only", Day: k.day, Symbol: k.symbol, Side: k.side,
-				Detail: fmt.Sprintf("qty=%.0f px=%.2f", k.qty, k.price)})
+	// 键的并集，稳定排序后再逐键产出，报告逐次重跑一致。
+	keys := make([]key, 0, len(goBy)+len(ntBy))
+	for k := range goBy {
+		keys = append(keys, k)
+	}
+	for k := range ntBy {
+		if _, ok := goBy[k]; !ok {
+			keys = append(keys, k)
 		}
 	}
-	for _, t := range ntTrades {
-		k := mk(t)
-		if seen[k] || goKeys[k] > 0 {
-			continue
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].day != keys[j].day {
+			return keys[i].day < keys[j].day
 		}
-		seen[k] = true
-		r.NTOnlyTrades += ntKeys[k]
-		r.TradeRows = append(r.TradeRows, tradeReconRow{Kind: "nt_only", Day: k.day, Symbol: k.symbol, Side: k.side,
-			Detail: fmt.Sprintf("qty=%.0f px=%.2f", k.qty, k.price)})
-	}
-	sort.Slice(r.TradeRows, func(i, j int) bool {
-		if r.TradeRows[i].Day != r.TradeRows[j].Day {
-			return r.TradeRows[i].Day < r.TradeRows[j].Day
+		if keys[i].symbol != keys[j].symbol {
+			return keys[i].symbol < keys[j].symbol
 		}
-		return r.TradeRows[i].Symbol < r.TradeRows[j].Symbol
+		return keys[i].side < keys[j].side
 	})
+
+	for _, k := range keys {
+		g, n := goBy[k], ntBy[k]
+		matched := len(g)
+		if len(n) < matched {
+			matched = len(n)
+		}
+		if matched > 0 {
+			r.MatchedTrades += matched
+			// 逐对比较费用：任一对到分后不等 = 同键费用矛盾。
+			feeClash := false
+			var goFee, ntFee float64
+			for i := 0; i < matched; i++ {
+				gf, nf := tradeFee(g[i]), tradeFee(n[i])
+				if math.Abs(gf-nf) > tradeFeeTolerance {
+					feeClash = true
+					goFee, ntFee = gf, nf
+					break
+				}
+			}
+			if feeClash {
+				r.TradeRows = append(r.TradeRows, tradeReconRow{Kind: "mismatch", Day: k.day, Symbol: k.symbol, Side: k.side,
+					Detail: fmt.Sprintf("qty=%.0f px=%.2f count=%d (fees: go=%.2f nt=%.2f)", k.qty, k.price, matched, goFee, ntFee)})
+			} else {
+				r.TradeRows = append(r.TradeRows, tradeReconRow{Kind: "matched", Day: k.day, Symbol: k.symbol, Side: k.side,
+					Detail: fmt.Sprintf("qty=%.0f px=%.2f count=%d (fees: go=%.2f nt=%.2f)", k.qty, k.price, matched,
+						tradeFee(g[0]), tradeFee(n[0]))})
+			}
+		}
+		if excess := len(g) - matched; excess > 0 {
+			r.GoOnlyTrades += excess
+			r.TradeRows = append(r.TradeRows, tradeReconRow{Kind: "go_only", Day: k.day, Symbol: k.symbol, Side: k.side,
+				Detail: fmt.Sprintf("qty=%.0f px=%.2f count=%d", k.qty, k.price, excess)})
+		}
+		if excess := len(n) - matched; excess > 0 {
+			r.NTOnlyTrades += excess
+			r.TradeRows = append(r.TradeRows, tradeReconRow{Kind: "nt_only", Day: k.day, Symbol: k.symbol, Side: k.side,
+				Detail: fmt.Sprintf("qty=%.0f px=%.2f count=%d", k.qty, k.price, excess)})
+		}
+	}
+}
+
+// tradeFeeTolerance 是费用比较的到分精度（半分钱）。
+const tradeFeeTolerance = 0.005
+
+// tradeFee 是成交的显性费用合计（NT fee model 返回全项 total，Go 侧按分量
+// 相加；两侧口径一致才可比）。
+func tradeFee(t domain.Trade) float64 {
+	return t.Commission + t.TransferFee + t.StampTax
 }
 
 // Markdown 渲染成落盘报告（docs/design/kernel/）。
