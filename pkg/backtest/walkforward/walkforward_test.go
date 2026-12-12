@@ -118,10 +118,19 @@ func TestWalkForwardEngine_computeAggregateMetrics(t *testing.T) {
 	assert.False(t, report.OverallPass)
 }
 
+// E1（2026-12-12）：零窗口必须保持零值，且 OverallPass 明确为 false。
+// 原用例只调用不 panic —— 任何「空输入也给出 1.0 / true」的实现都测不出来。
 func TestWalkForwardEngine_computeAggregateMetrics_Empty(t *testing.T) {
 	wf := &WalkForwardEngine{}
 	report := &domain.WalkForwardReport{Windows: []*domain.WalkForwardResult{}}
 	wf.computeAggregateMetrics(report)
+
+	assert.Zero(t, report.AvgTestSharpe, "零窗口时平均 Sharpe 必须是 0")
+	assert.Zero(t, report.AvgTestReturn, "零窗口时平均收益必须是 0")
+	assert.Zero(t, report.AvgTestMaxDD, "零窗口时平均回撤必须是 0")
+	assert.Zero(t, report.AvgDegradation, "零窗口时平均衰减必须是 0")
+	assert.Zero(t, report.PassRate, "零窗口时通过率必须是 0")
+	assert.False(t, report.OverallPass, "没有窗口时不得判为通过")
 }
 
 func TestWalkForwardEngine_detectOverfitting(t *testing.T) {

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,17 +126,52 @@ func TestSaveFundamentalDataBatch(t *testing.T) {
 	store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code='TEST_FD_BATCH.SH'")
 }
 
+// E1（2026-12-12）：原用例查真实符号后断言 `len >= 0`（恒真）。
+// 现在自灌三条不同 available_date 的记录，断言顺序、字段、区间过滤与空结果。
 func TestGetFundamentalDataHistory(t *testing.T) {
 	store := testStore(t)
 	defer store.Close()
 	ctx := context.Background()
 
-	// Use a real symbol with data
-	history, err := store.GetFundamentalDataHistory(ctx, "600000.SH",
-		timePtr(parseDate("2023-01-01")), timePtr(parseDate("2024-12-31")))
+	symbol := fmt.Sprintf("TFH%d.SH", time.Now().UnixNano()%1_000_000_000)
+	t.Cleanup(func() {
+		store.DB().Exec(context.Background(), "DELETE FROM stock_fundamentals WHERE ts_code=$1", symbol)
+	})
+
+	pe1, pe2, pe3 := 10.0, 20.0, 30.0
+	records := []*domain.FundamentalData{
+		{TsCode: symbol, TradeDate: parseDate("2024-01-15"), AnnDate: parseDate("2024-01-20"),
+			EndDate: parseDate("2023-12-31"), PE: &pe1},
+		{TsCode: symbol, TradeDate: parseDate("2024-04-15"), AnnDate: parseDate("2024-04-20"),
+			EndDate: parseDate("2024-03-31"), PE: &pe2},
+		{TsCode: symbol, TradeDate: parseDate("2024-07-15"), AnnDate: parseDate("2024-07-20"),
+			EndDate: parseDate("2024-06-30"), PE: &pe3},
+	}
+	require.NoError(t, store.SaveFundamentalDataBatch(ctx, records))
+
+	// 全区间：三条都在，按 available_date（= ann_date）倒序。
+	history, err := store.GetFundamentalDataHistory(ctx, symbol,
+		timePtr(parseDate("2024-01-01")), timePtr(parseDate("2024-12-31")))
 	require.NoError(t, err)
-	// Real data might have 4+ quarterly records
-	assert.GreaterOrEqual(t, len(history), 0) // just check it runs without error
+	require.Len(t, history, 3, "全区间应返回三条")
+	assert.Equal(t, parseDate("2024-07-20"), history[0].AnnDate, "最新公告日排在最前")
+	assert.Equal(t, parseDate("2024-01-20"), history[2].AnnDate, "最旧公告日排在最后")
+	require.NotNil(t, history[0].PE)
+	assert.Equal(t, 30.0, *history[0].PE)
+	assert.Equal(t, symbol, history[0].TsCode)
+
+	// 区间过滤：只覆盖后两条（available_date >= 2024-02-01）→ 最早那条被排除。
+	history, err = store.GetFundamentalDataHistory(ctx, symbol,
+		timePtr(parseDate("2024-02-01")), timePtr(parseDate("2024-12-31")))
+	require.NoError(t, err)
+	require.Len(t, history, 2)
+	assert.Equal(t, parseDate("2024-04-20"), history[1].AnnDate)
+
+	// 空结果：区间之外没有任何行，且不得报错。
+	history, err = store.GetFundamentalDataHistory(ctx, symbol,
+		timePtr(parseDate("2025-01-01")), timePtr(parseDate("2025-12-31")))
+	require.NoError(t, err)
+	assert.Empty(t, history)
 }
 
 func TestScreenFundamentals_Integration(t *testing.T) {

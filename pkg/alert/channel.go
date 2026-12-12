@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -202,6 +203,10 @@ type WebhookChannel struct {
 	queue  chan Alert
 	closed bool
 	done   chan struct{}
+	// dropped 是队列满时被丢弃的告警数（E1，2026-12-12）。
+	// 背压丢告警是设计行为，但「丢了多少」必须可观察 —— 否则这条
+	// 非阻塞承诺既无法断言也无法监控。
+	dropped int64
 }
 
 // NewWebhookChannel constructs a WebhookChannel that posts to url with the
@@ -248,11 +253,18 @@ func (c *WebhookChannel) Send(_ context.Context, a Alert) {
 	select {
 	case c.queue <- a:
 	default:
+		atomic.AddInt64(&c.dropped, 1)
 		c.logger.Warn().
 			Str("alert_id", a.ID).
 			Str("rule", a.Rule).
 			Msg("WebhookChannel queue full, alert dropped")
 	}
+}
+
+// Dropped 返回因队列满被丢弃的告警累计数（E1）。用于测试与监控：
+// 非阻塞背压是设计行为，丢了多少必须可观察。
+func (c *WebhookChannel) Dropped() int64 {
+	return atomic.LoadInt64(&c.dropped)
 }
 
 // Close marks the channel as closed and waits for the delivery goroutine

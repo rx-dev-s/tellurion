@@ -1,12 +1,14 @@
 package alert
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -254,27 +256,51 @@ func TestLogChannel_Dispatch(t *testing.T) {
 	ch.Close()
 }
 
+// E1（2026-12-12）：从「发遍了不 panic」改成真断言 —— 捕获日志输出，
+// 逐条核对严重级别与消息。原注释自己承认「zerolog no-op 看不出级别」，
+// 于是一个永远写 info 的实现也能过。
 func TestLogChannel_RespectsSeverity(t *testing.T) {
-	// The LogChannel uses the logger's level. We can't easily inspect
-	// the log output in unit tests (zerolog is no-op with nop), so
-	// instead we exercise the switch statement indirectly by sending
-	// every severity and verifying no panic.
-	ch := NewLogChannel(nopLogger())
-	for _, sev := range []Severity{SeverityInfo, SeverityWarning, SeverityCritical, "unknown"} {
-		ch.Send(context.Background(), Alert{Rule: "r", Severity: sev, Message: "x"})
+	var buf bytes.Buffer
+	logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
+	ch := NewLogChannel(logger)
+
+	cases := []struct {
+		severity Severity
+		level    string
+		message  string
+	}{
+		{SeverityInfo, "info", "info-alert"},
+		{SeverityWarning, "warn", "warn-alert"},
+		{SeverityCritical, "error", "critical-alert"},
+		{"unknown", "info", "unknown-alert"},
+	}
+	for _, tc := range cases {
+		ch.Send(context.Background(), Alert{Rule: "r", Severity: tc.severity, Message: tc.message})
 	}
 	ch.Close()
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	require.Len(t, lines, len(cases), "每条告警必须恰好 emit 一行日志：%s", buf.String())
+	for i, tc := range cases {
+		var entry struct {
+			Level   string `json:"level"`
+			Message string `json:"message"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(lines[i]), &entry), "line %d: %s", i, lines[i])
+		assert.Equal(t, tc.level, entry.Level, "severity=%s 的日志级别", tc.severity)
+		assert.Equal(t, tc.message, entry.Message)
+	}
 }
 
+// E1（2026-12-12）：原用例只「发 100 条不 panic」，既没断言不阻塞，
+// 也没断言丢了多少。现在用阻塞 handler（投递 goroutine 卡在第一条）+
+// 可观察的 Dropped() 计数钉住容量与背压语义：
+//   - 100 次 Send 必须立刻返回（非阻塞承诺）；
+//   - 容量 64 + 1 条在途 ⇒ 丢弃数只可能是 35 或 36（其余全部入队）。
 func TestWebhookChannel_DropsWhenQueueFull(t *testing.T) {
-	// Configure a server that blocks forever, then fill the queue and
-	// verify Send does not block the caller. We use a 50ms per-request
-	// timeout so the drain at Close finishes quickly (the channel
-	// processes 64 in-flight requests on shutdown; with the default 5s
-	// the test would take 5 minutes).
 	delivered := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-delivered // never close; requests pile up
+		<-delivered // 永不关闭：请求堆在这里，投递 goroutine 阻塞
 	}))
 	defer srv.Close()
 	defer close(delivered)
@@ -282,11 +308,16 @@ func TestWebhookChannel_DropsWhenQueueFull(t *testing.T) {
 	ch := NewWebhookChannel(srv.URL, 50*time.Millisecond, nopLogger())
 	defer ch.Close()
 
-	// 100 alerts: first 64 enqueue, the rest are dropped (logged but
-	// not delivered). Send must not block the caller.
+	start := time.Now()
 	for i := 0; i < 100; i++ {
 		ch.Send(context.Background(), Alert{Rule: "x", Severity: SeverityInfo, Message: "drop"})
 	}
+	elapsed := time.Since(start)
+	assert.Less(t, elapsed, 2*time.Second, "Send 在队列满时不得阻塞调用方（耗时 %v）", elapsed)
+
+	dropped := ch.Dropped()
+	assert.GreaterOrEqual(t, dropped, int64(35), "容量 64 + 1 在途，100 条里至少丢 35 条")
+	assert.LessOrEqual(t, dropped, int64(36), "投递 goroutine 最多只取走 1 条，丢弃数不超过 36")
 }
 
 func TestWebhookChannel_Delivers(t *testing.T) {
