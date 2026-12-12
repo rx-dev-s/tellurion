@@ -10,6 +10,7 @@ import (
 	"github.com/rs/zerolog"
 	cdom "github.com/ruoxizhnya/tellurion-contracts/domain"
 	apperrors "github.com/ruoxizhnya/tellurion-kit/errors"
+	"tellurion/pkg/backtest/tracker"
 	"tellurion/pkg/execalgo"
 )
 
@@ -730,19 +731,9 @@ func (e *Engine) executeSignalTrade(
 	// 当日成交量的 liquidityFactor 截断委托量：截断进 run 级诊断
 	// （partial 语义），当日买不满的部分由次日的目标-持仓差自然续上。
 	if execOpts != nil && execOpts.DayBar != nil && execOpts.DayBar.Volume > 0 {
-		maxQty := execOpts.DayBar.Volume * e.liquidityFactor()
-		if maxQty > 0 && effectiveTarget > maxQty {
-			logger.Info().
-				Str("symbol", signal.Symbol).
-				Float64("requested_qty", effectiveTarget).
-				Float64("day_volume", execOpts.DayBar.Volume).
-				Float64("liquidity_factor", e.liquidityFactor()).
-				Float64("filled_qty", maxQty).
-				Time("date", date).
-				Msg("Order truncated by daily-volume liquidity cap (partial)")
-			fillDiag.recordTruncation(signal.Symbol, effectiveTarget, maxQty)
-			effectiveTarget = maxQty
-		}
+		// F1：截断逻辑收敛到 capQtyByDailyLiquidity，信号与退出共用一份。
+		effectiveTarget = e.capQtyByDailyLiquidity(
+			effectiveTarget, execOpts.DayBar, signal.Symbol, date, fillDiag, logger, "signal")
 	}
 
 	// K17：指定了执行算法的信号走拆单路径——挂父单到派发器，按 bar 到点
@@ -978,6 +969,62 @@ type stopLossFill struct {
 	RealizedPnL float64
 }
 
+// tradableBarForDate 返回 symbol 在 date 当日可撮合的日 bar。
+//
+// 返回 nil 时 reason 说明原因（no_bar / stale_bar / limit_down / zero_volume）。
+// 与信号路径共用同一套判据：信号路径由 fetchMarketDataForDay 预先摘出停牌
+// symbol（marketDataCache 里只有当日 bar），这里再显式核一次日期，避免
+// 「末根 bar 是旧价」被当成今日可交易。
+func tradableBarForDate(marketDataCache map[string][]domain.OHLCV, symbol string, date time.Time) (*domain.OHLCV, string) {
+	bars := marketDataCache[symbol]
+	if len(bars) == 0 {
+		return nil, "no_bar"
+	}
+	bar := bars[len(bars)-1]
+	if !bar.Date.Truncate(24 * time.Hour).Equal(date.Truncate(24 * time.Hour)) {
+		return nil, "stale_bar"
+	}
+	if bar.LimitDown {
+		// 跌停日卖盘队列饱和：止损/强平按跌停价「成交」是虚假流动性。
+		return nil, "limit_down"
+	}
+	if bar.Volume <= 0 {
+		return nil, "zero_volume"
+	}
+	return &bar, ""
+}
+
+// capQtyByDailyLiquidity 按「当日成交量 × liquidityFactor」截断委托量。
+// 两条下单路径（信号 / 退出）共用，避免一边截断、一边按全量成交。
+func (e *Engine) capQtyByDailyLiquidity(
+	qty float64,
+	bar *domain.OHLCV,
+	symbol string,
+	date time.Time,
+	diag *fillRunDiag,
+	logger zerolog.Logger,
+	orderKind string,
+) float64 {
+	if bar == nil || bar.Volume <= 0 || qty <= 0 {
+		return qty
+	}
+	maxQty := bar.Volume * e.liquidityFactor()
+	if maxQty <= 0 || qty <= maxQty {
+		return qty
+	}
+	logger.Info().
+		Str("symbol", symbol).
+		Str("order_kind", orderKind).
+		Float64("requested_qty", qty).
+		Float64("day_volume", bar.Volume).
+		Float64("liquidity_factor", e.liquidityFactor()).
+		Float64("filled_qty", maxQty).
+		Time("date", date).
+		Msg("Order truncated by daily-volume liquidity cap (partial)")
+	diag.recordTruncation(symbol, qty, maxQty)
+	return maxQty
+}
+
 // processStopLosses 执行当日止损/止盈成交，返回**止损**成交的已实现盈亏。
 //
 // 返回**本次真正成交的止损标的及其已实现盈亏**（不含止盈、不含失败/停牌顺延的），
@@ -992,6 +1039,7 @@ func (e *Engine) processStopLosses(
 	suspended map[string]bool,
 	regime *cdom.MarketRegime,
 	date time.Time,
+	fillDiag *fillRunDiag,
 	logger zerolog.Logger,
 ) []stopLossFill {
 	var stopLossed []stopLossFill
@@ -1034,11 +1082,25 @@ func (e *Engine) processStopLosses(
 		// 最后成交价（停牌前旧价），按它平仓同样是「旧价静默成交」。
 		// 顺延到复牌日再判（复牌后价格回到当日 bar，判定自然重新成立）。
 		if suspended[event.Symbol] {
+			fillDiag.recordStopLossDeferred(event.Symbol, "suspended")
 			logger.Info().
 				Str("symbol", event.Symbol).
 				Str("type", event.Type).
 				Time("date", date).
 				Msg("Stop-loss/take-profit deferred: symbol suspended (stale price, no trading today)")
+			continue
+		}
+		// F1：退出与进场同一套可交易性判定。跌停 / 零量 / 无当日 bar 时不得
+		// 按旧价或跌停价静默平仓——顺延到下一个可交易日，由日循环重触发。
+		todayBar, untradable := tradableBarForDate(marketDataCache, event.Symbol, date)
+		if todayBar == nil {
+			fillDiag.recordStopLossDeferred(event.Symbol, untradable)
+			logger.Info().
+				Str("symbol", event.Symbol).
+				Str("type", event.Type).
+				Str("reason", untradable).
+				Time("date", date).
+				Msg("Stop-loss/take-profit deferred: not tradable today (limit-down / zero-volume / no bar)")
 			continue
 		}
 		// I-V35.P1：判据要「这一笔的已实现盈亏」。必须在 ExecuteTrade **之前**取
@@ -1048,13 +1110,24 @@ func (e *Engine) processStopLosses(
 		if pos, ok := state.Tracker.GetPosition(event.Symbol); ok && pos != nil {
 			avgCost = pos.AvgCost
 		}
+		// 与信号路径共用流动性截断；截断后剩余仓位次日由止损事件自然续平。
+		execQty := e.capQtyByDailyLiquidity(event.Quantity, todayBar, event.Symbol, date, fillDiag, logger, event.Type)
+		if execQty <= 0 {
+			fillDiag.recordStopLossDeferred(event.Symbol, "no_liquidity")
+			logger.Info().
+				Str("symbol", event.Symbol).
+				Str("type", event.Type).
+				Time("date", date).
+				Msg("Stop-loss/take-profit deferred: daily-volume liquidity cap leaves zero executable quantity")
+			continue
+		}
 		_, err := state.Tracker.ExecuteTrade(
 			event.Symbol,
 			cdom.DirectionClose,
-			event.Quantity,
+			execQty,
 			event.Price,
 			date,
-			nil,
+			&tracker.OrderExecutionOpts{OrderType: domain.OrderTypeMarket, DayBar: todayBar},
 		)
 		if err != nil {
 			logger.Warn().
@@ -1084,7 +1157,7 @@ func (e *Engine) processStopLosses(
 		if event.Type == "stop_loss" {
 			stopLossed = append(stopLossed, stopLossFill{
 				Symbol:      event.Symbol,
-				RealizedPnL: (event.Price - avgCost) * event.Quantity,
+				RealizedPnL: (event.Price - avgCost) * execQty,
 			})
 		}
 	}
@@ -1155,49 +1228,62 @@ func (e *Engine) processCorporateActions(
 
 func (e *Engine) forceCloseAllPositions(
 	state *BacktestState,
+	marketDataCache map[string][]domain.OHLCV,
 	pricesCache map[string]float64,
 	lastTradingDay time.Time,
+	fillDiag *fillRunDiag,
 	logger zerolog.Logger,
 ) {
 	// 强平顺序也要定序：先平哪只影响当天的现金与成交序列（P1-14）。
 	openPositions := state.Tracker.GetAllPositions()
 	for _, symbol := range sortedKeys(openPositions) {
 		pos := openPositions[symbol]
-		if abs(pos.Quantity) > 1e-8 {
-			price, priceExists := pricesCache[symbol]
-			if !priceExists || price <= 0 {
-				if pos.CurrentPrice > 0 {
-					price = pos.CurrentPrice
-					logger.Info().
-						Str("symbol", symbol).
-						Float64("qty", pos.Quantity).
-						Float64("fallback_price", price).
-						Time("date", lastTradingDay).
-						Msg("Using current price as fallback for force close")
-				} else {
-					logger.Warn().
-						Str("symbol", symbol).
-						Float64("qty", pos.Quantity).
-						Time("date", lastTradingDay).
-						Msg("Skipping force close: no price data for symbol at backtest end")
-					continue
-				}
-			}
-			closeTrade, err := state.Tracker.ClosePosition(symbol, price, lastTradingDay)
-			if err != nil {
-				logger.Warn().
-					Str("symbol", symbol).
-					Err(err).
-					Time("date", lastTradingDay).
-					Msg("Failed to force close position at backtest end")
-			} else if closeTrade != nil {
-				logger.Info().
-					Str("symbol", symbol).
-					Float64("qty", closeTrade.Quantity).
-					Float64("price", closeTrade.Price).
-					Time("date", lastTradingDay).
-					Msg("Force closed position at backtest end")
-			}
+		if abs(pos.Quantity) <= 1e-8 {
+			continue
+		}
+		// F1 / D1：期末强平只按**可成交**价格平仓。
+		//   - 跌停 / 零量：当日不可卖，顺延到区间外只有在拿到未来数据时才成立，
+		//     因此不成交，保留持仓按最后收盘价盯市，并显式记入诊断；
+		//   - 无有效价：不再用持仓现价静默平仓（那会把「不知道价格」
+		//     伪装成一笔成交），同样保留并标记。
+		bar, untradable := tradableBarForDate(marketDataCache, symbol, lastTradingDay)
+		if bar == nil {
+			fillDiag.recordUnclosedAtEnd(symbol, untradable)
+			logger.Warn().
+				Str("symbol", symbol).
+				Float64("qty", pos.Quantity).
+				Str("reason", untradable).
+				Time("date", lastTradingDay).
+				Msg("Position left open at backtest end: not tradable on the last day (no fabricated close)")
+			continue
+		}
+		price := bar.Close
+		if price <= 0 {
+			price = pricesCache[symbol]
+		}
+		if price <= 0 {
+			fillDiag.recordUnclosedAtEnd(symbol, "no_valid_price")
+			logger.Warn().
+				Str("symbol", symbol).
+				Float64("qty", pos.Quantity).
+				Time("date", lastTradingDay).
+				Msg("Position left open at backtest end: no valid price (no fabricated close)")
+			continue
+		}
+		closeTrade, err := state.Tracker.ClosePosition(symbol, price, lastTradingDay)
+		if err != nil {
+			logger.Warn().
+				Str("symbol", symbol).
+				Err(err).
+				Time("date", lastTradingDay).
+				Msg("Failed to force close position at backtest end")
+		} else if closeTrade != nil {
+			logger.Info().
+				Str("symbol", symbol).
+				Float64("qty", closeTrade.Quantity).
+				Float64("price", closeTrade.Price).
+				Time("date", lastTradingDay).
+				Msg("Force closed position at backtest end")
 		}
 	}
 }

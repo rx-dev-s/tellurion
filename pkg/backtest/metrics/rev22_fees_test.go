@@ -43,7 +43,7 @@ func TestREV22_WinLoss_UsesFullFees(t *testing.T) {
 		rev22CloseLong(10.01, 1000, 5.0, 0.1, 5.05, ts.Add(24*time.Hour)),
 	}
 
-	m := CalculateTradeMetrics(trades, nil)
+	m := CalculateTradeMetrics(trades, nil, 0)
 	assert.Zero(t, m.WinTrades, "毛利 +10 但全费用 ~10.15 ⇒ 必须记为亏损（旧代码只扣佣金会误记为赢）")
 	assert.Equal(t, 1, m.LoseTrades)
 }
@@ -61,7 +61,7 @@ func TestREV22_WinLoss_NetWinStillWins(t *testing.T) {
 		rev22CloseLong(10.10, 1000, 5.0, 0.1, 5.05, ts.Add(24*time.Hour)),
 	}
 
-	m := CalculateTradeMetrics(trades, nil)
+	m := CalculateTradeMetrics(trades, nil, 0)
 	assert.Equal(t, 1, m.WinTrades)
 	assert.Zero(t, m.LoseTrades)
 }

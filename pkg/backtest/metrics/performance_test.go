@@ -220,8 +220,8 @@ func TestCalculateTradeMetrics(t *testing.T) {
 
 	pvs := makePortfolioValues([]float64{1_000_000, 1_010_000, 1_005_000})
 
-	winRate, totalTrades, winTrades, loseTrades, avgHoldingDays := calculateTradeMetrics(trades, pvs)
-
+	tm := CalculateTradeMetrics(trades, pvs, 1_000_000)
+	winRate, totalTrades, winTrades, loseTrades, avgHoldingDays := tm.WinRate, tm.TotalTrades, tm.WinTrades, tm.LoseTrades, tm.AvgHoldingDays
 	if totalTrades != 2 {
 		t.Errorf("expected 2 total trades, got %d", totalTrades)
 	}

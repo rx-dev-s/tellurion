@@ -1516,6 +1516,9 @@ func (e *Engine) runBacktestInternal(ctx context.Context, state *BacktestState) 
 	ca := e.loadCorporateActions(ctx, params.StartDate, params.EndDate, logger)
 	prevCloseCache := make(map[string]float64)
 	var pricesCache map[string]float64
+	// F1：期末强平需要最后交易日的可交易性判定（跌停 / 零量 / 当日 bar），
+	// 日循环里逐日覆盖，循环结束后指向最后一天。
+	var finalMarketDataCache map[string][]domain.OHLCV
 
 	// OBS-01：记录整轮回测里「票池规模」的最大值（逐日）。它不参与任何
 	// 交易逻辑，只是把「票池是不是一直为空」如实带出日循环 —— 引擎不新增
@@ -1586,6 +1589,7 @@ func (e *Engine) runBacktestInternal(ctx context.Context, state *BacktestState) 
 			ctx, rc, universe, params, date, prevCloseCache, fillDiag, adj, logger,
 		)
 		prevCloseCache = updatedPrevClose
+		finalMarketDataCache = marketDataCache
 
 		// AUD-22: hand the day's stock metadata to the tracker so it can
 		// apply the risk-warning (ST-family) daily buy cap.
@@ -1747,7 +1751,7 @@ func (e *Engine) runBacktestInternal(ctx context.Context, state *BacktestState) 
 		// 「这一次 run 的择时约束」，由 run 级状态机 + 判据接线承担（rc.cooldownCtl）。
 		// 权益取当日 mark-to-market 总价值（与 RecordDailyValue 同一口径）。
 		equity := state.Tracker.GetTotalValue(pricesCache)
-		for _, fill := range e.processStopLosses(ctx, state, algoDispatch, pricesCache, marketDataCache, suspended, regime, date, logger) {
+		for _, fill := range e.processStopLosses(ctx, state, algoDispatch, pricesCache, marketDataCache, suspended, regime, date, fillDiag, logger) {
 			rc.triggerCooldown(ctx, fill.Symbol, date, fill.RealizedPnL, equity, logger)
 		}
 
@@ -1805,7 +1809,7 @@ func (e *Engine) runBacktestInternal(ctx context.Context, state *BacktestState) 
 	// 正是权重口径要用的数。
 	e.snapshotTerminalPositions(state)
 
-	e.forceCloseAllPositions(state, pricesCache, lastTradingDay, logger)
+	e.forceCloseAllPositions(state, finalMarketDataCache, pricesCache, lastTradingDay, fillDiag, logger)
 
 	// V-35.P3：尾部强平同样产生真实成交（它们也进 trades / 指标），记账失败
 	// 必须让 run 失败，不许等到报告里才发现 Used 少了最后一笔。

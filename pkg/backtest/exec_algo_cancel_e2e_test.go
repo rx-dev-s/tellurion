@@ -79,7 +79,10 @@ func buildK18Engine(t *testing.T, symbol string, logSink *bytes.Buffer) (*Engine
 		days = append(days, start.AddDate(0, 0, d))
 	}
 	prov.SetTradingDays(days)
-	prov.LoadStocks([]domain.Stock{{Symbol: symbol, Name: "STK-" + symbol, ListDate: start.AddDate(-1, 0, 0)}})
+	// 注意：display name 不能以 "ST" 开头——那会被风险警示判定识别为 ST，
+	// 涨跌停档位收紧到 5%，日 3 的 -8% 就成了跌停日，触发 F1 的「退出顺延」，
+	// 本用例要验的取消钩子反而不会执行。
+	prov.LoadStocks([]domain.Stock{{Symbol: symbol, Name: "ACME-" + symbol, ListDate: start.AddDate(-1, 0, 0)}})
 
 	v := viper.New()
 	v.Set("backtest.initial_capital", 1_000_000.0)

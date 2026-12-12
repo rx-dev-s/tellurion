@@ -51,10 +51,55 @@ type fillRunDiag struct {
 	//   - sizingClamped：目标手数被 RiskPolicy cap 截断的次数（§8.2）。
 	sizingByTarget int
 	sizingClamped  int
+
+	// F1：退出路径的可交易性诊断。
+	//   - stopLossDeferred：止损/止盈因「当日不可交易」顺延的次数（跌停 / 零量 /
+	//     无当日 bar），按 symbol 计数；顺延不是失败，次日若恢复可交易会自然重触发。
+	//   - unclosedAtEnd：区间末强平时「不可交易 / 无有效价」而未平掉的持仓数。
+	//     这些仓位保留在 tracker 里按最后收盘价盯市（报告里体现为持仓市值），
+	//     不伪造一笔无法成交的卖单。
+	stopLossDeferred map[string]int
+	stopLossDeferTot int
+	stopLossSample   string
+	unclosedAtEnd    map[string]int
+	unclosedSample   string
 }
 
 func newFillRunDiag() *fillRunDiag {
-	return &fillRunDiag{suspendedDays: make(map[string]int)}
+	return &fillRunDiag{
+		suspendedDays:    make(map[string]int),
+		stopLossDeferred: make(map[string]int),
+		unclosedAtEnd:    make(map[string]int),
+	}
+}
+
+// recordStopLossDeferred 记一次退出信号因当日不可交易而顺延。
+func (d *fillRunDiag) recordStopLossDeferred(symbol, reason string) {
+	if d == nil {
+		return
+	}
+	if d.stopLossDeferred == nil {
+		d.stopLossDeferred = make(map[string]int)
+	}
+	d.stopLossDeferred[symbol]++
+	d.stopLossDeferTot++
+	if d.stopLossSample == "" {
+		d.stopLossSample = fmt.Sprintf("%s reason=%s", symbol, reason)
+	}
+}
+
+// recordUnclosedAtEnd 记一次期末强平失败（不可交易 / 无有效价）而保留的持仓。
+func (d *fillRunDiag) recordUnclosedAtEnd(symbol, reason string) {
+	if d == nil {
+		return
+	}
+	if d.unclosedAtEnd == nil {
+		d.unclosedAtEnd = make(map[string]int)
+	}
+	d.unclosedAtEnd[symbol]++
+	if d.unclosedSample == "" {
+		d.unclosedSample = fmt.Sprintf("%s reason=%s", symbol, reason)
+	}
 }
 
 // recordSuspended 记一次「symbol 在某日因停牌被跳过」。
@@ -120,7 +165,8 @@ func (d *fillRunDiag) recordTargetSizing(clamped bool) {
 // logSummary 在回测收尾时打一行汇总（无拦截则不打扰日志）。
 func (d *fillRunDiag) logSummary(logger zerolog.Logger) {
 	if d == nil || (d.suspendedTotal == 0 && d.truncations == 0 && d.noOpenPriceSkips == 0 &&
-		d.pendingAtRunEnd == 0 && d.duplicateSignalsMerged == 0 && d.sizingByTarget == 0) {
+		d.pendingAtRunEnd == 0 && d.duplicateSignalsMerged == 0 && d.sizingByTarget == 0 &&
+		d.stopLossDeferTot == 0 && len(d.unclosedAtEnd) == 0) {
 		return
 	}
 	logger.Info().
@@ -133,8 +179,13 @@ func (d *fillRunDiag) logSummary(logger zerolog.Logger) {
 		Int("duplicate_signals_merged", d.duplicateSignalsMerged).
 		Int("sizing_source_emit_target2", d.sizingByTarget).
 		Int("sizing_clamped_total", d.sizingClamped).
+		Int("stop_loss_deferred_total", d.stopLossDeferTot).
+		Int("stop_loss_deferred_symbols", len(d.stopLossDeferred)).
+		Int("unclosed_positions_at_end", len(d.unclosedAtEnd)).
 		Str("first_truncation", d.truncSample).
-		Msg("Fill realism (REV-09 / QT-02 / QT-21 / QT-26): suspended symbol-days skipped, orders capped by daily volume × liquidity_factor, next_open rejects recorded, duplicate signals merged, emit_target2 sizing clamped by policy")
+		Str("first_stop_loss_deferral", d.stopLossSample).
+		Str("first_unclosed_at_end", d.unclosedSample).
+		Msg("Fill realism (REV-09 / QT-02 / QT-21 / QT-26 / F1): suspended symbol-days skipped, orders capped by daily volume × liquidity_factor, next_open rejects recorded, duplicate signals merged, emit_target2 sizing clamped by policy, exit fills deferred when not tradable, end-of-run closes only at executable prices")
 }
 
 // liquidityFactor 返回配置的流动性系数：

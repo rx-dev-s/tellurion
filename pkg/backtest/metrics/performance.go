@@ -53,7 +53,11 @@ type TradeMetrics struct {
 }
 
 // CalculateTradeMetrics calculates trade-specific metrics.
-func CalculateTradeMetrics(trades []cdom.Trade, portfolioValues []cdom.PortfolioValue) TradeMetrics {
+//
+// initialCapital 是**期初资金**（回测开始前的本金）。F2 之后它与
+// GenerateBacktestResult 共用同一收益基准；传 0 时回退到首日权益（仅为兼容
+// 不掌握初始资金的调用方，生产路径必须传真实本金）。
+func CalculateTradeMetrics(trades []cdom.Trade, portfolioValues []cdom.PortfolioValue, initialCapital float64) TradeMetrics {
 	if len(trades) == 0 {
 		return TradeMetrics{}
 	}
@@ -61,7 +65,7 @@ func CalculateTradeMetrics(trades []cdom.Trade, portfolioValues []cdom.Portfolio
 	winRate, totalTrades, winTrades, loseTrades, avgHoldingDays := calculateTradeMetrics(trades, portfolioValues)
 
 	// Calculate Calmar ratio
-	annualReturn := calculateAnnualizedReturn(portfolioValues)
+	annualReturn := calculateAnnualizedReturn(portfolioValues, initialCapital)
 	maxDD, _ := CalculateMaxDrawdown(portfolioValues)
 	calmar := CalculateCalmarRatio(annualReturn, math.Abs(maxDD))
 
@@ -242,15 +246,22 @@ func CalculateCalmarRatio(annualReturn float64, maxDrawdown float64) float64 {
 }
 
 // calculateAnnualizedReturn calculates the annualized return from portfolio values.
-func calculateAnnualizedReturn(portfolioValues []cdom.PortfolioValue) float64 {
+//
+// 基准与 GenerateBacktestResult 同口径：**期初资金**（initialCapital）优先；
+// 未提供时才回退到首日权益。旧版一律用首日权益，会把「首日已发生的盈亏」
+// 从总收益里剃掉（审计 §3.2：首日权益 93.2 万时，真实总收益被低估近 7 个点）。
+func calculateAnnualizedReturn(portfolioValues []cdom.PortfolioValue, initialCapital float64) float64 {
 	if len(portfolioValues) < 2 {
 		return 0
 	}
 
-	startValue := portfolioValues[0].TotalValue
+	base := initialCapital
+	if base <= 0 {
+		base = portfolioValues[0].TotalValue
+	}
 	endValue := portfolioValues[len(portfolioValues)-1].TotalValue
 
-	if startValue <= 0 {
+	if base <= 0 {
 		return 0
 	}
 
@@ -264,7 +275,7 @@ func calculateAnnualizedReturn(portfolioValues []cdom.PortfolioValue) float64 {
 	}
 
 	// Annualized return
-	totalReturn := endValue / startValue
+	totalReturn := endValue / base
 	annualizedReturn := math.Pow(totalReturn, 1/years) - 1
 
 	return annualizedReturn
@@ -491,12 +502,18 @@ func GenerateBacktestResult(
 	}
 
 	endValue := portfolioValues[len(portfolioValues)-1].TotalValue
-	startValue := portfolioValues[0].TotalValue
+	// F2：总收益基准是**期初资金**，不是首日权益。首日权益已经含了当天
+	// 的盈亏/费用，用它做分母会系统性地吃掉首日损益（账户首日下跌时低估
+	// 全期收益，首日上涨时高估）。initialCapital 缺省（<=0）时才回退首日权益。
+	base := initialCapital
+	if base <= 0 {
+		base = portfolioValues[0].TotalValue
+	}
 
 	// Total return
 	totalReturn := 0.0
-	if startValue > 0 {
-		totalReturn = (endValue - startValue) / startValue
+	if base > 0 {
+		totalReturn = (endValue - base) / base
 	}
 
 	// Annualized return - use actual dates from portfolio values, not backtest date range
@@ -505,7 +522,7 @@ func GenerateBacktestResult(
 	actualEndDate := portfolioValues[len(portfolioValues)-1].Date
 	years := actualEndDate.Sub(actualStartDate).Hours() / (24 * 365.25)
 	annualReturn := totalReturn
-	if years > 0 && startValue > 0 {
+	if years > 0 && base > 0 {
 		annualReturn = math.Pow(1+totalReturn, 1/years) - 1
 	}
 
