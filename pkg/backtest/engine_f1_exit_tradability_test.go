@@ -183,6 +183,47 @@ func TestProcessStopLosses_DefersLimitDownThenFillsNextDay(t *testing.T) {
 	assert.False(t, tr.HasPosition(sym), "止损成交后仓位应清空")
 }
 
+// TestF1_StopLossHaltedBarWithSameDayBuy 覆盖「停牌 + T+1」组合：
+// 当日买入（T+1 冻结）且当日零成交量（停牌）时，止损不得成交，
+// 持仓必须原样保留并记顺延诊断。
+func TestF1_StopLossHaltedBarWithSameDayBuy(t *testing.T) {
+	const sym = "F1T1.SH"
+
+	v := viper.New()
+	v.Set("backtest.initial_capital", 1_000_000.0)
+	v.Set("backtest.commission_rate", 0.0003)
+	v.Set("backtest.slippage_rate", 0.0)
+	eng, err := NewEngine(v, marketdata.NewInMemoryProvider(), zerolog.Nop())
+	require.NoError(t, err)
+	rm, err := risk.NewRiskManager(risk.RiskManagerConfig{
+		TargetVolatility: 0.15, MaxPositionWeight: 0.10, MinPositionWeight: 0.01,
+		ATRPeriod: 14, BaseMultiplier: 2.0, BullMultiplier: 1.5, BearMultiplier: 1.5,
+		SidewaysMultiplier: 1.5, TakeProfitMult: 3.0, VolLookbackDays: 60,
+		AnnualizationFactor: 1.4142135623730951, FastMAPeriod: 50, SlowMAPeriod: 200,
+		RegimeVolLookback: 120,
+	}, zerolog.Nop())
+	require.NoError(t, err)
+	eng.SetRiskManager(rm)
+
+	tr := tracker.NewTracker(1_000_000, 0.0003, 0, contracts.DefaultTradingConfig(), zerolog.Nop())
+	state := &BacktestState{ID: "f1-halt-t1", Tracker: tr, TargetPositions: map[string]*domain.TargetPosition{}}
+	// 当日买入：不 AdvanceDay，T+1 冻结仍在。
+	_, err = tr.ExecuteTrade(sym, cdom.DirectionLong, 100, 10, f1Day, nil)
+	require.NoError(t, err)
+
+	halted := domain.OHLCV{Symbol: sym, Date: f1Day, Open: 8.9, High: 8.9, Low: 8.9, Close: 8.9, Volume: 0}
+	diag := newFillRunDiag()
+	fills := eng.processStopLosses(context.Background(), state, nil,
+		map[string]float64{sym: 8.9},
+		map[string][]domain.OHLCV{sym: {halted}},
+		map[string]bool{sym: true},
+		&cdom.MarketRegime{Trend: "sideways"}, f1Day, diag, zerolog.Nop())
+
+	assert.Empty(t, fills, "停牌 + T+1 冻结时不得产生止损成交")
+	assert.True(t, tr.HasPosition(sym), "持仓必须保留，不得伪造成交")
+	assert.Equal(t, 1, diag.stopLossDeferTot, "顺延必须留痕（可审计）")
+}
+
 // TestF1_ForceCloseHasNoCurrentPriceFallback 源码守卫：期末强平不得再出现
 // 「用 pos.CurrentPrice 兜底」的分支（审计原文要求）。
 func TestF1_ForceCloseHasNoCurrentPriceFallback(t *testing.T) {
