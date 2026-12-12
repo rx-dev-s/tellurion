@@ -204,6 +204,11 @@ var analysisRoutePolicy = authz.Policy{
 		"DELETE /api/tools",
 		"DELETE /api/tools/*path",
 
+		// 终局 holdout 评估（ODR-078 D6）：单条精确路径反代到 ai-service，
+		// 会发起一次隔离库回测并写 ai.* 实验账本 —— 与 explore 族同档，
+		// 不是纯读面（viewer 不得触发）。
+		"POST /api/research/terminal-eval",
+
 		// data-service 网关（同步触发 / 改排程 / ingest 都走这里）
 		"POST /api/sync/*path",
 		"PUT /api/sync/*path",

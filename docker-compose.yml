@@ -337,6 +337,13 @@ services:
       # 空值 = 不发 Authorization（第 3 态开放链路照旧），真鉴权栈下会在
       # 「指数别名 → 成分股」「lookback 日历」两处 401（不静默降权）。
       DATA_SERVICE_TOKEN: ${DATA_SERVICE_TOKEN:-}
+      # 终局 holdout 评估（ODR-078 D6）：两个键都必须指向**物理隔离**的
+      # 数据面 —— 一个独立 core 实例（数据源 = holdout 库、只读凭据）+ holdout
+      # 库只读 DSN（不跟随 DATABASE_URL / TEST_DATABASE_DSN）。
+      # 默认留空 = 端点 503，绝不退化到主库（同一份数据不能既做搜索集又做验证集）。
+      # 真跑终局评估时由部署侧导出这两个值，见 deploy/README.md。
+      TERMINAL_EVAL_HOLDOUT_BACKTEST_URL: ${TERMINAL_EVAL_HOLDOUT_BACKTEST_URL:-}
+      HOLDOUT_DATABASE_DSN: ${HOLDOUT_DATABASE_DSN:-}
       SERVER_CORS_ALLOWED_ORIGINS: ${SERVER_CORS_ALLOWED_ORIGINS:-}
       DATABASE_HOST: host.docker.internal
       DATABASE_PORT: 5432

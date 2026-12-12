@@ -3117,6 +3117,11 @@ ANY  /api/sync/*path              - Streaming reverse proxy to data-service
    一次注册 9 个方法、上游子路径不可枚举，yaml 用族条目
    （`/api/explore`、`/api/tools`、`/api/sync/{path}` 等）表达族语义。
 
+**精确反代（不进族豁免）**：`POST /api/research/terminal-eval`（ODR-078 D6）是
+单条精确路径——`/api/research/*` 前缀归 orchestration 的研究账本，整段反代会让
+两个宿主争同一前缀，因此 core 只转发这一条并在 yaml 里按普通路径登记（不带
+`x-served-by`：入口确实在代码里注册，只有请求 / 响应形状以 agent api-schema 为准）。
+
 **宿主声明**：`x-served-by: data-service` 只允许 `POST /api/ingest/raw` 与
 `POST /api/ingest/equitydeep` 两条（它们只在 `:8081` 注册，本文件 servers 是
 `:8085`）。断言里写死了「只应有 2 条且只能是这两条」——否则 `x-served-by`

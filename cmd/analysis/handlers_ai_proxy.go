@@ -18,6 +18,7 @@ package main
 //   - /api/pipeline（+ /api/pipeline/*path）
 //   - /api/explore（+ /api/explore/*path）
 //   - /api/tools（+ /api/tools/*path）
+//   - /api/research/terminal-eval（精确路径，非通配族；见下方说明）
 //
 // 精确路径与通配各注册一条：gin 的 *path 通配不匹配无尾斜杠的族根
 // （如 GET /api/tools 列表端点），漏掉精确路径会让 301 跟随把 POST 变
@@ -77,8 +78,17 @@ func registerAIProxyRoutes(router *gin.Engine, v *viper.Viper, logger zerolog.Lo
 			proxy.ServeHTTP(c.Writer, c.Request)
 		})
 	}
+
+	// 终局 holdout 评估（ODR-078 D6）是**单条精确路径**，不并入上面的通配族：
+	// `/api/research/*` 前缀归 orchestration 的研究账本（run / plan / replay），
+	// 整段反代会把两个宿主混在一个前缀下——谁在上面谁就吞掉对方的路径。
+	// 因此只转发 agent 真正拥有的这一条，其余 /api/research/* 仍由本进程处理。
+	router.POST("/api/research/terminal-eval", func(c *gin.Context) {
+		proxy.ServeHTTP(c.Writer, c.Request)
+	})
+
 	logger.Info().Str("target", target.String()).
-		Msg("AI proxy routes registered: /api/{copilot,pipeline,explore,tools} → ai-service")
+		Msg("AI proxy routes registered: /api/{copilot,pipeline,explore,tools} + /api/research/terminal-eval → ai-service")
 }
 
 // aiProxyUnreachableMessage 把反代失败翻译成可执行的提示。

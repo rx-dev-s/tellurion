@@ -93,6 +93,20 @@
   （Docker Desktop 上实测会把它从 IPv4 变 IPv6）。Linux 上确实要走宿主网关时
   按需自加，不要指望默认可用。
 
+## 终局 holdout 评估：两个环境变量走 override，默认留空即 503
+
+`ai-service` 的 `POST /api/research/terminal-eval`（ODR-078 D6，core 单条精确反代）
+需要**物理隔离**的 holdout 依赖，缺任一即 503，不退化到主库：
+
+| env | 含义 | 谁提供 |
+|---|---|---|
+| `TERMINAL_EVAL_HOLDOUT_BACKTEST_URL` | 一个独立 core 实例的地址，其数据源是 holdout 库（只读凭据） | 部署侧起隔离实例后显式给 |
+| `HOLDOUT_DATABASE_DSN` | holdout 库只读连接，agent 自己读指标 | 同上；不跟随 `DATABASE_URL` / `TEST_DATABASE_DSN` |
+
+本仓在基础 `docker-compose.yml` 的 `ai-service.environment` 里以 `${VAR:-}` 空默认
+声明这两个键（与 `CORE_SERVICE_TOKEN` 等同一写法）：默认栈**没有** holdout 实例是
+刻意的——同一份数据不能既是搜索集又是验证集；要给真值就在 `up` 前导出环境变量。
+
 ## 凭证只经 env 注入
 
 | env | 来源 Secret / key | 使用方 | 用途 |

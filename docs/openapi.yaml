@@ -5226,6 +5226,45 @@ paths:
         '503':
           description: ai-service unreachable
 
+  /api/research/terminal-eval:
+    post:
+      tags: [Data Proxy]
+      summary: 终局 holdout 评估（精确反代到 ai-service）
+      description: |
+        ODR-078 D6 的终局评估入口：在**隔离的 holdout 回测实例**上跑一次评估，
+        结果只记录到实验账本，不自动准入（通过 / 拒绝仍由人在采纳台账登记）。
+
+        与 `/api/explore/*` 等通配族的区别：这是**单条精确路径**，因为
+        `/api/research/*` 前缀归 orchestration 的研究账本（run / plan / replay），
+        整段反代会让两个宿主争同一前缀。core 只转发这一条，其余 `/api/research/*`
+        仍在本进程处理。
+
+        请求 / 响应形状以 `tellurion-agent:docs/api-schema.md` 为准；本文件只声明
+        「core 有这条入口」。上游未配置 holdout 实例（`TERMINAL_EVAL_HOLDOUT_BACKTEST_URL`
+        为空）时返回 503，不退化到主库。
+      operationId: proxyResearchTerminalEval
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: run_id / strategy / stock_pool / start_date / end_date / initial_capital / locked_params 必填；定义权威在 agent api-schema
+              additionalProperties: true
+      responses:
+        '200':
+          description: 评估回执（run_id / experiment_id / status / dataset_split / metrics / search_trials）
+        '400':
+          description: 入参不合法（缺必填字段 / initial_capital 非正）
+        '404':
+          description: run_id 在实验账本中不存在
+        '409':
+          description: 同一 run 已有终局评估（不重复评估）
+        '502':
+          description: holdout 回测实例返回错误
+        '503':
+          description: 未配置 holdout 实例，或 ai-service 不可达
+
   /api/sync/{path}:
     get:
       tags: [Data Proxy]

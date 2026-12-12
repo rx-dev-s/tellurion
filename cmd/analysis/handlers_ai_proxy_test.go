@@ -46,3 +46,54 @@ func TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv(t *testing.T) {
 		}
 	}
 }
+
+// TestAIProxy_TerminalEvalIsExactPath 钉住 ODR-078 D6 的接线形状：
+// `POST /api/research/terminal-eval` 必须原样转发到 ai-service（方法 + 路径 +
+// 载荷都不改写），但**同前缀的其它请求不得被吞**——它是单条精确路由，
+// 不是 `/api/research/*` 通配族（该前缀归 orchestration 研究账本）。
+func TestAIProxy_TerminalEvalIsExactPath(t *testing.T) {
+	var gotMethod, gotPath, gotBody string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"run_id":"r1","status":"completed"}`))
+	}))
+	defer backend.Close()
+
+	v := viper.New()
+	v.Set("ai_service.url", backend.URL)
+	router := gin.New()
+	registerAIProxyRoutes(router, v, zerolog.Nop())
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+
+	payload := `{"run_id":"r1"}`
+	resp, err := http.Post(srv.URL+"/api/research/terminal-eval", "application/json", strings.NewReader(payload))
+	if err != nil {
+		t.Fatalf("call gateway: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("want 200 from upstream, got %d", resp.StatusCode)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/research/terminal-eval" {
+		t.Fatalf("upstream saw %s %s, want POST /api/research/terminal-eval", gotMethod, gotPath)
+	}
+	if gotBody != payload {
+		t.Fatalf("payload must pass through unchanged, upstream saw %q", gotBody)
+	}
+
+	// 同一前缀的其它路径仍留在本进程（404 来自 gin，不是上游）：
+	// 若哪天有人把它改成族通配，这一条会变绿 → 红。
+	other, err := http.Get(srv.URL + "/api/research/runs")
+	if err != nil {
+		t.Fatalf("call gateway: %v", err)
+	}
+	defer other.Body.Close()
+	if other.StatusCode != http.StatusNotFound {
+		t.Fatalf("/api/research/runs must not be proxied, got %d", other.StatusCode)
+	}
+}
