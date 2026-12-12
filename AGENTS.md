@@ -43,7 +43,7 @@
   的发版明细见 contracts 仓 `CHANGELOG.md`，本节此前未逐版跟账、本次只把实际 pin 与消费点写准，不复述沿革。
   历史条目：`v0.20.0` 的 `DATA-OHLCV-NULLABLE-FIELDS` 纪律（`market.OHLCV.Turnover *float64`、
   `TradeDays *int`，nil = 未披露、0 = 确为 0；**不许把 nil 当 0**）仍有效）
-- `tellurion-kit` —— `v0.5.0`（2026-11-12 安全升级；其 `go.mod` 要求 `go >= 1.26.11`，本仓 `go` 指令随之对齐）
+- `tellurion-kit` —— `v0.7.0`（2026-12-01 升级：`statistics/process` 新增 HMM 估计与稳定性判定（`I-V08.P2/P6`；要 `FitHMM` 的消费方 pin 必须 ≥ `v0.7.0`）。此前 `v0.5.0` 是 2026-11-12 安全升级，其 `go.mod` 要求 `go >= 1.26.11`，本仓 `go` 指令自此对齐）
 
 ### 本仓的三条硬规则
 
