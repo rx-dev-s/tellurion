@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,40 @@ import (
 
 	"tellurion/pkg/domain"
 )
+
+// seedMarketFundamental 把一行财务数据写进 `market.stock_fundamentals`。
+//
+// F5-b 之后 core 的全部读入口都显式读 market；测试必须往同一张表灌数据，
+// 否则会重演审计里的「写 public、读 market」错位假绿。写路径刻意走裸 SQL、
+// 不走 core 的 Save*（那是 core 历史 public 表的写接口，不是 data 的写者）。
+func seedMarketFundamental(t *testing.T, store *PostgresStore, f *domain.FundamentalData) {
+	t.Helper()
+	_, err := store.DB().Exec(context.Background(), `
+		INSERT INTO market.stock_fundamentals (ts_code, trade_date, ann_date, end_date,
+			pe, pb, ps, roe, roa, debt_to_equity, gross_margin, net_margin,
+			revenue, net_profit, total_assets, total_liab)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		ON CONFLICT (ts_code, trade_date) DO UPDATE SET
+			ann_date = EXCLUDED.ann_date, end_date = EXCLUDED.end_date,
+			pe = EXCLUDED.pe, pb = EXCLUDED.pb, ps = EXCLUDED.ps,
+			roe = EXCLUDED.roe, roa = EXCLUDED.roa, debt_to_equity = EXCLUDED.debt_to_equity,
+			gross_margin = EXCLUDED.gross_margin, net_margin = EXCLUDED.net_margin,
+			revenue = EXCLUDED.revenue, net_profit = EXCLUDED.net_profit,
+			total_assets = EXCLUDED.total_assets, total_liab = EXCLUDED.total_liab`,
+		f.TsCode, f.TradeDate, nullableDate(f.AnnDate), nullableDate(f.EndDate),
+		f.PE, f.PB, f.PS, f.ROE, f.ROA, f.DebtToEquity, f.GrossMargin, f.NetMargin,
+		f.Revenue, f.NetProfit, f.TotalAssets, f.TotalLiab)
+	require.NoError(t, err, "灌 market.stock_fundamentals 夹具失败")
+}
+
+// cleanupMarketFundamental 删掉本用例的 market 夹具行。
+func cleanupMarketFundamental(t *testing.T, store *PostgresStore, tsCode string) {
+	t.Helper()
+	t.Cleanup(func() {
+		store.DB().Exec(context.Background(),
+			"DELETE FROM market.stock_fundamentals WHERE ts_code=$1", tsCode)
+	})
+}
 
 // 前视偏差（point-in-time）回归测试。
 //
@@ -44,18 +79,17 @@ func TestGetFundamentalsSnapshot_PIT_NotVisibleBeforeAnnouncement(t *testing.T) 
 	ctx := context.Background()
 
 	const tsCode = "TEST_PIT_LOOK.SH"
-	defer store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code=$1", tsCode)
+	cleanupMarketFundamental(t, store, tsCode)
 
 	// 三季报：报告期 9/30 截止，10/25 才对外披露。
-	row := &domain.FundamentalData{
+	seedMarketFundamental(t, store, &domain.FundamentalData{
 		TsCode:    tsCode,
 		TradeDate: parseDate("2024-09-30"), // ETL 用 end_date 顶替 trade_date
 		AnnDate:   parseDate("2024-10-25"),
 		EndDate:   parseDate("2024-09-30"),
 		PE:        floatPtr(12.0),
 		PB:        floatPtr(1.5),
-	}
-	require.NoError(t, store.SaveFundamentalData(ctx, row))
+	})
 
 	// 9/30：报告期最后一天，但公司尚未披露 —— 不可见。
 	onPeriodEnd, err := store.GetFundamentalsSnapshot(ctx, parseDate("2024-09-30"))
@@ -96,12 +130,12 @@ func TestGetFundamentalsSnapshot_PIT_NullAnnDateFallsBackToTradeDate(t *testing.
 	ctx := context.Background()
 
 	const tsCode = "TEST_PIT_NULLANN.SH"
-	defer store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code=$1", tsCode)
+	cleanupMarketFundamental(t, store, tsCode)
 
 	// 模拟 daily_basic 写入（SaveFundamentalBatch 的路径）：ann_date 为 NULL，
 	// trade_date 是真实交易日，PE 已是该日收盘口径。
 	_, err := store.DB().Exec(ctx, `
-		INSERT INTO stock_fundamentals (ts_code, trade_date, end_date, pe, pb)
+		INSERT INTO market.stock_fundamentals (ts_code, trade_date, end_date, pe, pb)
 		VALUES ($1, $2, $2, 12.0, 1.5)
 		ON CONFLICT (ts_code, trade_date) DO UPDATE SET pe = EXCLUDED.pe`,
 		tsCode, parseDate("2024-09-30"))
@@ -126,16 +160,15 @@ func TestGetFundamentals_PIT_NotVisibleBeforeAnnouncement(t *testing.T) {
 	ctx := context.Background()
 
 	const tsCode = "TEST_PIT_SINGLE.SH"
-	defer store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code=$1", tsCode)
+	cleanupMarketFundamental(t, store, tsCode)
 
-	row := &domain.FundamentalData{
+	seedMarketFundamental(t, store, &domain.FundamentalData{
 		TsCode:    tsCode,
 		TradeDate: parseDate("2024-09-30"),
 		AnnDate:   parseDate("2024-10-25"),
 		EndDate:   parseDate("2024-09-30"),
 		PE:        floatPtr(12.0),
-	}
-	require.NoError(t, store.SaveFundamentalData(ctx, row))
+	})
 
 	before, err := store.GetFundamentals(ctx, tsCode, parseDate("2024-10-01"))
 	require.NoError(t, err)
@@ -154,23 +187,23 @@ func TestGetFundamentalsSnapshot_PIT_PicksLatestDisclosedPeriod(t *testing.T) {
 	ctx := context.Background()
 
 	const tsCode = "TEST_PIT_MULTI.SH"
-	defer store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code=$1", tsCode)
+	cleanupMarketFundamental(t, store, tsCode)
 
 	peQ2, peQ3 := 10.0, 20.0
-	require.NoError(t, store.SaveFundamentalData(ctx, &domain.FundamentalData{
+	seedMarketFundamental(t, store, &domain.FundamentalData{
 		TsCode:    tsCode,
 		TradeDate: parseDate("2024-06-30"),
 		AnnDate:   parseDate("2024-08-20"),
 		EndDate:   parseDate("2024-06-30"),
 		PE:        &peQ2,
-	}))
-	require.NoError(t, store.SaveFundamentalData(ctx, &domain.FundamentalData{
+	})
+	seedMarketFundamental(t, store, &domain.FundamentalData{
 		TsCode:    tsCode,
 		TradeDate: parseDate("2024-09-30"),
 		AnnDate:   parseDate("2024-10-25"),
 		EndDate:   parseDate("2024-09-30"),
 		PE:        &peQ3,
-	}))
+	})
 
 	// 10/01：只有半年报（8/20 披露）可见，三季报尚未披露。
 	got, err := store.GetFundamentalsSnapshot(ctx, parseDate("2024-10-01"))
@@ -218,6 +251,7 @@ func TestSaveFundamentalBatch_PathA_WritesAnnDate(t *testing.T) {
 
 	const tsCode = "TEST_PATHA.SH"
 	defer store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code=$1", tsCode)
+	cleanupMarketFundamental(t, store, tsCode)
 
 	periodEnd := parseDate("2024-09-30")
 	announced := parseDate("2024-10-25")
@@ -241,6 +275,15 @@ func TestSaveFundamentalBatch_PathA_WritesAnnDate(t *testing.T) {
 	// 关键断言：可用日是披露日，**不是**报告期截止日。
 	assert.Equal(t, announced.Format("2006-01-02"), fmtTime(available),
 		"可用日必须是披露日；若是报告期截止日，三季报在 9/30 就可见了")
+
+	// 读入口现在显式读 market；把同一行灌进 market 才能验证 PIT 可见性。
+	seedMarketFundamental(t, store, &domain.FundamentalData{
+		TsCode:    tsCode,
+		TradeDate: periodEnd,
+		AnnDate:   announced,
+		EndDate:   periodEnd,
+		PE:        float64PtrOf(12),
+	})
 
 	// 截止日当天不可见，披露后才可见。
 	snapBefore, err := store.GetFundamentalsSnapshot(ctx, parseDate("2024-10-01"))
@@ -317,6 +360,24 @@ func TestFundamentalsPITQueriesTargetMarketSchema(t *testing.T) {
 	}
 }
 
+// TestFundamentalsSourceHasNoBareReadTable 源码级护栏：fundamentals.go 里
+// 任何读查询都不得裸写 `stock_fundamentals`（写路径除外——它们仍是 core 的
+// 历史 public 表，生产写者是 tellurion-data）。
+//
+// 为什么单列「FROM 裸表名」而不是全文禁词：写语句是 `INSERT INTO ...`，
+// 与读口径是两件事；本护栏只钉读。
+func TestFundamentalsSourceHasNoBareReadTable(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile("fundamentals.go")
+	require.NoError(t, err)
+	src := string(raw)
+	assert.NotContains(t, src, "FROM stock_fundamentals",
+		"读查询又裸写表名了：本仓不设 search_path，裸名会静默落到 public 空壳")
+	assert.NotContains(t, src, "FROM stock_fundamentals sf",
+		"ScreenFundamentals 的裸表名别名又回来了")
+}
+
 // TestGetFundamentalsPIT_ReadsMarketSchema 是行为腿：只往 market 写，PIT 入口
 // 必须读得到；public 那张空表不参与。切 schema 之前这条是红的（读 public ⇒ 0 行）。
 func TestGetFundamentalsPIT_ReadsMarketSchema(t *testing.T) {
@@ -391,6 +452,7 @@ func TestSaveFundamentalData_ZeroAnnDateBecomesNull(t *testing.T) {
 
 	const tsCode = "TEST_ZEROANN.SH"
 	defer store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code=$1", tsCode)
+	cleanupMarketFundamental(t, store, tsCode)
 
 	require.NoError(t, store.SaveFundamentalData(ctx, &domain.FundamentalData{
 		TsCode:    tsCode,
@@ -404,7 +466,14 @@ func TestSaveFundamentalData_ZeroAnnDateBecomesNull(t *testing.T) {
 		SELECT ann_date FROM stock_fundamentals WHERE ts_code=$1`, tsCode).Scan(&ann))
 	assert.Nil(t, ann, "零值 ann_date 必须写成 NULL，否则 COALESCE 会拿到 0001-01-01")
 
-	// 而且回退到 trade_date 之后这条数据应当是可见的。
+	// 而且回退到 trade_date 之后这条数据应当是可见的（读入口读 market，
+	// 因此把同一行按 daily_basic 形状灌进 market）。
+	seedMarketFundamental(t, store, &domain.FundamentalData{
+		TsCode:    tsCode,
+		TradeDate: parseDate("2024-09-30"),
+		EndDate:   parseDate("2024-09-30"),
+		PE:        float64PtrOf(12),
+	})
 	snap, err := store.GetFundamentalsSnapshot(ctx, parseDate("2024-10-01"))
 	require.NoError(t, err)
 	assert.True(t, containsTsCode(snap, tsCode))

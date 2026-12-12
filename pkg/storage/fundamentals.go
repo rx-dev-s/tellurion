@@ -48,6 +48,13 @@ func nullableDate(t time.Time) *time.Time {
 // 部署的 search_path。
 const fundamentalsPITTable = "market.stock_fundamentals"
 
+// fundamentalsReadTable 是所有基本面**读**入口共用的显式表名。
+//
+// 与 fundamentalsPITTable 同源（同一张物理表），单独命名是为了表达
+// 「快照 / 明细 / 筛选」也走同一个 schema 限定 —— F5-b 之前它们裸写
+// `stock_fundamentals`，在部署库里静默落到 public 空壳（0 行）。
+const fundamentalsReadTable = "market.stock_fundamentals"
+
 // fundamentalsPITSQL / fundamentalsPITBulkSQL 只被上面两个 PIT 入口使用。
 // 抽成常量是为了让护栏测试能直接断言「读的是哪张表」—— 这两条查询此前
 // 裸写表名，静默指向空表，行为正确性完全取决于部署的 search_path。
@@ -107,10 +114,10 @@ const fundamentalsPITBulkSQL = `
 func (s *PostgresStore) GetFundamentalsSnapshot(ctx context.Context, cutoffDate time.Time) ([]domain.FundamentalData, error) {
 	query := `
 		SELECT DISTINCT ON (ts_code)
-			id, ts_code, trade_date, ann_date, end_date,
+			ts_code, trade_date, ann_date, end_date,
 			pe, pb, ps, roe, roa, debt_to_equity, gross_margin, net_margin,
-			revenue, net_profit, total_assets, total_liab, created_at
-		FROM stock_fundamentals
+			revenue, net_profit, total_assets, total_liab
+		FROM ` + fundamentalsReadTable + `
 		WHERE available_date <= $1 AND pe IS NOT NULL
 	ORDER BY ts_code, available_date DESC, end_date DESC NULLS LAST
 	`
@@ -126,11 +133,13 @@ func (s *PostgresStore) GetFundamentalsSnapshot(ctx context.Context, cutoffDate 
 		// ann_date / end_date 在 daily_basic 写入路径下可能为 NULL，
 		// 直接扫进 time.Time 会报 "cannot scan NULL"，故用 NullTime 承接。
 		var annDate, endDate sql.NullTime
+		// market.stock_fundamentals 没有 id / created_at（形状由 tellurion-data 定义），
+		// 故这两列不参与扫描；domain 侧保持零值。
 		if err := rows.Scan(
-			&f.ID, &f.TsCode, &f.TradeDate, &annDate, &endDate,
+			&f.TsCode, &f.TradeDate, &annDate, &endDate,
 			&f.PE, &f.PB, &f.PS, &f.ROE, &f.ROA, &f.DebtToEquity,
 			&f.GrossMargin, &f.NetMargin, &f.Revenue, &f.NetProfit,
-			&f.TotalAssets, &f.TotalLiab, &f.CreatedAt,
+			&f.TotalAssets, &f.TotalLiab,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan fundamental row: %w", err)
 		}
@@ -312,7 +321,7 @@ func (s *PostgresStore) GetFundamental(ctx context.Context, symbol string, date 
 	query := `
 		SELECT ts_code, available_date, pe, pb, ps, roe, roa, debt_to_equity,
 			gross_margin, net_margin, revenue, net_profit, total_assets, total_liab
-		FROM stock_fundamentals
+		FROM ` + fundamentalsReadTable + `
 		WHERE ts_code = $1 AND available_date <= $2
 		ORDER BY available_date DESC, end_date DESC NULLS LAST
 		LIMIT 1
@@ -348,7 +357,7 @@ func (s *PostgresStore) GetFundamentals(ctx context.Context, symbol string, date
 			pe, pb, ps, roe, roa, debt_to_equity,
 			gross_margin, net_margin,
 			revenue, net_profit, total_assets, total_liab
-		FROM stock_fundamentals
+		FROM ` + fundamentalsReadTable + `
 		WHERE ts_code = $1 AND available_date <= $2
 		ORDER BY available_date DESC, end_date DESC NULLS LAST
 	`
@@ -458,20 +467,20 @@ func (s *PostgresStore) SaveFundamentalDataBatch(ctx context.Context, records []
 // GetFundamentalDataLatest retrieves the latest fundamental data for a symbol.
 func (s *PostgresStore) GetFundamentalDataLatest(ctx context.Context, tsCode string) (*domain.FundamentalData, error) {
 	query := `
-		SELECT id, ts_code, trade_date, ann_date, end_date,
+		SELECT ts_code, trade_date, ann_date, end_date,
 			pe, pb, ps, roe, roa, debt_to_equity, gross_margin, net_margin,
-			revenue, net_profit, total_assets, total_liab, created_at
-		FROM stock_fundamentals
+			revenue, net_profit, total_assets, total_liab
+		FROM ` + fundamentalsReadTable + `
 		WHERE ts_code = $1
 		ORDER BY available_date DESC, end_date DESC NULLS LAST
 		LIMIT 1
 	`
 	var f domain.FundamentalData
 	err := s.pool.QueryRow(ctx, query, tsCode).Scan(
-		&f.ID, &f.TsCode, &f.TradeDate, &f.AnnDate, &f.EndDate,
+		&f.TsCode, &f.TradeDate, &f.AnnDate, &f.EndDate,
 		&f.PE, &f.PB, &f.PS, &f.ROE, &f.ROA, &f.DebtToEquity,
 		&f.GrossMargin, &f.NetMargin, &f.Revenue, &f.NetProfit,
-		&f.TotalAssets, &f.TotalLiab, &f.CreatedAt,
+		&f.TotalAssets, &f.TotalLiab,
 	)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -489,20 +498,20 @@ func (s *PostgresStore) GetFundamentalDataHistory(ctx context.Context, tsCode st
 
 	if startDate != nil && endDate != nil {
 		query = `
-			SELECT id, ts_code, trade_date, ann_date, end_date,
+			SELECT ts_code, trade_date, ann_date, end_date,
 				pe, pb, ps, roe, roa, debt_to_equity, gross_margin, net_margin,
-				revenue, net_profit, total_assets, total_liab, created_at
-			FROM stock_fundamentals
+				revenue, net_profit, total_assets, total_liab
+			FROM ` + fundamentalsReadTable + `
 			WHERE ts_code = $1 AND available_date >= $2 AND available_date <= $3
 			ORDER BY available_date DESC, end_date DESC NULLS LAST
 		`
 		args = []interface{}{tsCode, *startDate, *endDate}
 	} else {
 		query = `
-			SELECT id, ts_code, trade_date, ann_date, end_date,
+			SELECT ts_code, trade_date, ann_date, end_date,
 				pe, pb, ps, roe, roa, debt_to_equity, gross_margin, net_margin,
-				revenue, net_profit, total_assets, total_liab, created_at
-			FROM stock_fundamentals
+				revenue, net_profit, total_assets, total_liab
+			FROM ` + fundamentalsReadTable + `
 			WHERE ts_code = $1
 			ORDER BY available_date DESC, end_date DESC NULLS LAST
 		`
@@ -519,10 +528,10 @@ func (s *PostgresStore) GetFundamentalDataHistory(ctx context.Context, tsCode st
 	for rows.Next() {
 		var f domain.FundamentalData
 		if err := rows.Scan(
-			&f.ID, &f.TsCode, &f.TradeDate, &f.AnnDate, &f.EndDate,
+			&f.TsCode, &f.TradeDate, &f.AnnDate, &f.EndDate,
 			&f.PE, &f.PB, &f.PS, &f.ROE, &f.ROA, &f.DebtToEquity,
 			&f.GrossMargin, &f.NetMargin, &f.Revenue, &f.NetProfit,
-			&f.TotalAssets, &f.TotalLiab, &f.CreatedAt,
+			&f.TotalAssets, &f.TotalLiab,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan fundamental data row: %w", err)
 		}
@@ -567,7 +576,7 @@ func buildScreenFundamentalsQuery(filters domain.ScreenFilters, date *time.Time,
 	query := `
 		SELECT sf.ts_code, sf.pe, sf.pb, sf.ps, sf.roe, sf.roa, sf.debt_to_equity,
 			sf.gross_margin, sf.net_margin, st.market_cap
-		FROM stock_fundamentals sf
+		FROM ` + fundamentalsReadTable + ` sf
 		LEFT JOIN market.stocks st ON sf.ts_code = st.symbol
 	`
 	var conditions []string
@@ -586,7 +595,7 @@ func buildScreenFundamentalsQuery(filters domain.ScreenFilters, date *time.Time,
 				SELECT ts_code, pe, pb, ps, roe, roa, debt_to_equity,
 					gross_margin, net_margin,
 					ROW_NUMBER() OVER (PARTITION BY ts_code ORDER BY available_date DESC, end_date DESC NULLS LAST) as rn
-				FROM stock_fundamentals
+				FROM ` + fundamentalsReadTable + `
 			) sf
 			LEFT JOIN market.stocks st ON sf.ts_code = st.symbol
 			WHERE sf.rn = 1

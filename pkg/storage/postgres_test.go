@@ -92,6 +92,8 @@ func TestSaveFundamentalData_and_GetFundamentalDataLatest(t *testing.T) {
 
 	err := store.SaveFundamentalData(ctx, fd)
 	require.NoError(t, err)
+	// 读入口显式读 market；另灌一份同名夹具到 market 才能验证 GetLatest。
+	seedMarketFundamental(t, store, fd)
 
 	result, err := store.GetFundamentalDataLatest(ctx, "TEST_FD_001.SH")
 	require.NoError(t, err)
@@ -102,6 +104,7 @@ func TestSaveFundamentalData_and_GetFundamentalDataLatest(t *testing.T) {
 
 	// Cleanup
 	store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code='TEST_FD_001.SH'")
+	cleanupMarketFundamental(t, store, "TEST_FD_001.SH")
 }
 
 func TestSaveFundamentalDataBatch(t *testing.T) {
@@ -116,6 +119,9 @@ func TestSaveFundamentalDataBatch(t *testing.T) {
 
 	err := store.SaveFundamentalDataBatch(ctx, records)
 	require.NoError(t, err)
+	for _, r := range records {
+		seedMarketFundamental(t, store, r)
+	}
 
 	history, err := store.GetFundamentalDataHistory(ctx, "TEST_FD_BATCH.SH",
 		timePtr(parseDate("2024-01-01")), timePtr(parseDate("2024-12-31")))
@@ -124,6 +130,7 @@ func TestSaveFundamentalDataBatch(t *testing.T) {
 
 	// Cleanup
 	store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code='TEST_FD_BATCH.SH'")
+	cleanupMarketFundamental(t, store, "TEST_FD_BATCH.SH")
 }
 
 // E1（2026-12-12）：原用例查真实符号后断言 `len >= 0`（恒真）。
@@ -134,9 +141,7 @@ func TestGetFundamentalDataHistory(t *testing.T) {
 	ctx := context.Background()
 
 	symbol := fmt.Sprintf("TFH%d.SH", time.Now().UnixNano()%1_000_000_000)
-	t.Cleanup(func() {
-		store.DB().Exec(context.Background(), "DELETE FROM stock_fundamentals WHERE ts_code=$1", symbol)
-	})
+	cleanupMarketFundamental(t, store, symbol)
 
 	pe1, pe2, pe3 := 10.0, 20.0, 30.0
 	records := []*domain.FundamentalData{
@@ -147,7 +152,9 @@ func TestGetFundamentalDataHistory(t *testing.T) {
 		{TsCode: symbol, TradeDate: parseDate("2024-07-15"), AnnDate: parseDate("2024-07-20"),
 			EndDate: parseDate("2024-06-30"), PE: &pe3},
 	}
-	require.NoError(t, store.SaveFundamentalDataBatch(ctx, records))
+	for _, r := range records {
+		seedMarketFundamental(t, store, r)
+	}
 
 	// 全区间：三条都在，按 available_date（= ann_date）倒序。
 	history, err := store.GetFundamentalDataHistory(ctx, symbol,
@@ -191,6 +198,13 @@ func TestScreenFundamentals_Integration(t *testing.T) {
 		ROE:       &roe,
 	}
 	store.SaveFundamentalData(ctx, fd)
+	seedMarketFundamental(t, store, fd)
+	_, err := store.DB().Exec(ctx, `
+		INSERT INTO market.stocks (symbol, name, exchange, market_cap)
+		VALUES ($1, $2, 'SSE', 1e10)
+		ON CONFLICT (symbol) DO UPDATE SET market_cap = EXCLUDED.market_cap`,
+		"TEST_SCREEN_001.SH", "Test Screen Stock")
+	require.NoError(t, err)
 
 	// Run screen
 	peMax := 20.0
@@ -202,6 +216,8 @@ func TestScreenFundamentals_Integration(t *testing.T) {
 
 	// Cleanup
 	store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code='TEST_SCREEN_001.SH'")
+	cleanupMarketFundamental(t, store, "TEST_SCREEN_001.SH")
+	store.DB().Exec(ctx, "DELETE FROM market.stocks WHERE symbol='TEST_SCREEN_001.SH'")
 }
 
 func floatPtr(v float64) *float64 { return &v }

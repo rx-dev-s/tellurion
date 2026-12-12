@@ -27,6 +27,32 @@ CREATE TABLE IF NOT EXISTS market.ohlcv_minute (
 
 CREATE INDEX IF NOT EXISTS idx_ohlcv_minute_symbol_ts ON market.ohlcv_minute (symbol, ts DESC);
 
+-- 形状镜像 tellurion-data:internal/schema/market.go 的 `market.stock_fundamentals`
+-- （`pkg/storage` 的全部基本面读入口显式读它；无 id / created_at）。
+CREATE TABLE IF NOT EXISTS market.stock_fundamentals (
+    ts_code VARCHAR(20) NOT NULL,
+    trade_date DATE NOT NULL,
+    ann_date DATE,
+    end_date DATE,
+    pe DOUBLE PRECISION,
+    pb DOUBLE PRECISION,
+    ps DOUBLE PRECISION,
+    roe DOUBLE PRECISION,
+    roa DOUBLE PRECISION,
+    debt_to_equity DOUBLE PRECISION,
+    gross_margin DOUBLE PRECISION,
+    net_margin DOUBLE PRECISION,
+    revenue DOUBLE PRECISION,
+    net_profit DOUBLE PRECISION,
+    total_assets DOUBLE PRECISION,
+    total_liab DOUBLE PRECISION,
+    available_date DATE GENERATED ALWAYS AS (COALESCE(ann_date, trade_date)) STORED,
+    CONSTRAINT pk_stock_fundamentals PRIMARY KEY (ts_code, trade_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_stock_fundamentals_available
+    ON market.stock_fundamentals (ts_code, available_date DESC);
+
 CREATE TABLE IF NOT EXISTS market.stock_sector_map (
     symbol      VARCHAR(20) NOT NULL,
     sector_code VARCHAR(32) NOT NULL,

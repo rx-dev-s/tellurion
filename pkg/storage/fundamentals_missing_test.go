@@ -21,15 +21,16 @@ func TestGetFundamentals_NullStaysNil(t *testing.T) {
 	ctx := context.Background()
 
 	const tsCode = "TEST_MISSING_PE.SH"
-	defer store.DB().Exec(ctx, "DELETE FROM stock_fundamentals WHERE ts_code=$1", tsCode)
+	cleanupMarketFundamental(t, store, tsCode)
 
 	// 只填 PB，其余留 nil —— 模拟一期只披露了部分指标的财报。
 	pb := 1.4
-	require.NoError(t, store.SaveFundamental(ctx, &domain.Fundamental{
-		Symbol: tsCode,
-		Date:   parseDate("2024-09-30"),
-		PB:     &pb,
-	}))
+	seedMarketFundamental(t, store, &domain.FundamentalData{
+		TsCode:    tsCode,
+		TradeDate: parseDate("2024-09-30"),
+		EndDate:   parseDate("2024-09-30"),
+		PB:        &pb,
+	})
 
 	rows, err := store.GetFundamentals(ctx, tsCode, parseDate("2024-12-31"))
 	require.NoError(t, err)
