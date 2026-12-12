@@ -607,3 +607,42 @@ func TestTraderAgainstRealBrokerProcess(t *testing.T) {
 
 // contracts v0.17.0 tri-state helpers (test-only).
 func ptrF64(v float64) *float64 { return &v }
+
+// TestBrokerHTTPPortUsesCallerClientOrderID_F9 钉住幂等键：调用方给了就逐字用，
+// 重试不重新生成（否则「重试」= 第二笔新订单）。
+func TestBrokerHTTPPortUsesCallerClientOrderID_F9(t *testing.T) {
+	srv, fake := newFakeBroker(t, "service-token", map[string]float64{"000001": 12.5})
+	// 端口自带的生成器会给出另一个值；调用方键必须优先。
+	port := newBrokerPortForTest(t, srv, fixedClientOrderID("core-generated-should-not-win"))
+
+	req := execution.OrderRequest{
+		Symbol:        "000001.SZ",
+		ClientOrderID: "core-intent-abc123",
+		Direction:     cdom.DirectionLong,
+		OrderType:     domain.OrderTypeMarket,
+		Quantity:      100,
+	}
+	_, err := port.SubmitOrder(context.Background(), req)
+	require.NoError(t, err)
+	_, err = port.SubmitOrder(context.Background(), req)
+	require.NoError(t, err)
+
+	reqs := fake.recordedRequests()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, "core-intent-abc123", reqs[0].ClientOrderID)
+	assert.Equal(t, "core-intent-abc123", reqs[1].ClientOrderID,
+		"同一意图重试必须复用幂等键（网关据此幂等重放）")
+}
+
+func TestBrokerHTTPPortRejectsIllegalClientOrderID(t *testing.T) {
+	srv, fake := newFakeBroker(t, "service-token", nil)
+	port := newBrokerPortForTest(t, srv)
+
+	_, err := port.SubmitOrder(context.Background(), execution.OrderRequest{
+		Symbol: "000001.SZ", ClientOrderID: "bad id with spaces",
+		Direction: cdom.DirectionLong, OrderType: domain.OrderTypeMarket, Quantity: 100,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "client_order_id")
+	assert.Empty(t, fake.recordedRequests(), "非法幂等键不得发出任何 wire 请求")
+}

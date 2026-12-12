@@ -147,10 +147,12 @@ func TestEmergencyFlatten_SuccessCallsTraderOnceAndPassesThrough(t *testing.T) {
 	h := NewExecutionHandler(trader, zerolog.Nop(), "kill-token")
 
 	w := postFlatten(t, h, `{"confirmation_token":"kill-token","reason":"risk drill"}`, "Bearer kill-token")
-	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	// F9：有 skipped ⇒ 不是「全部清掉」，必须 409 而不是 200。
+	require.Equal(t, http.StatusConflict, w.Code, "body: %s", w.Body.String())
 
 	var resp emergencyFlattenResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.True(t, resp.PartialFailure, "skipped 非空必须显式标 partial_failure")
 	assert.Equal(t, "risk drill", resp.Reason)
 	assert.Equal(t, 999.5, resp.SoldTotal)
 	require.Len(t, resp.Sold, 1)

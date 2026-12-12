@@ -382,6 +382,9 @@ type createOrderRequest struct {
 	// 那一处生成一次）。字段无 binding tag：缺失/空白要回**专用错误码**，
 	// 而不是 gin 的通用 binding 文案。
 	DecisionID string `json:"decision_id"`
+	// ClientOrderID 是订单意图幂等键（F9）。调用方生成、重试复用同一值；
+	// 缺省 = 由 broker 通道生成（legacy），生产 UI 必须带上。
+	ClientOrderID string `json:"client_order_id"`
 }
 
 // errCodeDecisionIDRequired 是「手工单请求缺 decision_id」的错误码。
@@ -423,6 +426,11 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
+	if id := strings.TrimSpace(req.ClientOrderID); id != "" {
+		// F9：幂等键随 context 一路传到 brokerhttp 的 client_order_id；
+		// 重试同一键 ⇒ 网关幂等重放，不产生第二笔。
+		ctx = trading.WithClientOrderID(ctx, id)
+	}
 
 	// P1a④（ODR-075 D1）：报送前必须先过 core 进程内的同步裁决。
 	// 三条出口都要分清：未装配（503，不静默放行）、裁决失败（503，闸门故障）、
@@ -644,6 +652,8 @@ type emergencyFlattenResponse struct {
 	CompletedAt time.Time                       `json:"completed_at"`
 	Reason      string                          `json:"reason"`
 	LatencyMS   int64                           `json:"latency_ms"`
+	// PartialFailure 为 true 表示 skipped 非空：响应 HTTP 状态也不是 200（F9）。
+	PartialFailure bool `json:"partial_failure"`
 }
 
 // emergencyFlattenHandler implements the kill-switch endpoint
@@ -735,5 +745,17 @@ func (h *ExecutionHandler) emergencyFlattenHandler(c *gin.Context) {
 		Reason:      result.Reason,
 		LatencyMS:   result.CompletedAt.Sub(result.StartedAt).Milliseconds(),
 	}
-	c.JSON(http.StatusOK, resp)
+	// F9：紧急清仓「部分未成交」不是成功。用 409 明确告诉调用方（与 200 的
+	// 「全部清掉」可区分），响应体仍带完整已卖/未卖清单与原因。
+	status := http.StatusOK
+	if len(result.Skipped) > 0 {
+		status = http.StatusConflict
+		resp.PartialFailure = true
+		h.logger.Warn().
+			Int("sold", len(result.Sold)).
+			Int("skipped", len(result.Skipped)).
+			Str("reason", result.Reason).
+			Msg("emergency flatten COMPLETED WITH SKIPS — response is 409, not 200")
+	}
+	c.JSON(status, resp)
 }

@@ -52,10 +52,14 @@ type ExecutionPort interface {
 // port 是跨进程/跨实现的边界，携带 ID/时间戳等引擎侧簿记字段只会
 // 让边界语义变糊。
 type OrderRequest struct {
-	Symbol    string
-	Direction cdom.Direction
-	OrderType domain.OrderType
-	Quantity  float64
+	Symbol string
+	// ClientOrderID 是调用方生成的幂等键（重试必须复用同一值）。
+	// 空 = 未提供，由执行实现生成一次（legacy 行为）；F9 之后生产调用方
+	// （手工单 UI / 执行算法）必须提供，否则「重试」会变成第二笔新订单。
+	ClientOrderID string
+	Direction     cdom.Direction
+	OrderType     domain.OrderType
+	Quantity      float64
 	// Price：限价单为限价；市价单必须为 0（与 trading.LiveTrader 约定一致）。
 	Price float64
 

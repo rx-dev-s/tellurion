@@ -209,11 +209,12 @@ func (t *Trader) HealthCheck(ctx context.Context) error { return t.port.HealthCh
 func (t *Trader) SubmitOrder(ctx context.Context, symbol string, direction cdom.Direction,
 	orderType domain.OrderType, quantity, price float64) (*trading.OrderResult, error) {
 	res, err := t.port.SubmitOrder(ctx, execution.OrderRequest{
-		Symbol:    symbol,
-		Direction: direction,
-		OrderType: orderType,
-		Quantity:  quantity,
-		Price:     price,
+		Symbol:        symbol,
+		ClientOrderID: trading.ClientOrderIDFromContext(ctx),
+		Direction:     direction,
+		OrderType:     orderType,
+		Quantity:      quantity,
+		Price:         price,
 	})
 	if err != nil {
 		return nil, err

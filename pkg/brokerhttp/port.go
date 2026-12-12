@@ -237,9 +237,19 @@ func (p *BrokerHTTPPort) SubmitOrder(ctx context.Context, req execution.OrderReq
 		return nil, fmt.Errorf("broker_http: %s 的到达价非法，拒绝下单: %w", req.Symbol, err)
 	}
 
-	clientOrderID, err := p.newOrderID()
-	if err != nil {
-		return nil, fmt.Errorf("broker_http: generate client_order_id: %w", err)
+	// F9：调用方给了幂等键就逐字沿用（重试同一键 ⇒ 网关按幂等重放，不产生
+	// 第二笔）；没给才生成一次（legacy）。绝不在这里「重新生成一个更新的 ID」——
+	// 那正是「看起来成功、实际下了两笔」的来源。
+	clientOrderID := strings.TrimSpace(req.ClientOrderID)
+	if clientOrderID != "" {
+		if err := validateClientOrderID(clientOrderID); err != nil {
+			return nil, err
+		}
+	} else {
+		clientOrderID, err = p.newOrderID()
+		if err != nil {
+			return nil, fmt.Errorf("broker_http: generate client_order_id: %w", err)
+		}
 	}
 	wireReq := broker.OrderRequest{
 		ClientOrderID: clientOrderID,
@@ -627,6 +637,24 @@ func stateMessage(state broker.OrderState) string {
 }
 
 // ─── client_order_id 与本地元数据缓存 ───────────────────────────────
+
+// validateClientOrderID 是调用方幂等键的最小形状校验。
+//
+// 不强制 `core-` 前缀（契约只要求「调用方生成、重试不变」），但必须是非空、
+// 长度 ≤ 64、仅 [A-Za-z0-9_.-]；空串已在上游被替换成生成值。
+func validateClientOrderID(id string) error {
+	if len(id) > 64 {
+		return fmt.Errorf("broker_http: client_order_id too long (%d > 64)", len(id))
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+		default:
+			return fmt.Errorf("broker_http: client_order_id contains illegal character %q", r)
+		}
+	}
+	return nil
+}
 
 // defaultClientOrderID 生成 `core-<16 字节 hex>`。调用方生成、重试不变是
 // 契约要求 —— 本端口每次 SubmitOrder 只生成一次，重试由调用方复用同一 ID。
