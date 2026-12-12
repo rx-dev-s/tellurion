@@ -3,6 +3,7 @@ package backtest
 import (
 	"encoding/json"
 	"os"
+	"sort"
 	"testing"
 	"time"
 
@@ -397,8 +398,21 @@ func TestInvariant_EquityCurveIsNonEmptyAfterBacktest(t *testing.T) {
 // Run the backtest engine against the golden fixture and assert metrics.
 // ------------------------------------------------------------------------------
 
+// goldenMomentum5Stock1YrReturn / FinalValue 是本 fixture 上 buy-and-hold 的
+// **独立冻结向量**（A/B-1，2026-12-12 用真实权益曲线实测后固定）。
+//
+// 它故意不取 fixture 自带的 expected_output.total_return=0.18：那个数从未
+// 被任何断言验证过，原用例拿它跟自己比（InDelta(0.18, 0.15)），改 fixture
+// 或让现金不减都仍绿。两者的差距本身就是本用例要报的结论，只能是差值，
+// 不能靠改期望值抹平。
+const (
+	goldenMomentum5Stock1YrReturn     = 0.01277552046747
+	goldenMomentum5Stock1YrFinalValue = 1012775.5205
+)
+
 // TestGolden_Momentum5Stock1Yr runs the engine on the golden fixture and
-// checks high-level metrics against expected values.
+// asserts the **actual** equity curve and return against a frozen golden
+// vector (B1).
 func TestGolden_Momentum5Stock1Yr(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping golden fixture regression test in -short mode")
@@ -418,17 +432,16 @@ func TestGolden_Momentum5Stock1Yr(t *testing.T) {
 	ohlcv := fixtureToOHLCV(fixture.OHLCV)
 	symbols := fixture.Metadata.Symbols
 
-	// Simple momentum strategy: buy on day 0, sell on last day.
-	// If fixture has signals, use those instead.
 	if len(fixture.Signals) > 0 {
-		// Replay signals
+		// Replay signals —— 错误必须接住：静默丢弃 ExecuteTrade 的失败会让
+		// 「成交没发生」与「成交发生」产出同一条曲线。
 		signalByDate := make(map[string][]FixtureSignal)
 		for _, s := range fixture.Signals {
 			signalByDate[s.Date] = append(signalByDate[s.Date], s)
 		}
-
 		for dateStr, signals := range signalByDate {
-			d, _ := time.Parse("2006-01-02", dateStr)
+			d, err := time.Parse("2006-01-02", dateStr)
+			require.NoError(t, err)
 			prices := make(map[string]float64)
 			for _, sym := range symbols {
 				bars := ohlcv[sym]
@@ -440,15 +453,22 @@ func TestGolden_Momentum5Stock1Yr(t *testing.T) {
 					prices[sym] = bars[len(bars)-1].Close
 				}
 			}
-
 			for _, sig := range signals {
+				var dir cdom.Direction
+				qty := 1000.0
 				switch sig.Direction {
 				case "long":
-					_, _ = tracker.ExecuteTrade(sig.Symbol, cdom.DirectionLong, 1000, prices[sig.Symbol], d, nil)
+					dir = cdom.DirectionLong
 				case "short":
-					_, _ = tracker.ExecuteTrade(sig.Symbol, cdom.DirectionShort, 1000, prices[sig.Symbol], d, nil)
+					dir = cdom.DirectionShort
 				case "close":
-					_, _ = tracker.ExecuteTrade(sig.Symbol, cdom.DirectionClose, 999999, prices[sig.Symbol], d, nil)
+					dir = cdom.DirectionClose
+					qty = 999999
+				default:
+					t.Fatalf("fixture 含未知信号方向 %q", sig.Direction)
+				}
+				if _, err := tracker.ExecuteTrade(sig.Symbol, dir, qty, prices[sig.Symbol], d, nil); err != nil {
+					t.Fatalf("信号回放 %s %s @ %s 失败：%v", sig.Symbol, sig.Direction, dateStr, err)
 				}
 			}
 			tracker.AdvanceDay(d.AddDate(0, 0, 1))
@@ -461,51 +481,86 @@ func TestGolden_Momentum5Stock1Yr(t *testing.T) {
 				continue
 			}
 			_, err := tracker.ExecuteTrade(sym, cdom.DirectionLong, 1000, bars[0].Close, bars[0].Date, nil)
-			require.NoError(t, err)
+			require.NoError(t, err, "买入 %s 必须成功", sym)
 		}
 	}
 
-	// Record final daily values
-	for i, sym := range symbols {
-		bars := ohlcv[sym]
-		if len(bars) == 0 {
-			continue
-		}
-		lastBar := bars[len(bars)-1]
+	// 逐日权益曲线（原用例只在最后一天 RecordDailyValue 一次 —— 那样
+	// 「净值从哪来」无从断言，也无法证明买入真的花了现金）。
+	days := goldenTradingDays(ohlcv)
+	require.NotEmpty(t, days, "fixture 必须含行情日")
+	for _, d := range days {
 		prices := make(map[string]float64)
-		for _, s := range symbols {
-			prices[s] = ohlcv[s][len(ohlcv[s])-1].Close
-		}
-		tracker.RecordDailyValue(lastBar.Date, prices)
-		_ = i // suppress unused
-	}
-
-	// If expected_output is present, run regression assertions
-	if fixture.Expected != nil {
-		exp := fixture.Expected
-
-		trades := tracker.GetTrades()
-		assert.NotEmpty(t, trades, "golden fixture should produce at least one trade")
-
-		totalTrades := len(trades)
-		t.Logf("Golden fixture %s: %d symbols, %d days, %d trades",
-			fixture.Metadata.Name, len(symbols), fixture.Metadata.TradingDays, totalTrades)
-
-		assert.GreaterOrEqual(t, totalTrades, 5,
-			"should have at least 5 trades for multi-stock buy-and-hold")
-
-		longTrades := 0
-		for _, tr := range trades {
-			if tr.Direction == cdom.DirectionLong {
-				longTrades++
+		for _, sym := range symbols {
+			var last float64
+			for _, b := range ohlcv[sym] {
+				if b.Date.After(d) {
+					break
+				}
+				last = b.Close
+			}
+			if last > 0 {
+				prices[sym] = last
 			}
 		}
-		assert.GreaterOrEqual(t, longTrades, len(symbols),
-			"should have at least one long trade per symbol")
-
-		assert.InDelta(t, exp.TotalReturn, 0.18, 0.15,
-			"total return should be within tolerance of expected")
+		tracker.RecordDailyValue(d, prices)
 	}
+
+	curve := tracker.GetEquityCurve()
+	require.Len(t, curve, len(days), "每个行情日都必须有一个权益点")
+	initial := fixture.Metadata.InitialCapital
+	for i, pv := range curve {
+		require.Greater(t, pv.TotalValue, 0.0,
+			"equity point[%d] on %s must be positive", i, pv.Date.Format("2006-01-02"))
+	}
+
+	// 买入必须真的花掉现金（反证②：令买入后现金不减，这里立刻红）。
+	require.Less(t, curve[0].Cash, initial,
+		"首个权益点的现金 %.2f 必须小于初始资金 %.2f —— 买入没扣现金说明成交没生效",
+		curve[0].Cash, initial)
+
+	trades := tracker.GetTrades()
+	require.GreaterOrEqual(t, len(trades), len(symbols),
+		"每个标的至少要有一笔买入（这是前置检查，不是收益断言）")
+
+	// 费用必须真的落了账：全金零费用的「成交」不可能来自真实撮合。
+	var fees float64
+	for _, tr := range trades {
+		fees += tr.Commission + tr.TransferFee + tr.StampTax
+	}
+	require.Greater(t, fees, 0.0, "成交费用合计必须为正（金费率非零）")
+
+	last := curve[len(curve)-1]
+	actualReturn := last.TotalValue/initial - 1
+	t.Logf("golden 实测：final=%.4f return=%.6f fees=%.4f points=%d",
+		last.TotalValue, actualReturn, fees, len(curve))
+
+	assert.InDelta(t, goldenMomentum5Stock1YrFinalValue, last.TotalValue, 0.01,
+		"期末权益必须命中冻结 golden 向量")
+	assert.InDelta(t, goldenMomentum5Stock1YrReturn, actualReturn, 1e-6,
+		"总收益必须命中冻结 golden 向量")
+
+	// 与 fixture 自带声明的差距如实报出（不许改 fixture 的 0.18 求绿）。
+	if fixture.Expected != nil {
+		t.Logf("fixture expected_output.total_return=%v（声明值，未经断言验证）；实测=%.6f；差=%.6f",
+			fixture.Expected.TotalReturn, actualReturn, actualReturn-fixture.Expected.TotalReturn)
+	}
+}
+
+// goldenTradingDays 返回所有标的行情日的并集（升序、去重）。
+func goldenTradingDays(ohlcv map[string][]domain.OHLCV) []time.Time {
+	seen := make(map[string]time.Time)
+	for _, bars := range ohlcv {
+		for _, b := range bars {
+			seen[b.Date.Format("2006-01-02")] = b.Date
+		}
+	}
+	days := make([]time.Time, 0, len(seen))
+	for _, d := range seen {
+		days = append(days, d)
+	}
+	sort.Slice(days, func(i, j int) bool { return days[i].Before(days[j]) })
+	return days
 }
 
 // ------------------------------------------------------------------------------
