@@ -30,30 +30,9 @@ func TestIsFlat_NonZero(t *testing.T) {
 	assert.False(t, IsFlat(FlatThreshold), "exactly at threshold is not flat (strict <)")
 }
 
-// TestRollOver_NormalCase (S7-P1-1)
-// T+1 rollover: today's purchases become sellable tomorrow.
-func TestRollOver_NormalCase(t *testing.T) {
-	// Bought 100 today, had 50 from yesterday
-	newYesterday, newToday := RollOver(50, 100)
-	assert.Equal(t, 100.0, newYesterday, "today's qty becomes yesterday's")
-	assert.Equal(t, 0.0, newToday, "today resets to 0")
-}
-
-// TestRollOver_ZeroQuantities (S7-P1-1)
-func TestRollOver_ZeroQuantities(t *testing.T) {
-	newYesterday, newToday := RollOver(0, 0)
-	assert.Equal(t, 0.0, newYesterday)
-	assert.Equal(t, 0.0, newToday)
-}
-
-// TestRollOver_NegativeShort (S7-P1-1)
-// Short positions: rollover works the same way (negative quantities).
-func TestRollOver_NegativeShort(t *testing.T) {
-	// Short -100 today, had -50 from yesterday
-	newYesterday, newToday := RollOver(-50, -100)
-	assert.Equal(t, -100.0, newYesterday)
-	assert.Equal(t, 0.0, newToday)
-}
+// RollOver 的用例随函数一并退役（B4，2026-12-12）：它没有生产调用方，且
+// 「当日仓顶替旧仓」的语义与 tracker.AdvanceDay（旧昨日仓 + 当日仓）相反。
+// 事件的 T+1 滚动在 TestT1 里按真实口径演算。
 
 // TestSellableQty_NormalCase (S7-P1-1)
 // T+1: can only sell what was held since yesterday.

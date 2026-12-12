@@ -1,12 +1,14 @@
 // Package settlement — S7-P1-1 (ODR-043 D1)
 //
-// A 股 T+1 交收规则共享原语。tracker.go (pkg/backtest) 和
-// mock_trader.go (pkg/trading) 之前各自重复实现 T+1 交收逻辑（3 处
-// RollOver + 3 处卖空限制 + 6+ 处 IsFlat 检查），S7-P0-17 修复的
-// ghost zero-quantity position bug 正是因为两个执行器的 IsFlat
-// 阈值和清理逻辑不一致。
+// A 股 T+1 交收规则的共享原语：`IsFlat`（平仓阈值）与 `SellableQty`（T+1 可卖
+// 上限）由 `pkg/backtest/tracker` 与 `pkg/trading` 的执行器共同使用。
 //
-// 本包抽取 T+1 交收纯函数原语，确保两个执行器共享同一份规则。
+// B4（2026-12-12，测试有效性审计）：原 `RollOver` 已删除。它**没有任何生产
+// 调用方**，且语义与 tracker.AdvanceDay 不一致——tracker 是「旧昨日仓 + 当日仓」
+// （`QuantityYesterday += QuantityToday`），RollOver 是「当日仓顶替旧仓」
+// （返回 `qtyToday, 0`），旧昨日仓被静默丢弃。保留一个无人调用又语义错误的
+// 「共享原语」只会让后来者照着它写错 T+1；需要滚动的调用方直接用 tracker 的
+// AdvanceDay 口径。
 package settlement
 
 import "math"
@@ -22,19 +24,6 @@ const FlatThreshold = 1e-8
 // preventing the ghost-position class of bugs (S7-P0-17).
 func IsFlat(quantity float64) bool {
 	return math.Abs(quantity) < FlatThreshold
-}
-
-// RollOver advances the T+1 settlement state by one trading day.
-// Shares bought today (QuantityToday) become sellable tomorrow
-// (QuantityYesterday). Returns (newYesterday, newToday) where
-// newYesterday = oldToday and newToday = 0.
-//
-// This is the core of AdvanceDay in both tracker.go and mock_trader.go.
-// Note: the caller is still responsible for short-selling interest
-// accrual (tracker-only feature) and any daily-value recording — this
-// function is purely the T+1 quantity rollover.
-func RollOver(qtyYesterday, qtyToday float64) (newYesterday, newToday float64) {
-	return qtyToday, 0
 }
 
 // SellableQty returns the quantity of a position that can be sold
