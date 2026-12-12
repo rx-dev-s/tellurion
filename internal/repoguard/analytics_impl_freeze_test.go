@@ -13,8 +13,10 @@ package repoguard
 //     **不 import**」（`tellurion-analytics:AGENTS.md` §1），且其指标面是
 //     core 的子集 —— 迁移需要新端点 + DTO，超出 core 单仓范围。
 //
-// 本护栏钉住「恰好这 4 处生产 import」，新增一条即红；少一条也红（快照过期
-// 必须在同一笔 commit 里显式订正，不许悄悄漂移）。
+// 本护栏钉住「恰好这 5 处生产 import」，新增一条即红；少一条也红（快照过期
+// 必须在同一笔 commit 里显式订正，不许悄悄漂移）。第 5 处
+// （`internal/orchestrationworker/executor.go`，ODR-078 D2）的来由写在下面
+// 快照的对应行注释里。
 //
 // 2026-12-09（K3 注册）：事件内核的绩效指标复用 `pkg/backtest/metrics`（ADR-039
 // 唯一实现），新增引用面 `cmd/analysis/wiring/event_kernel.go`；归属裁决在
@@ -39,6 +41,11 @@ var frozenAnalyticsImports = map[string][]string{
 	"cmd/analysis/wiring/event_kernel.go": {"metrics"},
 	"cmd/dualrun/main.go":                 {"metrics"},
 	"pkg/backtest/engine.go":              {"metrics"},
+	// 2026-12-12（ODR-078 D2，commit 64ae501）：编排 worker 的完成上报要携带
+	// **指标口径版本**（`Outcome.MetricsBasis`，由 `metrics.BasisForInitialCapital`
+	// 判定）。这是「保留在 core、引用面冻结」结论下的派生物消费 —— 口径枚举
+	// 只有 `pkg/backtest/metrics` 那一份，worker 不复制第二份判据。
+	"internal/orchestrationworker/executor.go": {"metrics"},
 }
 
 func TestAnalyticsImplementationStaysFrozenInCore(t *testing.T) {
