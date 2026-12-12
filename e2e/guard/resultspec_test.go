@@ -68,6 +68,9 @@ var frozenResultSpecFields = []string{
 	"universe_max_size",
 	// QT-02：结果自带的已知偏差 Code（same_close ⇒ same_close_fill）。
 	"known_bias",
+	// ODR-078 D5（2026-12-13）：票池来源的结果级标注（指向
+	// engine.UniverseProvenance）。缺席 = 未标注（历史结果），≠ current。
+	"universe_provenance",
 }
 
 // frozenStatusValues 是 status 的冻结语义值集。

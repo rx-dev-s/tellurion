@@ -34,7 +34,11 @@
 
 **依赖的契约版本**（跨仓依赖只认 tag，ADR-D31；**禁 `replace`**；`go.work*` 入库即红）：
 
-- `tellurion-contracts` —— `v0.33.0`（2026-12-13 `F4 / ODR-078 D4` 升 pin：`research/` 新增 replay
+- `tellurion-contracts` —— `v0.34.0`（2026-12-13 `ODR-078 D5` 升 pin：`engine/` 新增
+  `UniverseProvenance`（票池来源标注：`pool_source` / `universe_size` / `windows` /
+  `delisted` / `uncovered` / `degraded` / `reason`）与 `BacktestResponse` 的可选字段
+  `universe_provenance`（`omitempty` 指针，nil = 未标注 ≠ current）；纯加法，本仓在 run 起点
+  落定、写路径与内存读路径同源填值，历史结果报文逐字节不变。此前：`v0.33.0`（2026-12-13 `F4 / ODR-078 D4` 升 pin：`research/` 新增 replay
   请求/回执形状与定义身份（`DefinitionInput` + `ComputeDefinitionHash`、`ReplayRequest` /
   `ReplayReceipt` + `Validate`、严格 `Parse*`），本仓不消费 replay 类型，升 pin 只为版本同源；
   该版相对 `v0.32.0` 只加这一个文件，既有符号零改动。此前：`v0.32.0`（2026-12-08 `CORE-V3-M4-BASELINE-FALLBACK`：

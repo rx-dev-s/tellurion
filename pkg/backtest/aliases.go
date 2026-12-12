@@ -40,6 +40,9 @@ type (
 	PriceLimitConfig = contracts.PriceLimitConfig
 	BacktestRequest  = contracts.BacktestRequest
 	BacktestResponse = contracts.BacktestResponse
+	// UniverseProvenance（ODR-078 D5）是结果体里的票池来源标注，re-export
+	// 自 contracts —— 形状只有契约仓那一份，本包只负责填值。
+	UniverseProvenance = contracts.UniverseProvenance
 	// InvalidReason (OBS-01) re-exported so parent-package callers and tests
 	// can reference the validity verdict type without importing contracts.
 	InvalidReason = contracts.InvalidReason

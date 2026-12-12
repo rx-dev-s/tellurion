@@ -6464,6 +6464,39 @@ components:
             Stable codes for biases this result carries by construction; today
             the only one is "same_close_fill" (set whenever fill_timing is
             same_close, per p0-round2-review 8.1).
+        universe_provenance:
+          type: object
+          description: >-
+            Where this run's stock pool came from (ODR-078 D5). ABSENT = not
+            annotated (results written before the annotation landed) — it must
+            NOT be read as pool_source=current.
+          properties:
+            pool_source:
+              type: string
+              enum: [point_in_time, current]
+              description: >-
+                point_in_time = filtered per replay day by the real listing
+                calendar; current = no calendar seed, the request pool was used
+                as-is (survivorship bias remains).
+            universe_size:
+              type: integer
+              description: Size of the frozen RunUniverse (sorted + deduped).
+            windows:
+              type: integer
+              description: Number of listing-calendar windows this run used.
+            delisted:
+              type: integer
+              description: Windows carrying a delist date.
+            uncovered:
+              type: integer
+              description: >-
+                Pool symbols absent from the calendar — they are dropped from
+                every replay day. Always 0 when degraded (not "fully covered":
+                the calendar was not consulted).
+            degraded:
+              type: boolean
+            reason:
+              type: string
         portfolio_values:
           type: array
           items:

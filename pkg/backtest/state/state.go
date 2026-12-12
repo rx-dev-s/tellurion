@@ -99,6 +99,14 @@ type BacktestState struct {
 	//
 	// Protected by mu.
 	monitor *RunMonitorReport
+
+	// universeProvenance 是 run 起点的票池来源标注（ODR-078 D5）。在 run 开始
+	// 冻结票池时写入，读面（写路径响应 / 内存读路径）原样带出 —— 它描述的
+	// 是**本次 run 用的那份输入**，不能到读的时候再去看引擎级种子。
+	//
+	// nil = 该 run 没有这份标注（没走 Engine.RunBacktest 包装的旧路径/测试）。
+	// Protected by mu.
+	universeProvenance *contracts.UniverseProvenance
 }
 
 // StatusRunning 是 run 的运行态。契约 ResultSpec 只冻结终态三值
@@ -183,6 +191,39 @@ func (s *BacktestState) MonitorReport() *RunMonitorReport {
 	}
 	cp := *s.monitor
 	cp.Unavailable = append([]string(nil), s.monitor.Unavailable...)
+	return &cp
+}
+
+// SetUniverseProvenance 记录 run 起点的票池来源标注（ODR-078 D5）。
+//
+// 入参被复制一份保存（调用方后续改自己的副本不会影响留档）；与 SetResult
+// 同一时序：run 起点写入，Freeze 之后不再接受写入。No-op if frozen.
+func (s *BacktestState) SetUniverseProvenance(p *contracts.UniverseProvenance) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.frozen {
+		return false
+	}
+	if p == nil {
+		s.universeProvenance = nil
+		return true
+	}
+	cp := *p
+	s.universeProvenance = &cp
+	return true
+}
+
+// UniverseProvenance 返回票池来源标注的副本（nil = 该 run 没有这份标注）。
+//
+// 返回副本而不是指针：它会被塞进跨进程边界的响应对象（JSON / 落库），
+// 外泄内部指针会让调用方与引擎共享同一份可变结构。
+func (s *BacktestState) UniverseProvenance() *contracts.UniverseProvenance {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.universeProvenance == nil {
+		return nil
+	}
+	cp := *s.universeProvenance
 	return &cp
 }
 

@@ -4137,7 +4137,7 @@ Turnover，就是文档与实现静默漂移的标本）。
   （`cmd/analysis.buildResponseFromState` 是其薄包装）。API 读路径与多策略对比
   （compare）都从它取 status / reasons，不允许第三处硬编码。
 
-#### 字段集（29 项，冻结）
+#### 字段集（30 项，冻结）
 
 | JSON key | 类型 | 语义 |
 |---|---|---|
@@ -4167,6 +4167,22 @@ Turnover，就是文档与实现静默漂移的标本）。
 | `invalid_reasons` | []string | 仅 `invalid` 有；稳定 Code 列表 |
 | `universe_max_size` | int? | 票池规模峰值；`null` = 未评估（≠ 0） |
 | `known_bias` | []string? | 本结果自带的已知偏差 Code 列表（当前唯一取值 `same_close_fill`）；空 = 无已登记偏差 |
+| `universe_provenance` | object? | 本次 run 的票池来源标注（ODR-078 D5）：`pool_source`（`point_in_time` / `current`）+ `universe_size` / `windows` / `delisted` / `uncovered` + `degraded` / `reason`；**缺席 = 未标注**（历史结果），≠ `current` |
+
+##### 票池来源标注（ODR-078 D5，2026-12-13 加入）
+
+上市日历没接上时引擎**不按日在市过滤**，票池退化为「按今天的名单回测历史」
+（`pool_source=current`，幸存者偏差仍在），而结果里的指标与这个退化长得完全一样。
+所以该状态必须随结果走，而不是只留在 `/readyz` 的 `checks.universe_listing` 与启动日志：
+
+- 写路径（`buildBacktestResponse`）与内存读路径（`ResponseFromState`）**同源**，都取
+  run 起点落在 `BacktestState` 上的那份标注 —— 读的时候不许按当前引擎种子重推
+  （种子在 run 之后被替换时，重推会改写这段历史的说法）。
+- `uncovered` 是票池里在日历中查不到、每个回放日都会被剔除的标的数（宁可漏也不
+  凭空假设在市）；无日历时恒为 0，那不是「全覆盖」，是「未按日历判定」，读方靠
+  `degraded` 区分。
+- 日历的 `as_of` / `fetched_at` 是**进程级种子元数据**，读面在
+  `GET /api/listing-windows/status`，不复制进结果（避免每 run 多一份会漂移的副本）。
 
 ##### 成交时点与已知偏差（QT-02，2026-10-21 加入；冻结文本 `tellurion:docs/design/qt-decoupling/p0-round2-review.md` §8.1）
 

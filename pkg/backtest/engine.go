@@ -891,6 +891,12 @@ func (e *Engine) RunBacktestWithIdentity(
 	state.Params.Params = effParams
 	e.stateStore.Put(backtestID, state)
 
+	// ODR-078 D5：票池来源的结果级标注。票池在这一刻已经定死（weight_replay
+	// 是信号标的集合，其余是 resolveStockPool 的产物），日历种子是装配期注入的
+	// 那一份 —— 两样都在 run 起点就确定，所以标注也在此刻落定，而不是到收尾时
+	// 再回读引擎级状态（那会与 run 期间发生的事脱节）。
+	state.SetUniverseProvenance(universeProvenanceFor(e.ListingWindows(), stockPool))
+
 	// weight_replay 走独立的组合级回放路径（见 weight_replay.go）；其余策略走既有日循环。
 	var result *cdom.BacktestResult
 	if req.Strategy == WeightReplayStrategy {
@@ -1222,6 +1228,8 @@ func (e *Engine) buildBacktestResponse(backtestID string, req BacktestRequest, s
 		// （没声明），把「没声明」写成「没口径」会和实际发生的收盘成交矛盾。
 		FillTiming: state.Params.FillTiming,
 		KnownBias:  FillTiming(state.Params.FillTiming).KnownBiases(),
+		// ODR-078 D5：票池来源标注随结果走（写路径与读路径同源，都取 state）。
+		UniverseProvenance: state.UniverseProvenance(),
 	}
 
 	// OBS-01：无效运行在响应里显式区别于「完成」—— Status=invalid 且带上
@@ -1261,6 +1269,12 @@ func (e *Engine) ResponseFromState(backtestID string) (BacktestResponse, bool) {
 		return BacktestResponse{}, false
 	}
 	params, _ := e.GetBacktestParams(backtestID)
+	// ODR-078 D5：读路径与写路径同源 —— 标注取 state 上 run 起点落定的那份，
+	// 不按当前引擎种子重推（种子在 run 之后才注入/替换时，重推会说错这段历史）。
+	var provenance *UniverseProvenance
+	if st, ok := e.stateStore.Get(backtestID); ok && st != nil {
+		provenance = st.UniverseProvenance()
+	}
 	return BacktestResponse{
 		ID:              backtestID,
 		Status:          status,
@@ -1292,6 +1306,8 @@ func (e *Engine) ResponseFromState(backtestID string) (BacktestResponse, bool) {
 		// 读方看到的是「未知」，而不是被补出来的 same_close。
 		FillTiming: params.FillTiming,
 		KnownBias:  FillTiming(params.FillTiming).KnownBiases(),
+		// ODR-078 D5：与写路径同一份（都取 state），读路径不许自己再推断一次。
+		UniverseProvenance: provenance,
 	}, true
 }
 
