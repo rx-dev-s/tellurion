@@ -37,19 +37,24 @@ const readinessTimeout = 2 * time.Second
 // 可有可无的装饰：未注入意味着越权会被拒绝、但 sandbox.pit_audit_log 不会
 // 写行（"有痕的缺口"），所以该状态必须在探针返回体里看得见。审计缺失不改
 // 数据库 503 判定（库才是接流量的硬门槛），但绝不能打成 "ok"。
+//
+// listing 是上市窗口种子的可用性（F5-a / ODR-078 D5）：种子缺失时回测不会
+// 按日在市过滤（universe 退化为请求票池），这必须在探针里显式可见，而不是
+// 只留一行启动日志。与 pitAudit 同口径：不改 503 判定，但不得报 "ok"。
 func registerReadiness(router *gin.Engine, store *storage.PostgresStore, logger zerolog.Logger,
-	pitAudit func() (bool, string)) {
+	pitAudit func() (bool, string), listing func() (bool, string)) {
 	handler := func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), readinessTimeout)
 		defer cancel()
 
 		auditCheck := pitAuditCheck(pitAudit)
+		listingCheck := degradedCheck(listing, "listing windows availability not wired")
 		if err := store.Ready(ctx); err != nil {
 			logger.Warn().Err(err).Msg("readiness check failed")
 			c.JSON(http.StatusServiceUnavailable, gin.H{
 				"status":    "not_ready",
 				"service":   "analysis-service",
-				"checks":    gin.H{"database": err.Error(), "sandbox_pit_audit": auditCheck},
+				"checks":    gin.H{"database": err.Error(), "sandbox_pit_audit": auditCheck, "universe_listing": listingCheck},
 				"timestamp": time.Now().Format(time.RFC3339),
 			})
 			return
@@ -57,7 +62,7 @@ func registerReadiness(router *gin.Engine, store *storage.PostgresStore, logger 
 		c.JSON(http.StatusOK, gin.H{
 			"status":    "ready",
 			"service":   "analysis-service",
-			"checks":    gin.H{"database": "ok", "schema": "ok", "sandbox_pit_audit": auditCheck},
+			"checks":    gin.H{"database": "ok", "schema": "ok", "sandbox_pit_audit": auditCheck, "universe_listing": listingCheck},
 			"timestamp": time.Now().Format(time.RFC3339),
 		})
 	}
@@ -83,6 +88,38 @@ func pitAuditCheck(available func() (bool, string)) string {
 		reason = "reason not provided"
 	}
 	return "unavailable: " + reason
+}
+
+// degradedCheck 与 pitAuditCheck 同口径：未注入一律 "unavailable"，不当作 ok。
+func degradedCheck(check func() (bool, string), notWired string) string {
+	if check == nil {
+		return "unavailable: " + notWired
+	}
+	ok, reason := check()
+	if ok {
+		return "ok"
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "reason not provided"
+	}
+	return "unavailable: " + reason
+}
+
+// listingUniverseCheck 读引擎上的上市窗口种子（F5-a）。
+//
+// 种子缺失时回测**不按日在市过滤**：结果里看不出来，只有探针与启动日志能
+// 说明「这次 run 的 universe 是请求票池、不是当日真实可交易集合」。
+func listingUniverseCheck(eng *backtest.Engine) func() (bool, string) {
+	return func() (bool, string) {
+		if eng == nil {
+			return false, "engine not assembled"
+		}
+		if len(eng.ListingWindows()) == 0 {
+			return false, "listing windows seed missing; backtest universe stays unfiltered (pool_source=current)"
+		}
+		return true, ""
+	}
 }
 
 // pitAuditAvailability 读引擎上的审计落地面：nil / UnavailableAuditSink 都算

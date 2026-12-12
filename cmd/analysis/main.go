@@ -417,7 +417,7 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 
 	// 就绪探针：/healthz 只看进程活着，/readyz 还要看「库能连 + 启动建表到位」。
 	// 库断开时这里 503、/healthz 仍 200 —— 负载均衡摘流量，但不重启进程。
-	registerReadiness(router, deps.Store, deps.Logger, pitAuditAvailability(deps.Engine))
+	registerReadiness(router, deps.Store, deps.Logger, pitAuditAvailability(deps.Engine), listingUniverseCheck(deps.Engine))
 
 	// Sprint 6 P0-3: /metrics endpoint exposing the four ADR-017 §1
 	// core metrics + Go runtime collectors. Unauthenticated by

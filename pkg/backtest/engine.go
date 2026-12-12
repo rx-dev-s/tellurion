@@ -1049,16 +1049,24 @@ func (e *Engine) resolveStockPool(ctx context.Context, req BacktestRequest, star
 // P2 的取数代价是「每个交易日一次成分查询」——只在请求带 IndexCode 时发生；
 // 单次读失败**不阻断** run，但会如实告警「该日成分未并入」，避免把
 // 「读不到」静默当成「没有成分」。
+//
+// F5-a（2026-12-13，ODR-078 D5）：SVC-CORE-DATA-RETIRE 之后生产侧已没有
+// 区间成分读面（reader 恒为 nil）。此时 `index_code` **不再静默退化为
+// 「仅 StockPool」**：直接 DATA_QUALITY 拒绝，把「不可判」变成调用方必须
+// 处理的错误。否则用户以为跑的是「历史上属于该指数的票」，实际跑的是
+// 请求里那份（通常是**当前**成分）列表 —— 这是最危险的一种静默换口径。
 func (e *Engine) resolveRunUniverse(
 	ctx context.Context,
 	params domain.BacktestParams,
 	tradingDays []time.Time,
 	logger zerolog.Logger,
-) []string {
-	// SVC-CORE-DATA-RETIRE（2026-11-08）：区间成分历史（P2）的取数面随
-	// index_constituents 退役；这里传 nil reader，unionRunUniverse 会如实
-	// 告警「该日成分未并入」，而不是把「读不到」静默当成「没有成分」。
-	return unionRunUniverse(ctx, params.StockPool, params.IndexCode, tradingDays, nil, logger)
+) ([]string, error) {
+	if strings.TrimSpace(params.IndexCode) != "" {
+		return nil, apperrors.New(apperrors.ErrCodeDataQuality,
+			"index_code universe is unavailable: historical index constituents read surface was retired by SVC-CORE-DATA-RETIRE; pass an explicit stock_pool instead of silently running a different universe").
+			WithOperation("RunBacktest")
+	}
+	return unionRunUniverse(ctx, params.StockPool, params.IndexCode, tradingDays, nil, logger), nil
 }
 
 // indexConstituentReader 是 resolveRunUniverse 需要的最小取数面。
@@ -1456,7 +1464,10 @@ func (e *Engine) runBacktestInternal(ctx context.Context, state *BacktestState) 
 	// QT-23：RunUniverse 必须在任何 hash 与任何信号之前定死（§2.6）。
 	// 票池按「期初持仓 ∪ StockPool ∪ IndexCode 区间成分并集」一次算完，
 	// 排序 + 去重后写进 runContext；日循环只读它做索引来源。
-	runUniverse := e.resolveRunUniverse(ctx, params, tradingDays, logger)
+	runUniverse, err := e.resolveRunUniverse(ctx, params, tradingDays, logger)
+	if err != nil {
+		return nil, err
+	}
 	rc.setRunUniverse(runUniverse)
 	logger.Info().
 		Int("run_universe", len(runUniverse)).

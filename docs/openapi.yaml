@@ -124,6 +124,9 @@ paths:
         `run.backtest_results`、`quant.strategy_state`）。库断开或建表没跑到
         返回 503，负载均衡据此摘流量；`/healthz` 同时仍是 200，不触发重启。
         免鉴权、免限流（编排器不持有 token，且 429 会被读成「不 ready」）。
+        `checks` 里另有两项**不影响 200/503、但绝不报 ok**的降级标记：
+        `sandbox_pit_audit`（越权审计未接线）与 `universe_listing`
+        （上市窗口种子缺失 ⇒ 回测 universe 不按日在市过滤，退化为请求票池）。
       operationId: getReadyz
       responses:
         '200':
@@ -148,6 +151,18 @@ paths:
                       schema:
                         type: string
                         example: ok
+                      sandbox_pit_audit:
+                        type: string
+                        example: ok
+                        description: >-
+                          `ok` 或 `unavailable: <原因>`；后者表示越权会被拒绝但审计
+                          不落库（有痕的缺口），不影响 200 判定。
+                      universe_listing:
+                        type: string
+                        example: ok
+                        description: >-
+                          `ok` 或 `unavailable: <原因>`；后者表示上市窗口种子缺失，
+                          回测不按日在市过滤（universe 退化为请求票池），不影响 200 判定。
                   timestamp:
                     type: string
         '503':
