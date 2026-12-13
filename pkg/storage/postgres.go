@@ -587,16 +587,48 @@ func migrationStatements() []string {
 	// SVC-CORE-DATA-RETIRE（2026-11-08）：Migration 056（market_activity）随
 	// 数据面退役——个股日频活跃度由数据服务仓 owner，core 不再建表/写入。
 	//
-	// Migration 057（DATA-12，2026-10-16）：`market.index_daily` 的表归属已迁
-	// `tellurion-data`（撤销第三轮裁决 ⑰）——DDL、唯一写者、connector 与数据面
-	// 读面都在 data 仓，core **零建表、零写入**，只本地只读同一张物理表
-	// （`pkg/storage/index_daily.go` 的 `LatestIndexBars` / `GetIndexDailyRange`）。
+	// Migration 057（DATA-12，2026-10-16）：`market.index_daily` 的归属已迁
+	// `tellurion-data`（撤销第三轮裁决 ⑰）：DDL / 唯一写者 / connector 都在 data 仓，
+	// core 只本地只读同一张物理表（`pkg/storage/index_daily.go` 的 LatestIndexBars /
+	// GetIndexDailyRange）。
 	//
-	// 这里只保留 `market` schema 兜底：测试库夹具
-	// （`pkg/testenv/market_tables.go`）在该 schema 下补空表，schema 缺失会让
-	// 夹具在建表步骤就失败。生产环境该 schema 由 data 仓建。
+	// ⚠️ 历史迁移语句必须**原样保留**，不能删：本项目迁移账本
+	// （core_schema_migrations）以「数组下标+1 为版本、SQL 文本 SHA256 为指纹」
+	// 逐条记账，且 fail-closed。删掉中段语句会让其后的所有版本整体前移、指纹
+	// 错位——已迁移的库会因「账本领先于代码 / 指纹不符」拒绝启动
+	// （2026-12-14 QA 事故根因：a04f45a 删了本块 3 条语句，代码 143→140）。
+	//
+	// 所以「归属迁走」只体现在两点：core 不再写入（SaveIndexDailyBatch 已删，
+	// 护栏见 internal/repoguard 的 TestIndexDailyIsReadOnlyInCore）、不再新增
+	// market.* 建表。下面这几条历史语句保留只为账本指纹对齐，幂等且已应用。
+	//
+	// `market` schema 兜底保留：测试库夹具（pkg/testenv/market_tables.go）在该
+	// schema 下补空表，schema 缺失会让夹具在建表步骤就失败。生产环境该 schema
+	// 由 data 仓建。
 	migrations = append(migrations, []string{
 		`CREATE SCHEMA IF NOT EXISTS market`,
+		`CREATE TABLE IF NOT EXISTS market.index_daily (
+			id         BIGSERIAL       PRIMARY KEY,
+			code       VARCHAR(20)     NOT NULL,
+			trade_date DATE            NOT NULL,
+			open       DOUBLE PRECISION,
+			high       DOUBLE PRECISION,
+			low        DOUBLE PRECISION,
+			close      DOUBLE PRECISION NOT NULL,
+			pre_close  DOUBLE PRECISION,
+			change     DOUBLE PRECISION,
+			pct_chg    DOUBLE PRECISION,
+			volume     DOUBLE PRECISION NOT NULL,
+			turnover   DOUBLE PRECISION,
+			source     VARCHAR(64)     NOT NULL,
+			as_of      TIMESTAMPTZ     NOT NULL,
+			CONSTRAINT market_index_daily_identity_present CHECK (
+				btrim(code) <> '' AND btrim(source) <> ''
+			),
+			UNIQUE (code, trade_date)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_market_index_daily_trade_date ON market.index_daily(trade_date)`,
+		`CREATE INDEX IF NOT EXISTS idx_market_index_daily_code ON market.index_daily(code)`,
 	}...)
 
 	// Migration 054（SPEC-R-01）：audit.message_log 由 pkg/eventstore 的

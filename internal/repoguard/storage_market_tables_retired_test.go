@@ -33,9 +33,14 @@ import (
 	"testing"
 )
 
-// retiredDataPlaneTables 是 SVC-CORE-DATA-RETIRE 退役的 21 张表
-// **+** `index_daily`（2026-12-13 撤销裁决 ⑰，归属迁 tellurion-data）= 22 名；
+// retiredDataPlaneTables 是 SVC-CORE-DATA-RETIRE 退役的 21 张表；
 // 语义是「core 不得持有这些表的 CREATE TABLE」。
+//
+// 例外说明（2026-12-14）：`market.index_daily` 归属也已迁 tellurion-data
+// （2026-12-13 撤销裁决 ⑰），但它的**历史迁移语句必须留在 postgres.go**——
+// 迁移账本按「下标+1 版本 / SQL 文本指纹」fail-closed，删中段语句会让其后
+// 所有版本指纹整体错位而拒绝启动（2026-12-14 QA 事故根因）。所以本清单不含
+// index_daily；它是否「只读、无写入面」由 TestIndexDailyIsReadOnlyInCore 钉住。
 var retiredDataPlaneTables = []string{
 	"stocks",
 	"ohlcv_daily_qfq",
@@ -58,13 +63,10 @@ var retiredDataPlaneTables = []string{
 	"ingest.raw",
 	"sync_jobs",
 	"sync_schedules",
-	// 2026-12-13：撤销第三轮裁决 ⑰——`market.index_daily` 的 DDL / 唯一写者 /
-	// connector 都在 tellurion-data，core 只本地只读同一张物理表。
-	"index_daily",
 }
 
-// TestRetiredDataPlaneTablesHaveNoInlineDDL 断言 21 张退役表 + market.index_daily
-// 在 migrate() 的内联 DDL 里零 CREATE TABLE，且仍由 core 拥有的表还在。
+// TestRetiredDataPlaneTablesHaveNoInlineDDL 断言 21 张退役表在 migrate() 的内联
+// DDL 里零 CREATE TABLE，且仍由 core 拥有的表还在。
 func TestRetiredDataPlaneTablesHaveNoInlineDDL(t *testing.T) {
 	t.Parallel()
 
@@ -108,6 +110,26 @@ func TestDataPlanePackageDirectoryIsGone(t *testing.T) {
 		} else if !os.IsNotExist(err) {
 			t.Errorf("无法判定 %s 是否存在：%v", rel, err)
 		}
+	}
+}
+
+// TestIndexDailyIsReadOnlyInCore —— market.index_daily 归属迁 tellurion-data 后，
+// core 只能读。历史 CREATE TABLE 迁移语句必须保留（账本指纹要求，见
+// retiredDataPlaneTables 的例外说明），但不得再出现任何写入面。
+func TestIndexDailyIsReadOnlyInCore(t *testing.T) {
+	t.Parallel()
+
+	root := repoRoot(t)
+	body := readFile(t, filepath.Join(root, "pkg", "storage", "index_daily.go"))
+	if strings.Contains(body, "INSERT INTO market.index_daily") {
+		t.Error("pkg/storage/index_daily.go 出现 INSERT INTO market.index_daily —— " +
+			"core 只读，写者归 tellurion-data（撤销裁决 ⑰）")
+	}
+
+	src := readFile(t, filepath.Join(root, "pkg", "storage", "postgres.go"))
+	if n := strings.Count(src, "CREATE TABLE IF NOT EXISTS market.index_daily"); n != 1 {
+		t.Errorf("历史迁移 market.index_daily 的 CREATE TABLE 应恰好出现 1 次"+
+			"（账本指纹要求保留、不可增删），实际 %d 次", n)
 	}
 }
 

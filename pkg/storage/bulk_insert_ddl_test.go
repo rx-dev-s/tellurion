@@ -13,9 +13,11 @@ import (
 // 第二段判据：**代码直接 SQL 引用的表**必须仍在内联 DDL 里声明。
 //
 // 数据面退役同时把 sync_jobs / sync_schedules 从清单里移除（同步队列随
-// cmd/data 一并删除）；market.index_daily 的建表 DDL 与写者也已迁
-// tellurion-data（2026-12-13 撤销裁决 ⑰，core 只读同一张物理表），因此不再
-// 出现在内联 DDL 清单里。factor_genes / strategy_genes 已随 SVC-CORE-AI-RETIRE
+// cmd/data 一并删除）；market.index_daily 的写者已迁 tellurion-data（2026-12-13
+// 撤销裁决 ⑰，core 只读同一张物理表），但它的历史建表迁移语句仍保留在内联 DDL
+// 里（账本指纹不可删，见 postgres.go Migration 057 注释；只读性由
+// internal/repoguard 的 TestIndexDailyIsReadOnlyInCore 钉住）。
+// factor_genes / strategy_genes 已随 SVC-CORE-AI-RETIRE
 // （2026-11-10）交给 tellurion-agent 的 ai.* schema，本仓 DDL 与代码引用同批清零。
 //
 // DDL 的唯一真相是 postgres.go 里的 migrate() 数组，所以「被代码直接引用的表
