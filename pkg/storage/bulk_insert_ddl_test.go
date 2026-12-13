@@ -13,9 +13,10 @@ import (
 // 第二段判据：**代码直接 SQL 引用的表**必须仍在内联 DDL 里声明。
 //
 // 数据面退役同时把 sync_jobs / sync_schedules 从清单里移除（同步队列随
-// cmd/data 一并删除）；market.index_daily 仍由本仓持有建表 DDL（core owner，
-// 裁决 ⑰）。factor_genes / strategy_genes 已随 SVC-CORE-AI-RETIRE（2026-11-10）
-// 交给 tellurion-agent 的 ai.* schema，本仓 DDL 与代码引用同批清零。
+// cmd/data 一并删除）；market.index_daily 的建表 DDL 与写者也已迁
+// tellurion-data（2026-12-13 撤销裁决 ⑰，core 只读同一张物理表），因此不再
+// 出现在内联 DDL 清单里。factor_genes / strategy_genes 已随 SVC-CORE-AI-RETIRE
+// （2026-11-10）交给 tellurion-agent 的 ai.* schema，本仓 DDL 与代码引用同批清零。
 //
 // DDL 的唯一真相是 postgres.go 里的 migrate() 数组，所以「被代码直接引用的表
 // ⊆ 内联 DDL」必须是一条断言，而不是一句约定 —— 约定没有执法者就必然漂移。
@@ -37,12 +38,11 @@ func TestCodeReferencedTablesDeclaredInInlineDDL(t *testing.T) {
 	}
 
 	// 代码直接 SQL 引用、但**不由 ETL 写入**的表。
-	codeReferenced := map[string]string{
-		// DATA-12：指数日线表由 pkg/storage/index_daily.go 直接 SQL 读写
-		// （LatestIndexBars 已在 2026-11-08 随 ohlcv.go 退役，剩
-		// SaveIndexDailyBatch / GetIndexDailyRange）。
-		"market.index_daily": "pkg/storage/index_daily.go（指数日线读写）",
-	}
+	//
+	// 今天为空：core 直接 SQL 引用的外仓表（如 `market.index_daily`，owner =
+	// tellurion-data）不属于内联 DDL 的执法面，见
+	// internal/repoguard/storage_market_tables_retired_test.go 的退役护栏。
+	codeReferenced := map[string]string{}
 	for table, where := range codeReferenced {
 		if _, ok := declared[table]; !ok {
 			t.Errorf("表 %q 未在内联 DDL 中声明 —— %s 会在新环境 relation does not exist",

@@ -6,8 +6,9 @@ package main
 // + pkg/storage 的 LatestIndexBars）。数据面退役时 handler 随 cmd/data 一起
 // 删除，而网关仍把它反代到 data-service 的 `/market/index` —— 那条路由在
 // data 的兼容面里不存在 ⇒ 404 → 502，ui「市场概览」恒走「读数失败」空态。
-// 裁决 ⑰ 明定 `market.index_daily` 的 owner 是 core，所以这条读链由 core
-// 本地供数，不再反代（候选 A；B = data 补兼容端点与 ⑰ 相反，未采用）。
+// 表 `market.index_daily` 归 tellurion-data（DDL / 唯一写者 / connector 都在
+// data 仓，2026-12-13 撤销裁决 ⑰），core 只**本地只读**同一张物理表供市场
+// 指数卡片，不再反代。
 //
 // 响应形状 / 单位口径照 DATA-07 + DATA-11 已冻的契约，一个字不动：
 //   - `{"indices":[{code,name,close,change,pct,volume,amount}]}`

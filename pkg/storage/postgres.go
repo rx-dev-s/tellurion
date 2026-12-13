@@ -587,47 +587,16 @@ func migrationStatements() []string {
 	// SVC-CORE-DATA-RETIRE（2026-11-08）：Migration 056（market_activity）随
 	// 数据面退役——个股日频活跃度由数据服务仓 owner，core 不再建表/写入。
 	//
-	// Migration 057：market schema + market.index_daily（DATA-12，2026-10-16）。
+	// Migration 057（DATA-12，2026-10-16）：`market.index_daily` 的表归属已迁
+	// `tellurion-data`（撤销第三轮裁决 ⑰）——DDL、唯一写者、connector 与数据面
+	// 读面都在 data 仓，core **零建表、零写入**，只本地只读同一张物理表
+	// （`pkg/storage/index_daily.go` 的 `LatestIndexBars` / `GetIndexDailyRange`）。
 	//
-	// 指数日线是 **B 类规范化数据**（A–E 分区表：B = PG `market.*`）——落点是
-	// 独立新表，**不是**塞进 `ohlcv_daily_qfq`：那张表全是股票，指数代码进去会被
-	// 票池 / 因子计算 / NT 导出当成一只普通股票看见（工单③点名要避开的形态）。
-	// 全库此前没有 `market` schema（2026-10-16 实测），这里一并建。
-	//
-	// 单位沿用规范层已定死的口径：volume **股**、turnover **CNY**。源侧 tushare
-	// `index_daily` 的 `vol` 是**手**、`amount` 是**千元**（2026-10-16 实测校准：
-	// 沪深300 成分股当日量额求和 vs index_daily 原值，×100 / ×1000 后比值 0.949/0.951），
-	// 换算在同步边界（数据服务仓）完成。
-	//
-	// 缺失≠0：除 `close` / `volume` 外的数值列可空，NULL = 上游未发布，
-	// 绝不落 0 冒充有效观测（读侧对 turnover 用指针接）。
-	//
-	// 幂等键 `(code, trade_date)` = 同键重导刷新行（ON CONFLICT DO UPDATE，
-	// 见 pkg/storage/index_daily.go）。
+	// 这里只保留 `market` schema 兜底：测试库夹具
+	// （`pkg/testenv/market_tables.go`）在该 schema 下补空表，schema 缺失会让
+	// 夹具在建表步骤就失败。生产环境该 schema 由 data 仓建。
 	migrations = append(migrations, []string{
 		`CREATE SCHEMA IF NOT EXISTS market`,
-		`CREATE TABLE IF NOT EXISTS market.index_daily (
-			id         BIGSERIAL       PRIMARY KEY,
-			code       VARCHAR(20)     NOT NULL,
-			trade_date DATE            NOT NULL,
-			open       DOUBLE PRECISION,
-			high       DOUBLE PRECISION,
-			low        DOUBLE PRECISION,
-			close      DOUBLE PRECISION NOT NULL,
-			pre_close  DOUBLE PRECISION,
-			change     DOUBLE PRECISION,
-			pct_chg    DOUBLE PRECISION,
-			volume     DOUBLE PRECISION NOT NULL,
-			turnover   DOUBLE PRECISION,
-			source     VARCHAR(64)     NOT NULL,
-			as_of      TIMESTAMPTZ     NOT NULL,
-			CONSTRAINT market_index_daily_identity_present CHECK (
-				btrim(code) <> '' AND btrim(source) <> ''
-			),
-			UNIQUE (code, trade_date)
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_market_index_daily_trade_date ON market.index_daily(trade_date)`,
-		`CREATE INDEX IF NOT EXISTS idx_market_index_daily_code ON market.index_daily(code)`,
 	}...)
 
 	// Migration 054（SPEC-R-01）：audit.message_log 由 pkg/eventstore 的

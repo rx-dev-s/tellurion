@@ -691,7 +691,7 @@ verified-by: 2026-12-13 ODR-078 D5 收口（票池来源**结果级**标注：co
 > 仍调 `reporting.RenderHTML`、`:456` 仍调 `CompareReports`（生产调用点未归零）。差的是 analytics 侧报告端点
 > 成为唯一产出面。见 [`reports/test-2026-11-30/summary.md` §8](../reports/test-2026-11-30/summary.md)。
 
-### CORE-MARKET-INDEX-DAILY-EXCEPTION · `market.index_daily` 的跨 schema 建表权 [P3] 不改（已裁决）
+### CORE-MARKET-INDEX-DAILY-EXCEPTION · `market.index_daily` 的跨 schema 建表权 [P3] ✅ 已结案 2026-12-13：迁移至 `tellurion-data`
 
 - **① 目标**：登记该例外**不改**的理由，避免下轮审查重复提出。
 - **② 上下文**：`market.index_daily` 的 `CREATE TABLE` 在 core（`pkg/storage/postgres.go`），owner = core 是第三轮裁决 ⑰ 的结果；`internal/repoguard/storage_market_tables_retired_test.go:18,79` 把它钉成机器判据（其余 `market.*` 在 core 零建表，违者红）。本例外只覆盖 `index_daily` 的建表权；`index_constituents` 的写者归 data（`tellurion-data:DATA-INDEX-CONSTITUENTS` 已于 2026-11-12 收口），与本条无关。
@@ -700,6 +700,18 @@ verified-by: 2026-12-13 ODR-078 D5 收口（票池来源**结果级**标注：co
 - **⑤ 验收**：guard test 持续绿即可。
 - **⑥ 边界**：DDL 归属与 guard test。
 - **重开条件**：data 侧正式承接指数日频（含回填与读面切换）并新立 ADR。
+
+> **结案（2026-12-13）**：重开条件已满足——`tellurion-data` 正式承接指数日频（该仓 `DATA-INDEX-DAILY-MIGRATION`），
+> 第三轮裁决 ⑰ 撤销（`tellurion-docs:docs/archive/odr/odr-080-index-daily-ownership-to-data.md`；重开条件原文写「新立 ADR」，
+> 本次是归属改判，按 ODR-080 落，未另开 ADR）。证据：
+> ① **data 侧接管**：DDL 在 `internal/schema/market.go`（复刻 Migration 057 形状）、唯一写者
+> `store.ReferenceWriter.UpsertIndexDaily`、取数 `tushare.Client.FetchIndexDaily`、同步作业 `index_daily`
+> （`POST /api/sync/jobs` 触发）、读面 `GET /declared/index_daily`；旧端点 `POST /sync/index-daily/:index_code` 已删。
+> ② **首灌对账**：000300.SH / 000001.SH / 399006.SZ 各 133 根日线（2026-06-01..2026-12-11）与 tushare `index_daily`
+> 逐值一致。③ **core 侧归零**：Migration 057 建表与 `pkg/storage/index_daily.go` 的 `SaveIndexDailyBatch`、同步端点一并删除，
+> 本仓只剩只读面（`LatestIndexBars` / `GetIndexDailyRange`）；`internal/repoguard/storage_market_tables_retired_test.go`
+> 已反转——`index_daily` 列入「core 不得建表」清单，core 对 `market.*` 零建表零写。核心事实：`index_daily` 的真实写者
+> 从 core 变为 data，读写同库同表，`GET /api/market/index` 本地 SQL 读同一张表即为 data 写入的行。
 
 ### CORE-BROKER-RUNTIME-RECHECK · broker 通道性质只在启动期核对一次 [P1] ⏸
 
@@ -1358,7 +1370,7 @@ verified-by: 2026-12-13 ODR-078 D5 收口（票池来源**结果级**标注：co
 | C9 | compose/agent 注释称 `/api/factor/*` 已注册 | 改注释（事实订正） | `CORE-COMPOSE-FACTOR-COMMENT`（见归档 §二十三）+ agent 同批 | ✅ 2026-11-11 |
 | C10 | `analysis.benchmarks` 零写者（K7） | 不改（维持挂起，重开=出现写消费者） | `tellurion-analytics` K7 条目 | ⏸ 已挂起 |
 | C11 | contracts 版本列 v0.9.0 与 `go.mod` 实测 v0.10.0 不一致 | 改文档（已改） | `tellurion-docs:DOC-16`（`DOC-REPO-MAP-VERSION-CORRECTION`，`docs/REPO-MAP.md` 版本列与推进顺序；收口记录在该仓 `docs/archive/tasks-archive-2026-11.md`） | ✅ 2026-11-11 |
-| C12 | `market.index_daily` 由 core 建表（跨 schema 例外） | 不改（第三轮裁决 ⑰ + guard test 已固化） | `CORE-MARKET-INDEX-DAILY-EXCEPTION` | 不改（已裁） |
+| C12 | `market.index_daily` 由 core 建表（跨 schema 例外） | ✅ 已迁移 tellurion-data（2026-12-13），core 零建表；撤销第三轮裁决 ⑰ | `CORE-MARKET-INDEX-DAILY-EXCEPTION`（见 ODR-080） | ✅ 2026-12-13 |
 | C13 | `public.factor_cache` 无写者、表未收尾 | 裁决 + 按需求值实现；表删除另立单 | 跨仓 ADR-037 §6；`CORE-FACTOR-CACHE-WRITER` ✅ 2026-11-12（见归档 §十三）；`CORE-FACTOR-CACHE-RETIRE` ✅ 2026-11-12（删表，见归档 §十五） | ✅ 2026-11-12（实现 + 删表） |
 
 **判定「不存在」的条目**：无。13 条全部有代码或文档证据，无一条因前提不成立而关单。

@@ -112,3 +112,32 @@ CREATE TABLE IF NOT EXISTS market.stocks (
     created_at  TIMESTAMPTZ DEFAULT NOW(),
     updated_at  TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- 指数日线：`pkg/storage` 的 `LatestIndexBars` / `GetIndexDailyRange` 只读它。
+-- 该表已迁 `tellurion-data`（撤销裁决 ⑰）：core 零建表、零写入，生产迁移里
+-- 只剩 `CREATE SCHEMA IF NOT EXISTS market`；这里按 data 仓的列形状镜像，
+-- 供 core 的只读面测试有表可读。形状来源 = core 原 Migration 057 的定义。
+CREATE TABLE IF NOT EXISTS market.index_daily (
+    id         BIGSERIAL       PRIMARY KEY,
+    code       VARCHAR(20)     NOT NULL,
+    trade_date DATE            NOT NULL,
+    open       DOUBLE PRECISION,
+    high       DOUBLE PRECISION,
+    low        DOUBLE PRECISION,
+    close      DOUBLE PRECISION NOT NULL,
+    pre_close  DOUBLE PRECISION,
+    change     DOUBLE PRECISION,
+    pct_chg    DOUBLE PRECISION,
+    volume     DOUBLE PRECISION NOT NULL,
+    turnover   DOUBLE PRECISION,
+    source     VARCHAR(64)     NOT NULL,
+    as_of      TIMESTAMPTZ     NOT NULL,
+    CONSTRAINT market_index_daily_identity_present CHECK (
+        btrim(code) <> '' AND btrim(source) <> ''
+    ),
+    UNIQUE (code, trade_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_market_index_daily_trade_date ON market.index_daily (trade_date);
+
+CREATE INDEX IF NOT EXISTS idx_market_index_daily_code ON market.index_daily (code);

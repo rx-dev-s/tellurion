@@ -5,10 +5,12 @@ package testenv
 // 背景：`SVC-CORE-DATA-RETIRE` 之后，`market` 数据面的 21 张表 owner = `tellurion-data`
 // （`tellurion-data:internal/schema/market.go`），本仓的生产迁移里**不再**建它们。
 // 于是只用 core 迁移搭出来的测试库缺 `ohlcv_minute` / `stock_sector_map` /
-// `market_activity` / `ohlcv_daily_qfq` / `market.stocks`，而本仓仍有只读这几张表的
-// 代码：`pkg/marketdata/router.go`（1m/15m/1d）、`pkg/expression` 的字段可用性探测
-// （行情六字段 / `sector` / `turnover_rate`）、`pkg/storage.ScreenFundamentals`
-// （`LEFT JOIN market.stocks`）。
+// `market_activity` / `ohlcv_daily_qfq` / `market.stocks` / `index_daily`，而本仓
+// 仍有只读这几张表的代码：`pkg/marketdata/router.go`（1m/15m/1d）、
+// `pkg/expression` 的字段可用性探测（行情六字段 / `sector` / `turnover_rate`）、
+// `pkg/storage.ScreenFundamentals`（`LEFT JOIN market.stocks`）与
+// `pkg/storage.LatestIndexBars` / `GetIndexDailyRange`（`market.index_daily`；
+// 该表原由 core 建，现归属已迁 `tellurion-data`，core 只读）。
 //
 // 这里按 data 仓的**列形状镜像**建空表，仅用于测试库：
 //   - 不写任何生产 DDL（`pkg/storage/postgres.go` 一字未动，退役护栏照旧扫描它）；

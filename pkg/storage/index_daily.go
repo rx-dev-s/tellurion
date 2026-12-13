@@ -1,127 +1,27 @@
 package storage
 
-// 指数日线（DATA-12，Migration 057）——market.index_daily 表的写入面。
-// 指数日线是 B 类规范化数据（A–E 分区表：B = PG market.*），落独立表而不是
-// 塞进 ohlcv_daily_qfq（那张表全是股票，会被票池/因子/NT 导出当股票看见）。
-// DDL 的唯一真相在 postgres.go 的 Migration 057 追加段（migrate() 按序执行）。
+// 指数日线读面（`market.index_daily`）—— core 侧**只读**。
 //
-// 写入口径同宏观层/活跃度层：
-//   - 批量 Save 走「一个事务 + pgx.Batch」，任一行失败整批回滚；
-//   - 幂等用 ON CONFLICT ... DO UPDATE（唯一键 code+trade_date）：同键重导刷新
-//     取值与 as_of——上游会重述修正，静默保留旧值等于让指数层悄悄过期。
+// 归属已迁 `tellurion-data`（撤销第三轮裁决 ⑰）：表 DDL、唯一写者、connector
+// 与数据面读面都在 data 仓，本仓零建表、零写入 —— `postgres.go` 的
+// Migration 057 只剩 `CREATE SCHEMA IF NOT EXISTS market` 兜底。
+// 本文件保留两个读入口：`LatestIndexBars`（`/api/market/index` 的市场指数卡片）
+// 与 `GetIndexDailyRange`（区间核对 / 集成腿）。
 //
-// 校验口径（fail-loud）：空 code / 空 source / 零 trade_date / 零 as_of 一律拒绝；
-// close/volume 必填且有限；open/high/low/pre_close/change/pct_chg/turnover 可空
-// （NULL = 上游未发布，缺失≠0），非空时必须有限（NaN/Inf 是脏值，拒绝）。
+// ⚠️ 读的是**同一张物理表** `market.index_daily`（DATA-12 的 B 类规范化数据），
+// 不是副本；查询必须显式带 `market.` 限定（本仓不设 search_path，裸名会落到
+// public 的空壳表，症状是「不报错、静默返回空 bar」）。
+//
+// 指针语义照旧：Turnover / PrevClose 为 nil = 上游未发布，不是 0（缺失≠0）。
 
 import (
 	"context"
 	"fmt"
-	"math"
-	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	apperrors "github.com/ruoxizhnya/tellurion-kit/errors"
 	"tellurion/pkg/domain"
 )
-
-// saveIndexDailySQL —— 幂等落库一条指数日线。数值列走 EXCLUDED 直传
-// （*float64 → NULL/DOUBLE PRECISION）：nil 落 NULL，不折 0。
-const saveIndexDailySQL = `INSERT INTO market.index_daily
-	(code, trade_date, open, high, low, close, pre_close, change, pct_chg, volume, turnover, source, as_of)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-	ON CONFLICT (code, trade_date) DO UPDATE SET
-		open      = EXCLUDED.open,
-		high      = EXCLUDED.high,
-		low       = EXCLUDED.low,
-		close     = EXCLUDED.close,
-		pre_close = EXCLUDED.pre_close,
-		change    = EXCLUDED.change,
-		pct_chg   = EXCLUDED.pct_chg,
-		volume    = EXCLUDED.volume,
-		turnover  = EXCLUDED.turnover,
-		source    = EXCLUDED.source,
-		as_of     = EXCLUDED.as_of`
-
-// SaveIndexDailyBatch 批量写入指数日线（一个事务）。
-func (s *PostgresStore) SaveIndexDailyBatch(ctx context.Context, rows []*domain.IndexDaily) error {
-	if len(rows) == 0 {
-		return nil
-	}
-	for _, r := range rows {
-		if strings.TrimSpace(r.Code) == "" {
-			return apperrors.Wrap(fmt.Errorf("code=%q", r.Code),
-				apperrors.ErrCodeInvalidInput, "指数日线缺少身份列（code）", "storage.SaveIndexDailyBatch")
-		}
-		if strings.TrimSpace(r.Source) == "" {
-			return apperrors.Wrap(fmt.Errorf("code=%q", r.Code),
-				apperrors.ErrCodeInvalidInput, "指数日线缺少 source 溯源列", "storage.SaveIndexDailyBatch")
-		}
-		if r.TradeDate.IsZero() {
-			return apperrors.Wrap(fmt.Errorf("code=%q", r.Code),
-				apperrors.ErrCodeInvalidInput, "指数日线 trade_date 为零值（交易日不可缺）", "storage.SaveIndexDailyBatch")
-		}
-		if r.AsOf.IsZero() {
-			return apperrors.Wrap(fmt.Errorf("code=%q", r.Code),
-				apperrors.ErrCodeInvalidInput, "指数日线 as_of 为零值（导入时点不可缺）", "storage.SaveIndexDailyBatch")
-		}
-		if err := finiteRequired(r.Close, r.Code, "close"); err != nil {
-			return err
-		}
-		if err := finiteRequired(r.Volume, r.Code, "volume"); err != nil {
-			return err
-		}
-		for _, c := range []struct {
-			name string
-			v    *float64
-		}{
-			{"open", r.Open}, {"high", r.High}, {"low", r.Low},
-			{"pre_close", r.PreClose}, {"change", r.Change},
-			{"pct_chg", r.PctChg}, {"turnover", r.Turnover},
-		} {
-			if err := finiteOrNil(c.v, r.Code, c.name); err != nil {
-				return err
-			}
-		}
-	}
-	return s.batchExec(ctx, "market.index_daily", len(rows), func(b *pgx.Batch) {
-		for _, r := range rows {
-			// trade_date 是 DATE 列：传 "YYYY-MM-DD" 字符串，避免 timestamptz→date
-			// 隐式转换受会话时区影响而漂移一天（同 SaveMarketActivityBatch）。
-			b.Queue(saveIndexDailySQL, r.Code, dateOnly(r.TradeDate),
-				r.Open, r.High, r.Low, r.Close, r.PreClose, r.Change, r.PctChg,
-				r.Volume, r.Turnover, r.Source, r.AsOf)
-		}
-	})
-}
-
-// finiteRequired 校验「必填数值列」：必须有限（NaN/Inf 是脏值，拒绝）。
-func finiteRequired(v float64, code, column string) error {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return apperrors.Wrap(fmt.Errorf("code=%q %s=%v", code, column, v),
-			apperrors.ErrCodeInvalidInput, "指数日线数值列必须有限（脏值拒绝）",
-			"storage.SaveIndexDailyBatch")
-	}
-	return nil
-}
-
-// finiteOrNil 校验「可空数值列」：nil = 缺失（合法，落 NULL）；非 nil 必须
-// 有限（NaN/Inf 是脏值，拒绝——缺失≠0，脏值≠缺失）。
-//
-// SVC-CORE-DATA-RETIRE（2026-11-08）：原在 market_activity.go（随数据面退役）。
-// index_daily 仍在 core（裁决 ⑰），故把它留在本文件继续服务指数日线写入。
-func finiteOrNil(v *float64, code, column string) error {
-	if v == nil {
-		return nil
-	}
-	if math.IsNaN(*v) || math.IsInf(*v, 0) {
-		return apperrors.Wrap(fmt.Errorf("code=%q %s=%v", code, column, *v),
-			apperrors.ErrCodeInvalidInput, "指数日线数值列必须有限（nil=缺失，脏值拒绝）",
-			"storage.SaveIndexDailyBatch")
-	}
-	return nil
-}
 
 // LatestIndexBar 是 `/api/market/index` 的读形状：某个指数在 as-of 之前
 // 最近一根 bar，外加**那一根的前一期收盘**（用来算涨跌幅）。
@@ -162,7 +62,8 @@ func (s *PostgresStore) LatestIndexBars(ctx context.Context, codes []string, asO
 	ORDER BY a.code`
 	var asOfArg any
 	if asOf != nil {
-		// 同 SaveIndexDailyBatch：DATE 列传 "YYYY-MM-DD" 字符串，避免时区偏移。
+		// trade_date 是 DATE 列：传 "YYYY-MM-DD" 字符串，避免 timestamptz→date
+		// 隐式转换受会话时区影响而漂移一天。
 		asOfArg = dateOnly(*asOf)
 	}
 	rows, err := s.pool.Query(ctx, query, codes, asOfArg)

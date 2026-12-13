@@ -535,7 +535,7 @@ docker compose down
 | **`LiveEngine` 生产零调用方**（[AUD-34]，裁决保留） | `pkg/trading/engine.go` 的 `LiveEngine` 只被测试覆盖、**从未被真实请求跑过**；活的 `/api/execution/*` 走 `pkg/brokerhttp`，不经过它。**这是被明确接受的风险**：接线到实时行情 / 真实券商之前，先补一条从 HTTP 层真的接一次的集成测试，不要直接上资金 |
 | **`factor_cache` 已删表**（`CORE-FACTOR-CACHE-RETIRE` / Migration 066） | 因子值按 ADR-037 在 run 级内存物化。**不得重建该表**，也不得新增写者 |
 | **多源冲突无数值仲裁**（ODR-011 残留） | 同 `DataType` 多源返回不同值时仍按「先注册者优先」；数值仲裁留待后续。写侧已不在本仓（`tellurion-data`） |
-| **`market.index_daily` 由 core 建表** | 跨 schema 例外，第三轮裁决 ⑰ 已固化，`internal/repoguard/storage_market_tables_retired_test.go` 钉住；其余 `market.*` 在 core 零建表。改它要先改裁决 |
+| **`market.index_daily` 归 `tellurion-data`**（2026-12-13 迁移自 core，撤销第三轮裁决 ⑰） | core 对 `market.*` 零建表、零写；该表的 DDL / 唯一写者 / connector 都在 `tellurion-data`（写者 `store.ReferenceWriter.UpsertIndexDaily`，同步作业 `index_daily`），本仓只本地只读同一张物理表（`pkg/storage/index_daily.go` 的 `LatestIndexBars` / `GetIndexDailyRange`）。`internal/repoguard/storage_market_tables_retired_test.go` 钉住 core 不再建该表 |
 | **`analytics` 指标面冻结引用** | `pkg/backtest/{metrics,reporting}` 只减不增（`internal/repoguard/analytics_impl_freeze_test.go`） |
 
 ---

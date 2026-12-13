@@ -438,8 +438,9 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 	registerOpenAPIRoutes(router)
 
 	registerProxyRoutes(router, httpClient, deps.Viper, deps.Logger)
-	// 市场指数读数：`market.index_daily` 的 owner 是 core（裁决 ⑰），退役时随
-	// cmd/data 删掉的读链在这里本地供数，不再反代 data-service（那条路由不存在，
+	// 市场指数读数：`market.index_daily` 归 tellurion-data（DDL / 写者 / connector
+	// 都在 data 仓，2026-12-13 撤销裁决 ⑰），core 只本地只读同一张物理表；退役时
+	// 随 cmd/data 删掉的读链在这里就地供数，不再反代 data-service（那条路由不存在，
 	// 反代只会 404 → 502）。未接库时路由照常注册、请求 503。
 	var indexReader indexDailyReader
 	if deps.Store != nil && deps.Store.DB() != nil {

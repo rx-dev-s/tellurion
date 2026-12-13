@@ -779,8 +779,10 @@ quarterly 两腿均输出「全部指标在 K15 阈值内，确定性腿一致�
 
 #### 指数日线 — `domain.IndexDaily`（DATA-12 新增数据类，2026-10-16）
 
-指数日频 OHLCV 观测，来源 = Tushare `index_daily`，经
-`POST /sync/index-daily/:index_code` 落 `market.index_daily` 表（Migration 057）。
+指数日频 OHLCV 观测，来源 = Tushare `index_daily`。落点 `market.index_daily` **归 `tellurion-data`**
+（2026-12-13 迁移，撤销第三轮裁决 ⑰）：写入走 data 的同步作业 `index_daily`（`POST /api/sync/jobs` 触发，
+写者 `internal/store/reference_write.go` 的 `UpsertIndexDaily`），core 不再有 `POST /sync/index-daily/:index_code`
+端点、也不再建表（历史 Migration 057 已删），只本地只读同一张物理表。
 时间语义 **`after_close`**（日线收盘点位当日收盘后可见）；可见锚点 = `trade_date`。
 
 与 `domain.OHLCV` 分开而不是复用：后者的 `Symbol` 语义是「股票代码」、落点是
@@ -2573,7 +2575,8 @@ GET  /fundamentals/:symbol/history - PIT 财务历史（**数据服务内部面�
                                      见下方「PIT 历史读数」；DATA-03 b2）
 GET  /index/:code/constituents     - Get index constituent stocks
 POST /sync/index-constituents/:index_code - Sync index constituents (DATA-06, 见下方响应形状)
-POST /sync/index-daily/:index_code - Sync index daily bars (DATA-12, 见下方响应形状)
+POST /sync/index-daily/:index_code - **已退役**（2026-12-13 随 `market.index_daily` 迁入 `tellurion-data`；
+                                     灌数改走同步作业 `index_daily`，见下方历史响应形状）
 GET  /api/v1/trading/calendar      - **已退役**（ODR-062 S-C，见下方「Removed」清单）
 POST /sync/calendar                - Sync trading calendar
 POST /sync/stocks                  - Trigger stock-list sync
@@ -2682,9 +2685,11 @@ GET  /api/datasource/registry/chains    - List configured fallback chains
   `000300.SH / 000001.SH / 399006.SZ` 在 `ohlcv_daily_qfq` 里 0 行、全库也没有指数
   日线表，故这条端点长期回 `{"indices":[]}`。DATA-12 补上数据面：新表
   `market.index_daily`（**B 类规范化数据**，A–E 分区表口径）+ tushare `index_daily`
-  新源 + `POST /sync/index-daily/:index_code` 灌数入口，本端点的读路径
+  新源 + 灌数入口，本端点的读路径
   （`LatestIndexBars`）改从新表取数。**未灌数的库仍如实回 `[]`** —— 空数组是
-  「今天没有行情」，不是这条端点的缺陷。
+  「今天没有行情」，不是这条端点的缺陷。灌数入口自 **2026-12-13** 起归 `tellurion-data`
+  （同步作业 `index_daily`，`POST /api/sync/jobs` 触发；旧端点 `POST /sync/index-daily/:index_code` 已删，
+  表与唯一写者都在 data，core 只读）。
 - 指数日线**不进** `ohlcv_daily_qfq`：那张表全是股票，指数代码进去会被票池 / 因子
   计算 / NT 导出当成一只普通股票看见 —— 这正是 DATA-12 要避开的形态。
 - 参数化（DATA-11）与数据面（DATA-12）是两件事：DATA-11 之后这条端点认参数，
@@ -2722,7 +2727,12 @@ GET  /api/datasource/registry/chains    - List configured fallback chains
 - `GET /index/:code/constituents` 的 DB 回源路径共用同一函数，语义随之一致：
   回源落库失败 ⇒ 500（旧行为是把未落库的行直接回给调用方）。
 
-#### `POST /sync/index-daily/:index_code` 的响应形状（DATA-12，2026-10-16）
+#### `POST /sync/index-daily/:index_code` 的响应形状（DATA-12，2026-10-16 · ⚠️ 2026-12-13 端点已删）
+
+> **⚠️ 2026-12-13 归属迁移**：该端点已随 `market.index_daily` 迁入 `tellurion-data` 的参考数据腿而删除 ——
+> 今天灌数走**同步作业 `index_daily`**（`POST /api/sync/jobs` 触发，写者 `internal/store/reference_write.go` 的
+> `UpsertIndexDaily`）。本节保留的是历史端点形状；单位换算 / 幂等键这些技术事实仍成立，由 data 的参考数据腿沿用，
+> core 既不建表也不写入。
 
 成功（200）：
 
@@ -2731,8 +2741,9 @@ GET  /api/datasource/registry/chains    - List configured fallback chains
  "fetched_count": <取到条数>, "persisted_count": <落库条数>}
 ```
 
-- 灌数入口是 **HTTP 层**（仿 DATA-06 的 `POST /sync/index-constituents/:index_code`），
+- 灌数入口当时是 **HTTP 层**（仿 DATA-06 的 `POST /sync/index-constituents/:index_code`），
   不是作业层：单指数一次 tushare `index_daily` 调用即可取全区间，没有无界批量问题。
+  2026-12-13 起改为同步作业 `index_daily`（作业层），这一形状理由不变。
 - `:index_code` 只认服务集 `000300.SH / 000001.SH / 399006.SZ`（与 `GET /market/index`
   的 `?symbol=` 同一份来源，不另抄清单）；服务集外 ⇒ 400 指名理由。
 - `start_date` / `end_date` 可选（`YYYYMMDD`；`YYYY-MM-DD` 由 `formatDate` 折叠成
@@ -2742,10 +2753,11 @@ GET  /api/datasource/registry/chains    - List configured fallback chains
   与个股 `daily` 同常量（`sharesPerLot` / `cnyPerAmountUnit`）。依据是 2026-10-16
   真库实测：沪深300 成分股当日量/额求和 vs `index_daily` 原值，×100 / ×1000 后
   比值 ≈0.949 / 0.951（成分股口径 vs 整指数口径的差异）。**不换算 = 差 100 / 1000 倍
-  的脏数据入库**（工单 ③ 点名单位必须实测校准，不准猜）。
+  的脏数据入库**（工单 ③ 点名单位必须实测校准，不准猜）。换算今天在 data 的参考数据腿
+  （`UpsertIndexDaily`），core 只读换算后的列。
 - 落库走 `market.index_daily` 的幂等键 `(code, trade_date)`：同键重导原地刷新
   （ON CONFLICT DO UPDATE），不插重复行；`fetched_count` 与 `persisted_count` 在成功
-  路径上恒等（全有全无的单事务）。
+  路径上恒等（全有全无的单事务）。写者是 data 的 `UpsertIndexDaily`，core 无写点。
 - **落库失败 ⇒ 500**，`error.message` 为静态文案 `"index daily fetched but failed to
   persist"`（经 `data.ErrIndexDailyPersistFailed` 哨兵区分环节）；原始 DB 错误按本仓
   5xx 口径只进日志不进响应体。取数失败同样 500（通用文案）。
@@ -3056,7 +3068,7 @@ GET  /api/stocks/count            - Stock count + status split + latest quote da
 GET  /api/market/index            - Get market index data (core 本地供数，2026-11-10 起)
                                     形状与单位见 §1「`GET /market/index` 的响应形状」
      ?symbol=000001.SH&date=2026-01-01
-     读 `market.index_daily`（裁决 ⑰ 把该表判给 core）：2026-11-10 起由网关**本地**
+     读 `market.index_daily`（该表归 `tellurion-data`，2026-12-13 迁移、撤销裁决 ⑰；core 本地只读）：2026-11-10 起由网关**本地**
      供数，不再反代 data-service。旧反代在数据面退役后指向 data 的 `/market/index`，
      而 data 的兼容面没有这条 ⇒ 404 → 502，界面恒走「读数失败」空态。
      symbol 不传 = 服务集三个；服务集外（含个股代码）一律 400、不透传；

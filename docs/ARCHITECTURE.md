@@ -174,7 +174,7 @@ grep -n "CREATE SCHEMA IF NOT EXISTS" pkg/storage/postgres.go
 - `quant.reference_runs`（K3 切片 D，Migration 085）：`k3_before` 阶段事件内核 reference 产物的**坐标账本**——`run_id` 主键 / `engine` / `authority_phase` / `definition_hash` / `signals_hash` / `metrics_json`。它不进 `run_provenance`（那是权威 run 的输入身份）也不进 `run.backtest_results`（权威结论面）；`batch_event_diff` 的 `event_run_id` 指向本表坐标。幂等口径与 `run_provenance` 一致：同 `run_id` + 同输入身份重复写允许，换输入身份即 `ErrReferenceRunConflict`（不静默覆盖）。读写见 `pkg/storage/reference_runs.go`。
 - `quant.order_ledger`（F9 / ODR-078 D8，Migration 086）：订单**只追加账本**——`client_order_id` / `event_type`（`submitted` / `unknown_recovered` / `emergency_flatten` / `reconciled`）/ 意图字段（symbol / direction / quantity / price / decision_id）/ `status` / `source` / `as_of`。它回答「提交时我们以为发生了什么」：`createOrder` 成功与 unknown 查单恢复、紧急清仓卖出、对账状态漂移各追加一条，不更新、不删除；对账按 `client_order_id` 逐条查 broker `GET /api/broker/orders/{id}`，不一致才追加 `reconciled`。与 `quant.decision_ledger`（研究决策语义）不互相顶替。读写见 `pkg/storage/order_ledger.go`，端口在 `pkg/persistence/order_ledger.go`。
 - ~~`research.*`~~：**已退役**（`SVC-CORE-AI-RETIRE`，2026-11-10）—— `profile` / `conclusion` / `question` 三表与 5 条索引删净，本仓已无 `CREATE SCHEMA research`
-- `market.*`：本仓只建一张 `market.index_daily`（Migration 057：指数行情独立分区，指数不与个股混表）；其余 `market.*` 表由 `tellurion-data` 建
+- `market.*`：**本仓零建表**——原唯一例外 `market.index_daily` 已于 2026-12-13 迁 `tellurion-data`（撤销第三轮裁决 ⑰），本仓只本地只读同一张物理表（`pkg/storage/index_daily.go` 的 `LatestIndexBars` / `GetIndexDailyRange`）；全部 `market.*` 表由 `tellurion-data` 建
 - `audit.*`：内核事件存储（`audit.message_log`，`pkg/eventstore/schema.go` 的 `EnsureSchema` 幂等建，未并入 migrate）
 
 > **migrate 之外的模块内自建表（3 处，存量如实登记）**：`pkg/eventstore/schema.go`
@@ -191,7 +191,8 @@ grep -n "CREATE SCHEMA IF NOT EXISTS" pkg/storage/postgres.go
 
 本仓 `migrate()` 今天**不建任何 hypertable**：唯一一处 `create_hypertable`（针对
 `ohlcv_daily_qfq`）已随 `SVC-CORE-DATA-RETIRE`（2026-11-08）删除，owner 是
-`tellurion-data`。`market.index_daily` 是普通表（`factor_cache` 已删表，见下）。
+`tellurion-data`。`market.index_daily` 是普通表，且自 2026-12-13 起归 `tellurion-data`（本仓只读；
+`factor_cache` 已删表，见下）。
 `factor_cache` 已于 2026-11-12 删除（`CORE-FACTOR-CACHE-RETIRE`，Migration 066
 `DROP TABLE`）：不建 hypertable、无写入、无读面；回滚 DDL 见
 `docs/migrations/066_drop_factor_cache_table.sql` 的 down 段，重开须先重新裁决

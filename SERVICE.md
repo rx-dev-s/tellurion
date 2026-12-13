@@ -33,8 +33,8 @@ truth:
   tasks: docs/TASKS.md
 
 status: evergreen
-last-verified: 2026-12-12
-verified-by: 2026-12-12 按 ADR-038 回填因子派生表归属、把探针统一口径改为「全部有进程的仓」，并按 13 仓名单复核；其余字段沿用 2026-11-11 实读；端口、端点数量、表数量均未写入
+last-verified: 2026-12-13
+verified-by: 2026-12-13 按 ODR-080 订正 `market.index_daily` 归属（迁 `tellurion-data`，core 对 `market.*` 零建表零写、只读同一张物理表）；此前 2026-12-12 按 ADR-038 回填因子派生表归属、把探针统一口径改为「全部有进程的仓」，并按 13 仓名单复核；其余字段沿用 2026-11-11 实读；端口、端点数量、表数量均未写入
 ---
 
 # 服务卡：tellurion
@@ -47,7 +47,7 @@ verified-by: 2026-12-12 按 ADR-038 回填因子派生表归属、把探针统�
 
 本仓是系统的核心应用，既是前端与 agent 的唯一 HTTP 前门，也是热路径唯一的执行载体：回测、策略运行时、撮合、组合与结算、同步风控裁决全部在进程内完成，不出进程。
 
-**它拥有**：`public` / `quant` / `audit` 的运行期 schema 与 DDL 主路径（`pkg/storage/postgres.go` 的 `migrationStatements()`）；`market.index_daily` 的唯一例外建表权；订单 / 成交 / 持仓 / 组合快照的真相。
+**它拥有**：`public` / `quant` / `audit` 的运行期 schema 与 DDL 主路径（`pkg/storage/postgres.go` 的 `migrationStatements()`）；订单 / 成交 / 持仓 / 组合快照的真相。**它对 `market.*` 零建表零写**：`market.index_daily` 自 2026-12-13 起由 `tellurion-data` 拥有，core 只读同一张物理表。
 **它不拥有**：`market` / `ingest` 的写权（归 `tellurion-data`）、`run.*`（归 `tellurion-orchestration`）、`risk.*`、`strategy.*`、`analysis.*`。
 
 ## 2. 它不做什么
@@ -97,7 +97,7 @@ verified-by: 2026-12-12 按 ADR-038 回填因子派生表归属、把探针统�
 
 | 维度 | 归属 | 真相源 |
 |---|---|---|
-| DB schema | `public` / `quant` / `audit` 写权与 DDL；`market.index_daily` 例外；其余 `market.*` 只读 | `docs/SPEC.md`、`docs/ARCHITECTURE.md` §3 |
+| DB schema | `public` / `quant` / `audit` 写权与 DDL；core 对 `market.*` 零建表零写（`market.index_daily` 归 `tellurion-data`，本仓只读） | `docs/SPEC.md`、`docs/ARCHITECTURE.md` §3 |
 | 跨仓 DTO / 契约 | 形状归 `tellurion-contracts`；本仓只消费，`pkg/domain` 仅保留 core-only 形状 | `tellurion-contracts:docs/API.md` |
 | 对外 HTTP | 主业务 API + AI 四族反代 + 数据面转发 | `docs/openapi.yaml` |
 
