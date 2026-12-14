@@ -8,7 +8,9 @@ package wiring
 
 import (
 	"context"
+	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,4 +251,71 @@ func TestEventKernelReferenceRunIDIsDeterministic(t *testing.T) {
 	assert.Equal(t, r1.ID, r2.ID, "同输入（信号顺序无关）必须派生出同一个坐标")
 	assert.Equal(t, rec1.DefinitionHash, rec2.DefinitionHash)
 	assert.Equal(t, rec1.SignalsHash, rec2.SignalsHash)
+}
+
+// K3 收尾：事件内核必须能绑 V3 身份，且身份真的落账（不能被吞）。
+func TestEventMetricsRunnerBindsRunIdentity(t *testing.T) {
+	day1 := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)
+	reader := fakeReader{rows: map[string][]market.OHLCV{
+		"600000.SH": {dailyRow("600000.SH", day1, 10), dailyRow("600000.SH", day2, 10.5)},
+	}}
+	req := cengine.BacktestRequest{
+		Strategy:       event.WeightReplayStrategy,
+		StockPool:      []string{"600000.SH"},
+		StartDate:      "2026-09-01",
+		EndDate:        "2026-09-02",
+		InitialCapital: 100_000,
+		Signals: []cengine.SignalWeight{
+			{Symbol: "600000.SH", Weight: 0.5, AsOf: "2026-09-01"},
+		},
+	}
+	newRunner := func() (*eventMetricsRunner, *captureReferenceRecorder) {
+		rec := &captureReferenceRecorder{}
+		return &eventMetricsRunner{
+			kernel:   event.NewKernel(&eventBarSource{router: reader, asm: testAssembler(t)}, event.KernelConfig{}),
+			recorder: rec,
+			phase:    backtest.PhaseAfterK3,
+		}, rec
+	}
+
+	plain, plainRec := newRunner()
+	plainResp, err := plain.RunBacktest(context.Background(), req)
+	require.NoError(t, err)
+	require.NotNil(t, plainRec.rec)
+
+	id := backtest.RunIdentity{
+		DefinitionHash: strings.Repeat("a", 64),
+		ProtocolHash:   strings.Repeat("b", 64),
+		UniverseRef:    "universe:cn",
+		LabelRef:       "label:v1",
+	}
+	bound, boundRec := newRunner()
+	boundResp, err := bound.RunBacktestWithIdentity(context.Background(), req, id)
+	require.NoError(t, err)
+	require.NotNil(t, boundRec.rec, "带身份的 run 必须落账")
+
+	assert.Equal(t, event.KernelName, boundRec.rec.Engine)
+	assert.Equal(t, string(backtest.PhaseAfterK3), boundRec.rec.AuthorityPhase)
+	var got map[string]string
+	require.NoError(t, json.Unmarshal(boundRec.rec.IdentityJSON, &got), "identity_json 必须是 JSON 对象")
+	assert.Equal(t, id.DefinitionHash, got["definition_hash"], "definition_hash 必须落账（不允许绑了但被吞）")
+	assert.Equal(t, id.ProtocolHash, got["protocol_hash"])
+	assert.Equal(t, id.UniverseRef, got["universe_ref"])
+	assert.Equal(t, id.LabelRef, got["label_ref"])
+	assert.NotEqual(t, plainResp.ID, boundResp.ID, "不同策略版本身份必须是不同坐标")
+}
+
+// 身份形状非法时必须在执行前拒绝：kernel 留空，证明根本没走到执行。
+func TestEventMetricsRunnerRejectsMalformedIdentityBeforeExecution(t *testing.T) {
+	rec := &captureReferenceRecorder{}
+	runner := &eventMetricsRunner{recorder: rec, phase: backtest.PhaseAfterK3}
+
+	_, err := runner.RunBacktestWithIdentity(context.Background(), cengine.BacktestRequest{
+		Strategy: "momentum", StartDate: "2026-09-01", EndDate: "2026-09-02",
+	}, backtest.RunIdentity{DefinitionHash: "abc"})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "definition_hash")
+	assert.Nil(t, rec.rec, "被拒的身份不得落账")
 }

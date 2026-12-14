@@ -134,11 +134,51 @@ func referenceMetricsJSON(resp *cengine.BacktestResponse) ([]byte, error) {
 	})
 }
 
+// referenceIdentity 是 reference_runs.identity_json 的形状（V3 身份绑定）。
+//
+// 与 definition_hash 列的区别：后者是内容寻址的输入坐标，本结构是调用方
+// **声明**的「这次 run 属于哪个策略版本 / 研究协议」。空结构 = 未绑定。
+// 用 omitempty 让未提供的字段不出现，读侧据此区分「空串」与「没给」。
+type referenceIdentity struct {
+	DefinitionHash string `json:"definition_hash,omitempty"`
+	ProtocolHash   string `json:"protocol_hash,omitempty"`
+	UniverseRef    string `json:"universe_ref,omitempty"`
+	LabelRef       string `json:"label_ref,omitempty"`
+}
+
+// referenceIdentityJSON 把 V3 身份序列化进 identity_json；nil / 全空 = `{}`。
+func referenceIdentityJSON(id *backtest.RunIdentity) ([]byte, error) {
+	if id == nil || !id.HasIdentity() {
+		return []byte("{}"), nil
+	}
+	b, err := json.Marshal(referenceIdentity{
+		DefinitionHash: id.DefinitionHash,
+		ProtocolHash:   id.ProtocolHash,
+		UniverseRef:    id.UniverseRef,
+		LabelRef:       id.LabelRef,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("identity 序列化失败: %w", err)
+	}
+	return b, nil
+}
+
+// referenceIdentityKey 给出参与派生坐标的身份片段；未绑定返回空串。
+//
+// 未绑定时返回空串而不是 "|||"：派生坐标必须与 K3 收尾前的公式逐字节一致，
+// 否则存量 identity-less reference run 的坐标会整体漂移。
+func referenceIdentityKey(id *backtest.RunIdentity) string {
+	if id == nil || !id.HasIdentity() {
+		return ""
+	}
+	return id.DefinitionHash + "|" + id.ProtocolHash + "|" + id.UniverseRef + "|" + id.LabelRef
+}
+
 // recordReferenceRun 把一次事件内核 run 的坐标与摘要写进 quant.reference_runs。
 //
 // 写失败即 run 失败：reference 产物没有坐标就等于没算过（对拍读不到），
 // 不能返回一份「看起来完成」但没有账的响应。
-func (r *eventMetricsRunner) recordReferenceRun(ctx context.Context, req cengine.BacktestRequest, resp *cengine.BacktestResponse) error {
+func (r *eventMetricsRunner) recordReferenceRun(ctx context.Context, req cengine.BacktestRequest, resp *cengine.BacktestResponse, identity *backtest.RunIdentity) error {
 	if r.recorder == nil {
 		return fmt.Errorf("event_kernel: reference run 记账未装配（recorder=nil）—— reference 产物必须有坐标")
 	}
@@ -155,7 +195,18 @@ func (r *eventMetricsRunner) recordReferenceRun(ctx context.Context, req cengine
 		return fmt.Errorf("event_kernel: 计算 signals_hash 失败: %w", err)
 	}
 	if resp.ID == "" {
-		resp.ID = referenceRunID(event.KernelName, string(phase), defHash, sigHash)
+		// 带 V3 身份的 run 把身份并进派生坐标：同一份输入、不同策略版本身份
+		// 必须是两个坐标，否则第二次写入会撞 identity_json 幂等冲突。
+		idKey := referenceIdentityKey(identity)
+		derivedSignals := sigHash
+		if idKey != "" {
+			derivedSignals = sigHash + "|" + idKey
+		}
+		resp.ID = referenceRunID(event.KernelName, string(phase), defHash, derivedSignals)
+	}
+	identityJSON, err := referenceIdentityJSON(identity)
+	if err != nil {
+		return fmt.Errorf("event_kernel: 计算 identity_json 失败: %w", err)
 	}
 	metricsJSON, err := referenceMetricsJSON(resp)
 	if err != nil {
@@ -167,6 +218,7 @@ func (r *eventMetricsRunner) recordReferenceRun(ctx context.Context, req cengine
 		AuthorityPhase: string(phase),
 		DefinitionHash: defHash,
 		SignalsHash:    sigHash,
+		IdentityJSON:   identityJSON,
 		MetricsJSON:    metricsJSON,
 	}
 	if err := r.recorder.SaveReferenceRun(ctx, rec); err != nil {

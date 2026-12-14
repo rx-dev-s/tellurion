@@ -13,6 +13,11 @@ package storage
 //   - engine / authority_phase：产物是谁、在哪个阶段算的（不可由读方猜）；
 //   - definition_hash / signals_hash：输入身份（定义 = 策略+窗口+本金+票池；
 //     信号流按排序后的内容寻址，与调用顺序无关）；
+//   - identity_json：调用方声明的 V3 身份（definition_hash / protocol_hash /
+//     universe_ref / label_ref，见 pkg/backtest.RunIdentity）。空对象 = 未绑定。
+//     它和 definition_hash 列不是一回事：后者是内容寻址的**输入坐标**，前者是
+//     「这次 run 属于哪个策略版本 / 研究协议」的**声明身份**；V3 的带身份 run
+//     落到本列，绑了还是没绑在读侧可分辨（不允许静默吞掉）；
 //   - metrics_json：指标摘要（同一输入重复跑必须得到同一组数，供对拍读）。
 //
 // 幂等边界与 run_provenance 同口径：同 run_id 且输入身份全同的重复写入允许，
@@ -47,6 +52,14 @@ var ReferenceRunSchemaDDL = []string{
 	`CREATE INDEX IF NOT EXISTS idx_reference_runs_definition_hash ON quant.reference_runs (definition_hash)`,
 }
 
+// ReferenceRunIdentityDDL 是 Migration 087：给 quant.reference_runs 补 V3 身份列。
+//
+// 只追加、不改 085 的建表文本 —— 迁移身份含语句指纹，改写已应用语句会让老库
+// 拒绝启动（同 056/083/084 的口径）。
+var ReferenceRunIdentityDDL = []string{
+	`ALTER TABLE quant.reference_runs ADD COLUMN IF NOT EXISTS identity_json JSONB NOT NULL DEFAULT '{}'::jsonb`,
+}
+
 // ReferenceRunRecord 是 quant.reference_runs 的一行。
 type ReferenceRunRecord struct {
 	RunID          string
@@ -54,8 +67,11 @@ type ReferenceRunRecord struct {
 	AuthorityPhase string
 	DefinitionHash string
 	SignalsHash    string
-	MetricsJSON    []byte
-	CreatedAt      time.Time
+	// IdentityJSON 是本次 run 的 V3 身份（pkg/backtest.RunIdentity 的 JSON 形态）；
+	// nil / 空 = 未绑定，落库为 '{}'。
+	IdentityJSON []byte
+	MetricsJSON  []byte
+	CreatedAt    time.Time
 }
 
 // SaveReferenceRun 写入一行 reference run 账本。
@@ -92,18 +108,27 @@ func (s *PostgresStore) SaveReferenceRun(ctx context.Context, rec *ReferenceRunR
 	if !json.Valid(metricsJSON) {
 		return fmt.Errorf("SaveReferenceRun: metrics_json is not valid JSON")
 	}
+	identityJSON := rec.IdentityJSON
+	if len(identityJSON) == 0 {
+		identityJSON = []byte("{}")
+	}
+	if !json.Valid(identityJSON) {
+		return fmt.Errorf("SaveReferenceRun: identity_json is not valid JSON")
+	}
 
 	const q = `
-		INSERT INTO quant.reference_runs (run_id, engine, authority_phase, definition_hash, signals_hash, metrics_json)
-		VALUES ($1,$2,$3,$4,$5,$6::jsonb)
+		INSERT INTO quant.reference_runs (run_id, engine, authority_phase, definition_hash, signals_hash, identity_json, metrics_json)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)
 		ON CONFLICT (run_id) DO UPDATE SET run_id = EXCLUDED.run_id
 		WHERE quant.reference_runs.engine          = EXCLUDED.engine
 		  AND quant.reference_runs.authority_phase = EXCLUDED.authority_phase
 		  AND quant.reference_runs.definition_hash = EXCLUDED.definition_hash
 		  AND quant.reference_runs.signals_hash    = EXCLUDED.signals_hash
+		  AND quant.reference_runs.identity_json   = EXCLUDED.identity_json
 	`
 	tag, err := s.pool.Exec(ctx, q,
-		rec.RunID, rec.Engine, rec.AuthorityPhase, rec.DefinitionHash, rec.SignalsHash, string(metricsJSON))
+		rec.RunID, rec.Engine, rec.AuthorityPhase, rec.DefinitionHash, rec.SignalsHash,
+		string(identityJSON), string(metricsJSON))
 	if err != nil {
 		return fmt.Errorf("save reference run %s: %w", rec.RunID, err)
 	}
@@ -117,13 +142,13 @@ func (s *PostgresStore) SaveReferenceRun(ctx context.Context, rec *ReferenceRunR
 // GetReferenceRun 读回一行；不存在时返回 (nil, nil)。
 func (s *PostgresStore) GetReferenceRun(ctx context.Context, runID string) (*ReferenceRunRecord, error) {
 	const q = `
-		SELECT run_id, engine, authority_phase, definition_hash, signals_hash, metrics_json, created_at
+		SELECT run_id, engine, authority_phase, definition_hash, signals_hash, identity_json, metrics_json, created_at
 		FROM quant.reference_runs WHERE run_id = $1
 	`
 	var rec ReferenceRunRecord
 	err := s.pool.QueryRow(ctx, q, runID).Scan(
 		&rec.RunID, &rec.Engine, &rec.AuthorityPhase, &rec.DefinitionHash,
-		&rec.SignalsHash, &rec.MetricsJSON, &rec.CreatedAt,
+		&rec.SignalsHash, &rec.IdentityJSON, &rec.MetricsJSON, &rec.CreatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

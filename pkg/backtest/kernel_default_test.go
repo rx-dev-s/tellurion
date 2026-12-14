@@ -16,6 +16,18 @@ func TestDefaultKernelForPhase(t *testing.T) {
 	assert.Equal(t, "event_kernel", DefaultKernelForPhase(PhaseAfterK3))
 }
 
+// TestAuthoritativeRunnerIsExclusive 钉住 K3 收尾的核心不变量：
+// 同一阶段只有一条执行内核，k3_after 缺事件内核时返回 nil（装配期 fail-fast），
+// 绝不回退日频引擎。
+func TestAuthoritativeRunnerIsExclusive(t *testing.T) {
+	legacy := &Engine{}
+	eventKernel := &Engine{}
+
+	assert.Same(t, eventKernel, AuthoritativeRunner(PhaseAfterK3, legacy, eventKernel))
+	assert.Same(t, legacy, AuthoritativeRunner(PhaseBeforeK3, legacy, eventKernel))
+	assert.Nil(t, AuthoritativeRunner(PhaseAfterK3, legacy, nil))
+}
+
 // TestK3AuthorityRefusesLegacyRunBeforeExecution 是「legacy 产物进权威字段 ⇒ 校验红」
 // 的入口腿：k3_after 下显式 kernel=go 的 run 在**任何执行之前**被拒绝。
 //

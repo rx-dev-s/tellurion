@@ -246,27 +246,14 @@ func main() {
 	logger.Info().Strs("markets", marketRouter.Markets()).
 		Msg("market routing table assembled (D7) — unregistered markets are refused, never fallen back")
 
-	ds := buildDataServices(store, engine, ak.Wiring.Adapter, logger, newEngine, m, marketRouter)
-
-	// K3 注册（2026-12-09）：事件内核进入路由表，`kernel:"event_kernel"` 不再 400。
-	// 权威归属不变（K3 权威切换另立）；reference 产物落 quant.reference_runs
-	// （切片 D），阶段来自 engine.authority_phase（默认 k3_before）。
+	// K3（2026-12-15）：权威阶段在装配数据服务**之前**解析 —— 事件内核的注册、
+	// batch / walk-forward 的执行内核选择都由它决定（同一处真相，避免两个开关）。
 	authorityPhase, err := backtest.AuthorityPhaseFromConfig(v)
 	if err != nil {
 		logger.Fatal().Err(err).Msg("invalid engine.authority_phase config")
 	}
-	if err := wiring.RegisterEventKernel(ds.EngineRegistry, ak.Wiring.Router, store, authorityPhase, logger); err != nil {
-		logger.Fatal().Err(err).Msg("event_kernel registration failed")
-	}
-	// K3 已切到事件内核权威：/batch/backtest 与 /walkforward 仍由日频引擎执行，
-	// 因此它们的 run 会在写 run 账本时被权威闸拒绝（fail-closed，不产生第二套
-	// 权威）。这是显式边界而非静默降级 —— 迁移前不要依赖这两个入口。
-	if authorityPhase == backtest.PhaseAfterK3 {
-		logger.Warn().
-			Str("authority_phase", string(authorityPhase)).
-			Msg("authority is k3_after: /batch/backtest and /walkforward still execute on the legacy " +
-				"daily-bar engine and will be refused by the run-authority gate until they are migrated")
-	}
+	ds := buildDataServices(store, engine, ak.Wiring.Adapter, logger, newEngine, m, marketRouter,
+		authorityPhase, ak.Wiring.Router)
 	pluginLoader := initStrategyAndPlugins(v, logger)
 
 	// V-42.P1（E-V42-5）：生产模型工件的装配。`router.model_path` 为空 =

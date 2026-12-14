@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"tellurion/pkg/authz"
 	"tellurion/pkg/backtest"
 	"tellurion/pkg/backtest/nautilus"
+	"tellurion/pkg/backtest/walkforward"
 	"tellurion/pkg/bootstrap"
 	"tellurion/pkg/marketdata"
 	"tellurion/pkg/observability"
@@ -247,6 +249,8 @@ func buildDataServices(
 	newEngine func() (*backtest.Engine, error),
 	m *observability.Metrics,
 	marketRouter *contracts.MarketRouter,
+	authorityPhase backtest.AuthorityPhase,
+	eventRouter *marketdata.Router,
 ) *dataServices {
 	// K1 切片 3：DataAdapter 由 data-engine 模块构造（Boot 第 3 位）并经
 	// 参数传入 —— 本函数不再自建（同一进程两条 adapter = 双真相）。
@@ -301,6 +305,14 @@ func buildDataServices(
 		logger.Info().Msg("NT sidecar kernel not registered (production default: go-only; set NT_SIDECAR_ENABLED=1 to opt in)")
 	}
 
+	// K3（2026-12-15 权威切换 + 收尾）：事件内核**总是**注册（`kernel:"event_kernel"`
+	// 可路由）；k3_after 下它同时是 batch / walk-forward 的执行内核 —— 这两条入口
+	// 不再因为「只有日频 runner」而被权威闸拒绝。k3_before 下行为与切换前逐字节一致。
+	eventRunner, err := wiring.RegisterEventKernel(engineRegistry, eventRouter, store, authorityPhase, logger)
+	if err != nil {
+		logger.Fatal().Err(err).Msg("event_kernel registration failed")
+	}
+
 	// SVC-ORCH-G3 收尾腿：异步任务面归编排服务，core 本地队列已整条退役。
 	// JobService 只剩「读面（结果面 + 任务面）+ 同步结论写面」。读面
 	// **无条件**走两源包装 —— 同步回测与异步结论只存在于结果面，裸 store
@@ -313,7 +325,26 @@ func buildDataServices(
 		backtest.WithResultFace(analysisResultFace{store: store}))
 	logger.Info().Msg("Job service initialized")
 
-	wfEngine := backtest.NewWalkForwardEngine(func() (*backtest.Engine, error) {
+	// k3_after 的唯一执行内核：事件内核；k3_before 仍是日频引擎。nil 即启动失败，
+	// 不允许「没有权威就回退日频」——那正是 K3 要消灭的第二套权威。
+	// batch / walk-forward 经同一注册表取权威 runner（K10）：任务间无引擎级
+	// 缓存隔离要求，共享注册实例即正确形态。装配期不变量：go 内核刚
+	// 注册成功，Resolve 不可能失败 —— 真失败了说明注册表被运行期
+	// 改动（明令禁止），此时不应对外提供服务。
+	goRunner, err := engineRegistry.Resolve(contracts.DefaultKernel)
+	if err != nil {
+		logger.Fatal().Err(err).Msg("engine registry lost the default go kernel — refusing to serve")
+	}
+	authoritativeRunner := backtest.AuthoritativeRunner(authorityPhase, goRunner, eventRunner)
+	if authoritativeRunner == nil {
+		logger.Fatal().Msg("k3_after 但没有可用的 event_kernel runner —— 拒绝回退到日频引擎")
+	}
+
+	// K3 收尾：walk-forward 每个窗口沿用同一权威内核。
+	// k3_before → 每窗口一份干净装配的日频引擎（既有行为）；k3_after → 事件内核。
+	// 这里直接用 walkforward 包的工厂（接受 contracts.EngineRunner），
+	// backtest.NewWalkForwardEngine 只接受 *backtest.Engine，表达不了事件内核。
+	legacyWindowFactory := func() (*backtest.Engine, error) {
 		if newEngine == nil {
 			return engine, nil
 		}
@@ -329,21 +360,30 @@ func buildDataServices(
 		eng.SetRunObserver(m)
 		eng.SetWASMShardObserver(m)
 		return eng, nil
-	}, logger)
+	}
+	wfFactory := func() (contracts.EngineRunner, error) {
+		eng, err := legacyWindowFactory()
+		if err != nil {
+			return nil, err
+		}
+		if eng == nil {
+			// typed-nil 陷阱：*Engine(nil) 转成接口后 != nil。
+			return nil, fmt.Errorf("walk-forward: engine factory returned a nil engine")
+		}
+		return eng, nil
+	}
+	if authorityPhase == backtest.PhaseAfterK3 {
+		wfFactory = func() (contracts.EngineRunner, error) {
+			return authoritativeRunner, nil
+		}
+	}
+	wfEngine := walkforward.NewWalkForwardEngine(wfFactory, logger)
 	// SVC-CORE-DATA-RETIRE（2026-11-08）：trading_calendar 退休后，walk-forward
 	// 的交易日历改由 Provider（HTTP 数据服务面）提供，不再直查库。
 	wfEngine.SetTradingDaysSource(dataAdapter.GetTradingDays)
 	logger.Info().Msg("Walk-forward engine initialized")
 
-	// batch 经同一注册表取 go 内核 runner（K10）：batch 任务间无引擎级
-	// 缓存隔离要求，共享注册实例即正确形态。装配期不变量：go 内核刚
-	// 注册成功，Resolve 不可能失败 —— 真失败了说明注册表被运行期
-	// 改动（明令禁止），此时不应对外提供服务。
-	goRunner, err := engineRegistry.Resolve(contracts.DefaultKernel)
-	if err != nil {
-		logger.Fatal().Err(err).Msg("engine registry lost the default go kernel — refusing to serve")
-	}
-	batchEngine := backtest.NewBatchEngine(goRunner, wfEngine, backtest.DefaultBatchConfig(), logger)
+	batchEngine := backtest.NewBatchEngine(authoritativeRunner, wfEngine, backtest.DefaultBatchConfig(), logger)
 	logger.Info().Msg("Batch engine initialized")
 
 	return &dataServices{
