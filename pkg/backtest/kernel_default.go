@@ -27,3 +27,15 @@ func DefaultKernelForPhase(phase AuthorityPhase) string {
 	}
 	return contracts.DefaultKernel
 }
+
+// AuthoritativeRunner 按权威阶段选出**唯一**的执行内核。
+//
+// k3_before → legacy（日频引擎）；k3_after → eventKernel。
+// k3_after 下 eventKernel 为 nil 时返回 nil，**绝不回退 legacy**：装配层必须
+// 在启动期 fail-fast（有一个能跑的第二套权威，比启动失败危险得多）。
+func AuthoritativeRunner(phase AuthorityPhase, legacy, eventKernel contracts.EngineRunner) contracts.EngineRunner {
+	if phase == PhaseAfterK3 {
+		return eventKernel
+	}
+	return legacy
+}

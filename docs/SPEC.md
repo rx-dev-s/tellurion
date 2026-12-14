@@ -3985,8 +3985,10 @@ When an execution port is attached, the engine can run in "paper trading" mode w
   的成分展开归数据服务仓，与批式引擎同口径 fail-loud：只给 `index_code` 会被拒绝）；绩效指标由
   `pkg/backtest/metrics` 补齐，
   成交口径 `same_close`。reference 产物写 `quant.reference_runs`（K3 切片 D）：
-  `event_run_id` 从此有真实落库坐标；`k3_before` 阶段它的产物只能作 `reference`（K3 权威切换
-  未完成，见 `CORE-V3-K3-AUTHORITY-SWITCH`）；③ `nautilus`——NT 侧车，受 `$NT_SIDECAR_ENABLED` 控制，
+  `event_run_id` 从此有真实落库坐标；**2026-12-15 切 `k3_after` 后事件内核是唯一权威引擎**，
+  该表以 `authority_phase=k3_after` 记录权威产物。事件内核实现 `RunIdentityAware`：
+  带 `definition_hash` / `protocol_hash` 的 V3 run 身份写入 `reference_runs.identity_json`
+  （Migration 087）并参与派生坐标，不会被入口拒绝或静默丢弃；③ `nautilus`——NT 侧车，受 `$NT_SIDECAR_ENABLED` 控制，
   默认不注册。
 - **fail-closed（零静默回退）**：未注册/空名内核 → `Resolve` 返回
   `ErrKernelNotRegistered`，message 点名被拒内核与已注册集合。同步路径映射 400；异步 job
@@ -3994,8 +3996,9 @@ When an execution port is attached, the engine can run in "paper trading" mode w
 - **接口边界**：注册表承载 `contracts.EngineRunner`
   （`RunBacktest(ctx, BacktestRequest) → *BacktestResponse`）。`runner.go` 的
   `BacktestRunner`（五参签名，返回 `*domain.BacktestResult`）是 AI 管线端口，**签名不动**，
-  与内核路由无关。walk-forward 编排每窗口构造全新 Engine（引擎级缓存 per-instance，
-  共享会跨窗口污染），不经注册表解析共享实例。
+  与内核路由无关。walk-forward 编排在 `k3_before` 下每窗口构造全新 Engine（引擎级缓存 per-instance，
+  共享会跨窗口污染）；`k3_after` 下每窗口复用同一事件内核 runner（事件内核的 run 状态按 run 隔离，
+  无跨窗口缓存），与 `/batch/backtest` 共用同一权威选择器 `backtest.AuthoritativeRunner`。
 - **护栏**：`tellurion-contracts:engine/registry_test.go`（含「未知名回退 go → 红」的破坏腿）、
   `pkg/backtest/job/job_kernel_routing_test.go`、`cmd/analysis/handlers_backtest_kernel_test.go`。
 

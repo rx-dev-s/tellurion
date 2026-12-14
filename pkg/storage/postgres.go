@@ -766,6 +766,11 @@ func allMigrationStatements() []string {
 	// 读面按 client_order_id 取最新一条。写入/读取经 pkg/storage/order_ledger.go
 	// 的 PostgresOrderLedger，端口在 pkg/persistence/order_ledger.go。
 	migrations = append(migrations, OrderLedgerSchemaDDL...)
+	// Migration 087（K3 收尾 / V3 身份绑定）：quant.reference_runs 的 V3 身份列。
+	// 事件内核是 k3_after 的权威引擎，带 definition_hash 的 run 必须能落账；
+	// identity_json 记调用方声明的策略版本身份（空对象 = 未绑定），与
+	// definition_hash 列（内容寻址的输入坐标）分开。只追加，不改 085 建表文本。
+	migrations = append(migrations, ReferenceRunIdentityDDL...)
 	return migrations
 }
 

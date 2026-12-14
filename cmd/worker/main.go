@@ -105,7 +105,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("parse engine.authority_phase: %w", err)
 	}
-	if err := wiring.RegisterEventKernel(registry, marketdata.NewRouter(store.DB()), store, authorityPhase, logger); err != nil {
+	if _, err := wiring.RegisterEventKernel(registry, marketdata.NewRouter(store.DB()), store, authorityPhase, logger); err != nil {
 		return fmt.Errorf("register event_kernel: %w", err)
 	}
 

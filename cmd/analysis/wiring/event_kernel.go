@@ -171,8 +171,29 @@ type eventMetricsRunner struct {
 
 var _ cengine.EngineRunner = (*eventMetricsRunner)(nil)
 
+// K3 收尾：事件内核是 k3_after 的唯一权威引擎，必须能吃带 definition_hash 的
+// V3 run。不能实现该接口的后果是 HTTP 层在入口 400（不静默丢身份），等于让
+// V3 的权威 run 一条都跑不了。
+var _ backtest.RunIdentityAware = (*eventMetricsRunner)(nil)
+
 // RunBacktest 执行事件内核并补齐指标。
 func (r *eventMetricsRunner) RunBacktest(ctx context.Context, req cengine.BacktestRequest) (*cengine.BacktestResponse, error) {
+	return r.run(ctx, req, nil)
+}
+
+// RunBacktestWithIdentity 执行带 V3 身份的 run。
+//
+// 身份不是本方法的装饰：它会落进 `quant.reference_runs.identity_json` 并参与
+// 派生坐标。校验先于执行 —— 形状不对的 hash 不能等到算完才失败；执行与
+// identity-less run 完全同一条路径（身份只影响记账，不影响策略语义）。
+func (r *eventMetricsRunner) RunBacktestWithIdentity(ctx context.Context, req backtest.BacktestRequest, id backtest.RunIdentity) (*backtest.BacktestResponse, error) {
+	if err := backtest.ValidateRunIdentity(id); err != nil {
+		return nil, err
+	}
+	return r.run(ctx, req, &id)
+}
+
+func (r *eventMetricsRunner) run(ctx context.Context, req cengine.BacktestRequest, identity *backtest.RunIdentity) (*cengine.BacktestResponse, error) {
 	resp, err := r.kernel.RunBacktest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -215,7 +236,7 @@ func (r *eventMetricsRunner) RunBacktest(ctx context.Context, req cengine.Backte
 
 	// K3 切片 D：reference 产物落坐标账本。写失败即 run 失败——没有账的
 	// reference 产物对拍读不到，等于没算过。
-	if err := r.recordReferenceRun(ctx, req, resp); err != nil {
+	if err := r.recordReferenceRun(ctx, req, resp, identity); err != nil {
 		return nil, err
 	}
 	return resp, nil
@@ -270,10 +291,10 @@ func newEventBarAssembler() (*marketdata.BarAssembler, error) {
 //
 // 登记与权威是两个维度：登记只代表「可路由」；产物地位由权威阶段推导
 // （k3_before = reference，k3_after = authoritative，ADR-044 D6）。
-func RegisterEventKernel(reg *cengine.EngineRegistry, router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, logger zerolog.Logger) error {
+func RegisterEventKernel(reg *cengine.EngineRegistry, router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, logger zerolog.Logger) (cengine.EngineRunner, error) {
 	runner, err := NewEventKernelRunner(router, recorder, phase, logger)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	reg.Register(event.KernelName, runner)
 	authority := "reference"
@@ -287,5 +308,5 @@ func RegisterEventKernel(reg *cengine.EngineRegistry, router *marketdata.Router,
 		Str("authority_phase", string(phase)).
 		Msg("event_kernel registered (strategy host wired for OHLCV strategies incl. wasm artifacts, " +
 			"reference runs persisted) — product class follows the authority phase (ADR-044 D6)")
-	return nil
+	return runner, nil
 }

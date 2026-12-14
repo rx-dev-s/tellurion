@@ -2010,7 +2010,7 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
 `k3_before` 阶段事件内核单跑拒绝、双跑只出 `reference`，旧日频引擎仍是唯一权威。
 **仍未完成（另立 `CORE-V3-K3-AUTHORITY-SWITCH`）**：K3 的权威切换、真栈 event run 与 `batch_event_diff` 证据。
 
-### CORE-V3-K3-AUTHORITY-SWITCH · 事件内核权威切换与 `batch_event_diff` 真跑 [P1] ✅ 2026-12-15（权威切换 + 默认路由；batch/walkforward 与 V3 身份绑定按 fail-closed 显式失败，另立迁移单）
+### CORE-V3-K3-AUTHORITY-SWITCH · 事件内核权威切换与 `batch_event_diff` 真跑 [P1] ✅ 2026-12-15（权威切换 + 默认路由 + batch/walkforward/V3 身份绑定收尾）
 
 > 来源：ADR-044 D5 的 K3 出口判据（「同一输入的权威指标只来自事件内核；旧引擎不再出现在权威字段」）；
 > V3A-09 残留的**唯一硬阻塞**（`batch_event_diff` / technical 链的 `batch_event_diff_explained`）。
@@ -2209,6 +2209,36 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
     `definition_hash` 的 V3 run 也因事件内核尚未实现 `RunIdentityAware` 而在入口 400。
     两者都是显式失败而非静默回退，列入后续迁移单，**不计入本轮「已覆盖」**。
   - 未跑 `-race`、未跑整仓 CI、未上真栈。
+
+**第二轮收尾（2026-12-15，fix/k3-authority-followups）**：上面「K3 后 fail-closed 的遗留执行路径」两条已补齐，不再按显式拒绝处理。
+
+- **① `/batch/backtest` 与 `/walkforward` 迁到事件内核**：新增唯一选择器
+  `backtest.AuthoritativeRunner(phase, legacy, eventKernel)`（k3_before → 日频，
+  k3_after → 事件内核；k3_after 缺事件内核返回 nil，装配期 fail-fast，**绝不回退**）。
+  `buildDataServices` 在注册事件内核后用它在 **batch runner** 与 **walk-forward 每窗工厂**
+  上选权威内核；k3_before 行为与切换前逐字节一致。`cmd/analysis/main.go` 把 authority_phase
+  解析前移，注册与选择同源（不再有「注册在 main、选择在 setup」的双开关）。
+- **② 事件内核实现 `RunIdentityAware`**：`eventMetricsRunner.RunBacktestWithIdentity`
+  先 `ValidateRunIdentity`（形状非法在执行前拒绝），再把身份写入
+  `quant.reference_runs.identity_json`（Migration 087，空对象 = 未绑定），并让身份参与
+  派生 `run_id`（同一输入 + 不同策略版本身份 → 两个坐标，避免幂等冲突）。
+  带 `definition_hash` / `protocol_hash` 的 V3 run 不再在入口 400。
+- **判据（本机实跑，2026-12-15）**：
+  - `go test ./e2e/v2 -run TestK3 -count=1 -v` → PASS（含新增 `TestK3Followups_*`：
+    选择器互斥 + batch 任务落在事件内核）。
+  - `go test ./cmd/analysis -run TestK3Followup -count=1 -v` → 3/3 PASS
+    （`definition_hash` 进事件内核并原样到达 runner；batch 与 walk-forward 出口均走事件内核、
+    日频 runner 零调用）。
+  - `go test ./cmd/analysis/wiring -run TestEventMetricsRunner -count=1 -v` → PASS
+    （身份落 `identity_json`、不同身份不同坐标、非法身份零落账）。
+  - `go test ./pkg/storage -run TestNewestMigrationIsLast -count=1` → PASS（Migration 087 追加在末尾）。
+  - `go test ./pkg/backtest -run 'TestWeightReplay|TestK3' -count=1` → PASS。
+  - **破坏验证（真做）**：把 `AuthoritativeRunner` 改成恒返回 legacy ⇒
+    `TestAuthoritativeRunnerIsExclusive`、`TestK3Followups_BatchRunsOnSelectedEventKernel`、
+    `TestK3Followup_BatchUsesEventKernelAfterK3` / `..._WalkForwardUsesEventKernelAfterK3`
+    全部变红（日频 runner 被调用）；逐字节还原后复绿。
+- **未做 / 不可达（如实标注）**：真栈仍不可达（无 docker / 无 PostgreSQL），未跑真库迁移腿、
+  未跑真栈 event 权威 run、未调 analytics `batch_event_diff`；未跑 `-race` / 整仓 CI（CI 由 PR 触发）。
 
 
 
