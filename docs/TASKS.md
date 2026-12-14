@@ -297,6 +297,23 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
 
 > **2026-12-01 第五笔：流动性门的上限来源已由契约 `v0.22.0` 给出（`parameter_bounds.participation_cap`），ADT 取数口仍缺。** 契约增可选 `ParticipationCap *float64`（`(0,1]`；nil = **未登记**，消费方不得启用门、也不得读成「参与率无限」；显式 0/负/NaN/Inf/`>1` = 非法）。core 读侧 `risk.ManualOrderBounds` 把它填进 `Bounds.ParticipationCap`；装配层据此决定适用性：未登记 ⇒ 门**不在适用集**（**不 503**，reason 点名「上限未登记」）；已登记 ⇒ 声明适用，本链没有 ADT 读数时门记 `not_evaluated` 并点名缺读数（不阻塞下单）；超限才 `reject`。503 只保留给「preset 声明适用、链上却没配置」。`pass` 必须点名 `participation/adt/asof`（新输入 `ADTAsOf`，缺基准日记 not_evaluated）。判据 `TestManualOrderParticipationCapThreeState`（六条子用例）。**仍未收口**：ADT 取数口（`ComputeADT` 在 `pkg/backtest`，`pkg/risk` 不能 import）—— 没有它，登记上限只把门推到 `not_evaluated`。见 ADR-046 §12.5。
 
+> **2026-12-15 第六笔（本批）：四条输入腿全部落地，能真判的仍只有「有真实输入」的那几道。**
+> ① **新鲜度**：`wiring.LivePortfolioReader.ReferenceQuote` 对原始日线按 `market.DailyVisibleAt(Date)`
+> 补出规范可见时刻（同一根 bar 的 as-of，不是墙钟），`config/analysis-service.yaml` 启用
+> `risk.freshness.max_trading_age=4h / max_wall_age=72h`。持仓行仍无时戳 ⇒ 那种情况继续记
+> `not_evaluated` 并点名「不可判」。
+> ② **换手**：`wiring.TurnoverFillProducer` 在手工单被回执确认成交后按账户记账（与读面共用同一个
+> `turnover.Source`）；`risk.turnover.account_id / daily_fraction` 仍是部署事实，**默认未配置 ⇒ 门保持
+> `not_evaluated` 并点名「未配置」**（不为凑绿编账户或比例）。
+> ③ **流动性**：`wiring.NewADTSource` 把行情 provider 接成 `risk.ADTSource`（口径/算法仍唯一在
+> `pkg/backtest`，并剔除截至 as-of 不可见的 bar）；handler 经 `risk.ResolveADT` 填 `ADT/ADTAsOf`。
+> 适用性仍由治理面 `participation_cap` 决定，**未登记 ⇒ 不在适用集**。
+> ④ **冷静期**：触发侧唯一写入口已接 `risk.NewPersistentCooldownController`，手工单卖出成交
+> （成交前成本 + 成交时权益都可算出）经 `ObserveStopLoss` 跑判据，满足阈值才落库；判据不满足时库为空
+> 是真话（外部成交回报流仍缺，见 `CORE-V2-W5-LIVE-FILL-FEED`）。
+> 判据同批更新：`TestGatePresetGolden`、`TestManualOrderChainAdjudicated_AssertionIsLive` /
+> `TestManualOrderChain_RealStack`（evaluated ∈ {2,3}；换手/流动性仍点「未配置/未登记」）。
+
 - **① 目标**：让 HTTP 手工单（`POST /api/execution/orders`）在 `risk.SourceManualOrder` 下把**剩余三道**（新鲜度/换手/流动性）从 `not_evaluated` 变成「逐门有真实输入」——**补的是触发源/取数口**，不是给闸门填默认值。（熔断已于 2026-12-01 接上接管态，只剩阈值触发这一半缺生产者；冷静期已于同日接上持久化读面，只剩触发侧落库的生产调用点；流动性已于同日由契约 `v0.22.0` 补上上限来源，只剩 ADT 取数口。）
 - **② 上下文（2026-12-01 实测，事实）**：`ExecutionHandler.createOrder` 只有 symbol/side/type/qty/price；`risk.RiskEngine.CheckOrder` 裁订单（数量/停牌/单票权重），不带参数包语义。剩余三道的输入腿现状：输入新鲜度（2026-12-01 已接线：`ReferenceQuoteReader` 取数口 + `SessionFreshnessConfig` 交易时钟判据；仍缺**制度阈值配置**与**带时戳的行情生产者** —— 持仓行 `broker_position` 无 as-of，门如实记 `not_evaluated`，不为凑 pass 造时戳）／**熔断已接（2026-12-01）：接管态读面接进手工单链，只裁决接管态；仍缺权益观测生产者，阈值触发不可判**／**冷静期已接（2026-12-01）：持久化读面接进手工单链，active/未知 ⇒ 拒、clear ⇒ pass；仍缺触发侧落库的生产调用点（见 `CORE-V2-W5-V35-COOLDOWN-PRODUCER`）**／换手（无日度记账面与当日权益归属）／流动性（**上限来源已解（2026-12-01，契约 `v0.22.0` 的 `participation_cap`，nil = 未登记）**；仍无 ADT 取数口；`ComputeADT` 在 `pkg/backtest`，`pkg/risk` 不能 import，必须由调用方按单一口径算好传入）。
 - **③ 要求（重开后）**：① 每个触发源都要有**生产者**（谁在什么时候喂观测/触发/预算开账），没有生产者不许把该门改成适用；② `ManualOrderPreset()` 的适用集只能与触发源同批扩，改一条必须同时改 golden 用例、`e2e/v2/TestManualOrderChain_RealStack`（它断言 `evaluated==2`：硬边界 + 冷静期）与 ADR 台账；③ 闸门需要的数拿不到时仍然 fail-closed（该门拒绝），不得退化成「无约束」。
@@ -320,6 +337,14 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
 - **③ 要求**：① 落库失败必须上报（不得 `_ =`）：内存保持冷却、库没写 = 重启会丢；② 解除只走 `ReleaseBy(actor, reason)`（落库成功才改内存）；③ 到期与人工放行分 kind（`expired` / `release`）；④ 装配 scope 必须与读面同源（`risk.CooldownScopeDefault`），否则门永远读到「没有冷却」。
 - **④ 边界**：不改闸门链与适用集（已由 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 接完）；不把触发判据的阈值接进 `cmd/analysis` 的放行判断（门只按库判到期）；回测路径保持不落库（确定性优先）。
 - **⑤ 重开判据**：真实栈的手工单 cooldown 行从「库中没有记录」变成能读出 active／已解除的那一刻。在那之前，这道门的 `pass` 只说明「库里没有记录」，不说明冷却机制在生效 —— 这句话必须同时写在 ADR-046 §12.3 与启动日志里。
+- **2026-12-15 进展（写入口已接，本条仍未收口）**：`cmd/analysis/main.go` 在装配持久化读面时同批构造
+  `risk.NewPersistentCooldownController`（同一个 `PersistentCooldown`、同一 scope/窗口/判据），经
+  `wiring.CooldownStopLossProducer` 挂到手工单成交侧：卖出且成交前持仓成本与成交时权益都可得时，
+  按 `(成交价 − 成交前成本) × 成交量 − 费用` 算已实现盈亏并调 `ObserveStopLoss` ⇒ 满足阈值才落库。
+  缺成本/权益时**跳过并 Warn**（不拿默认值触发冷却）。单测 `TestExecution_CooldownObserverGetsRealizedLoss`
+  钉住「用成交前成本」；`TestExecution_NoRealFillNoProducers` 钉住「未成交不产生观测」。**仍未收口**：
+  外部成交回报流（非本服务提交的成交）不在这条链上，且真实栈要出现 active 行还取决于阈值是否被真实亏损命中
+  —— 库为空仍是诚实的「没有触发」，不是「冷却已生效」。
 
 ### CORE-V2-W5-LIVE-FILL-FEED · 实盘路径缺成交回报流：冷却 / 熔断 / 换手预算在真实链上不可达 [P0] ⛔ 2026-12-01 登记
 
