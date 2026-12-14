@@ -10,7 +10,7 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
 >
 > 状态：`⬜ 待做` / `🔶 进行中` / `⛔ 阻塞（有未解除前置）` / `⏸ 挂起（外部依赖或已裁决暂不实施；**不计入开放项**，重开须另立单并满足该条「重开条件」）` / `❌ 作废（主任裁决不做或前提证伪；**不计完成、不计入开放项**，留裁决记录）` / `✅ 完成（附日期，随即移入归档）`
 
-> **挂起计数（判据维护，勿手改）**：§一 9 · §二 0 · §三 0 · §四 0 · §五 0 · §六 4 · §七 2 · §八 0 · §九 1 · 合计 16
+> **挂起计数（判据维护，勿手改）**：§一 9 · §二 0 · §三 0 · §四 0 · §五 0 · §六 4 · §七 1 · §八 0 · §九 1 · 合计 15
 > 口径 = 各分区内 `### ` 条目标题含 `⏸` 的条数；判据 = `internal/repoguard/tasks_census_test.go`，手改数字一位即红并点名差在哪几条。下方 2026-11-12 的「18 条」是历史审计快照，不作现状读。
 
 > **台账口径订正（2026-11-12 复核查出）**：
@@ -2010,7 +2010,7 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
 `k3_before` 阶段事件内核单跑拒绝、双跑只出 `reference`，旧日频引擎仍是唯一权威。
 **仍未完成（另立 `CORE-V3-K3-AUTHORITY-SWITCH`）**：K3 的权威切换、真栈 event run 与 `batch_event_diff` 证据。
 
-### CORE-V3-K3-AUTHORITY-SWITCH · 事件内核权威切换与 `batch_event_diff` 真跑 [P1] ⏸ 2026-12-09 登记
+### CORE-V3-K3-AUTHORITY-SWITCH · 事件内核权威切换与 `batch_event_diff` 真跑 [P1] ✅ 2026-12-15（权威切换 + 默认路由；batch/walkforward 与 V3 身份绑定按 fail-closed 显式失败，另立迁移单）
 
 > 来源：ADR-044 D5 的 K3 出口判据（「同一输入的权威指标只来自事件内核；旧引擎不再出现在权威字段」）；
 > V3A-09 残留的**唯一硬阻塞**（`batch_event_diff` / technical 链的 `batch_event_diff_explained`）。
@@ -2171,6 +2171,44 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
   批式引擎（`pkg/backtest.resolveStockPool`）同样 fail-loud 要求显式 `stock_pool`；事件内核
   宿主与它同口径，不重建已退役的数据面直读。Turnover / TradeDays 亦无需 contracts 形状升级：
   走同一 Router 的原始日线行富化（见 E5）。
+
+**收口（2026-12-15，权威切换 + 默认路由）**
+
+- **前提复核（先证伪，不重复施工）**：台账里「`WithWASMArtifacts` 零调用方 / 事件宿主未接
+  WASM / `batch_event_diff` 从未真跑」三条**已不成立**——① 引擎级 `WithWASMArtifacts` 确实
+  零生产调用方，但这是 C4 的**有意替代**：制品按 run 作用域走 `backtest.WithWASMArtifact(ctx)`
+  （同一 Engine 并发共享，引擎级映射会把 A 的制品给 B），取件客户端 `FetchWASMArtifact` 与
+  同步 / worker 两条装配腿均在生产路径（C4a/C4c）；② 事件宿主 wasm 分支已落
+  （C4b，`newWASMStrategySignalSource`）；③ `batch_event_diff` 2026-12-08 已在真栈出
+  `conclusion:consistent` + `report_ref` / `report_hash`（见上文实跑记录）。本轮**未重做**这三项。
+- **默认路由裁定（部署级，用户授权）**：未写 `kernel` 的 run 按权威阶段选默认内核 ——
+  新增 `pkg/backtest.DefaultKernelForPhase`（k3_before → `go`；k3_after → `event_kernel`）。
+  落地三处：同步 `POST /api/backtest`（`handlers_backtest.go`；**显式 kernel 不被改写**，
+  写了 `go` 就按 `go` 路由并由权威闸拒绝）、异步 run_spec（`buildAsyncRunSpec`；K3 前
+  不回填、K3 后写 `event_kernel`）、worker（`Executor.DefaultKernel` + `-kernels` 默认值
+  同步跟随阶段，否则编排侧派不到声明 `event_kernel` 的任务）。
+- **阶段切换**：`config/analysis-service.yaml` 的 `engine.authority_phase` = `k3_after`，
+  `kernel_routing.markets.CN` = `event_kernel`。两阶段互斥，不存在并行权威。
+- **权威字段**：`validateRunAuthority` 在 run 入口与 provenance 写入口双臂生效；k3_after 下
+  日频 / 侧车产物一律被拒，事件内核是唯一可写权威账本的引擎。
+- **判据（本机实跑，2026-12-15）**：
+  - `go test ./e2e/v2 -run TestK3Authority -count=1 -v` → 7/7 PASS（新增
+    `TestK3AuthoritySwitch`，覆盖默认内核随阶段切换、阶段单权威、K3 后日频无声明即拒）。
+  - `go test ./pkg/backtest -run 'TestWeightReplayMatchesEventKernel|TestDefaultKernelForPhase|TestK3AuthorityRefusesLegacyRunBeforeExecution|TestValidateRunAuthority' -count=1 -v`
+    → PASS（batch/event 终值权益差 < 0.01；**破坏验证**：`TestK3AuthorityRefusesLegacyRunBeforeExecution`
+    直接断言 k3_after 下 `kernel=go` 在**任何执行之前**被拒，错误点名「非权威」）。
+  - `go test ./cmd/analysis -run 'TestBacktestPost_DefaultKernelFollowsAuthorityPhase|TestBacktestPost_NoKernelStillReachesGoEngine|TestBuildAsyncRunSpec' -count=1 -v` → PASS。
+  - `go test ./internal/orchestrationworker -run 'TestExecutor_DefaultKernelFollowsPhase|TestExecutor_ExplicitKernelWinsOverDefault' -count=1 -v` → PASS。
+- **未做 / 不可达（如实标注，不伪造）**：
+  - **真栈不可达**：本机无 docker / 无 PostgreSQL（`docker`、`pg_isready` 均不存在），
+    未重建镜像、未跑真栈 `kernel:"event_kernel"` 权威 run，也未调 analytics
+    `POST /api/analysis/batch-event-diff` 产出新的 `report_ref` / `report_hash` / `conclusion`
+    （该端点归 analytics，需真栈 + analytics 服务）。既有真栈证据仅沿用上文 2026-12-08 记录。
+  - **K3 后 fail-closed 的遗留执行路径**：`/batch/backtest` 与 `/walkforward` 仍用日频引擎
+    执行，k3_after 下会被权威闸**明确拒绝**（不写第二套权威，启动日志已 WARN）；带
+    `definition_hash` 的 V3 run 也因事件内核尚未实现 `RunIdentityAware` 而在入口 400。
+    两者都是显式失败而非静默回退，列入后续迁移单，**不计入本轮「已覆盖」**。
+  - 未跑 `-race`、未跑整仓 CI、未上真栈。
 
 
 

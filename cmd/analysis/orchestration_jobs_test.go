@@ -58,7 +58,7 @@ func TestBuildAsyncRunSpecMapsLocalExecutionFields(t *testing.T) {
 		EngineParams:   map[string]any{"benchmark_index_code": "000300.SH"},
 	}
 
-	raw, err := buildAsyncRunSpec(req, nil)
+	raw, err := buildAsyncRunSpec(req, nil, "")
 	if err != nil {
 		t.Fatalf("buildAsyncRunSpec: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestBuildAsyncRunSpecMarketRouting(t *testing.T) {
 		StrategyID: "momentum", Universe: "600000.SH",
 		StartDate: "2026-01-01", EndDate: "2026-03-01", Market: "CN",
 	}
-	raw, err := buildAsyncRunSpec(req, router)
+	raw, err := buildAsyncRunSpec(req, router, "")
 	if err != nil {
 		t.Fatalf("buildAsyncRunSpec: %v", err)
 	}
@@ -113,8 +113,36 @@ func TestBuildAsyncRunSpecMarketRouting(t *testing.T) {
 	}
 
 	req.Market = "MARS"
-	if _, err := buildAsyncRunSpec(req, router); err == nil {
+	if _, err := buildAsyncRunSpec(req, router, ""); err == nil {
 		t.Fatal("unregistered market must be refused (no silent fallback)")
+	}
+}
+
+// K3 默认路由：未写 kernel 的异步 run_spec 只有装配层给了默认内核时才补上
+// （k3_after = event_kernel）；K3 前传空串，spec 形状逐字节不变。
+func TestBuildAsyncRunSpecDefaultKernel(t *testing.T) {
+	req := asyncBacktestRequest{
+		StrategyID: "momentum", Universe: "600000.SH",
+		StartDate: "2026-01-01", EndDate: "2026-03-01",
+	}
+
+	raw, err := buildAsyncRunSpec(req, nil, "")
+	if err != nil {
+		t.Fatalf("buildAsyncRunSpec: %v", err)
+	}
+	var spec map[string]any
+	_ = json.Unmarshal(raw, &spec)
+	if _, exists := spec["kernel"]; exists {
+		t.Fatalf("K3 前不得把默认内核回填进 run_spec: %v", spec)
+	}
+
+	raw, err = buildAsyncRunSpec(req, nil, "event_kernel")
+	if err != nil {
+		t.Fatalf("buildAsyncRunSpec: %v", err)
+	}
+	_ = json.Unmarshal(raw, &spec)
+	if spec["kernel"] != "event_kernel" {
+		t.Fatalf("K3 后默认内核必须是 event_kernel, got %v", spec["kernel"])
 	}
 }
 
