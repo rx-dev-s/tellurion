@@ -1585,7 +1585,7 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
   **探针服务名修正 + 实测验收（2026-12-14）**：`platform/probes.yaml` 三个 Probe 的 `prober.url` 原写 `blackbox-exporter.observability.svc`，但 chart 实际生成的 Service 名是 `blackbox-exporter-prometheus-blackbox-exporter`，Prometheus 每次抓取 `DNS no such host`，`probe_success` 永远空（`k8s-gitops#6`，merge `47a76a3`）。修正 + ArgoCD hard refresh 后集群内实测：`probe_success{job=~"qa-.*"}` = **1**（`qa-analysis-health` / `qa-data-health` / `qa-ai-healthz` 三条全 1），`up{job=~"qa-.*"}` 同步为 1；Grafana `/api/health` = `ok`（v11.3.0，Service 端口 80 而非 3000）；仪表盘 ConfigMap `qa-observability-dashboards` 在 `observability` 且带 `grafana_dashboard=1`（sidecar 自动装载）。Loki `/ready`=200，标签已含 `namespace/pod/service_name`。
   **未做（各有明确阻塞 / 已裁决不做）**：① Alertmanager → 飞书中继——**已裁决不做**（主任 2026-12-14 定：先只用 Grafana 告警，不接飞书机器人；ADR-054 §6 第 2 条据此收敛）；② 异步 worker（`cmd/worker`）的回测业务 span——worker 是独立进程，traceparent 需随编排任务携带，另立单；③ UI 浏览器侧 traceparent（Web SDK + collector CORS 暴露），另立单；④ kit `otel.NewProvider` 的 base-URL 默认路径修复——需 kit 发版 + 8 仓升 pin，另立单（当前以 workload 显式 `/v1/traces` 兼容）。
 
-### X-CI-RED-UNMASKED-BY-GOVULN · govulncheck 修好后暴露的下游 CI 红（跨仓登记）⬜ 2026-12-14
+### X-CI-RED-UNMASKED-BY-GOVULN · govulncheck 修好后暴露的下游 CI 红（跨仓登记）🔶 2026-12-14
 
 > 跨仓伞 · 来源：`X-QA-AGENTIC-OPS` 的工具链批次（Go 1.26.11→1.26.12 + x/net v0.64.0）把各仓 CI 的 **govulncheck** 红修绿；此前被它挡在**前面的步骤**、从未真跑的 staticcheck / 测试 / 对齐门首次执行，暴露一批**既有**红。它们不是本批次引入的代码缺陷，但必须登记在案、逐仓认领另修（不得当噪声）。
 
@@ -1594,11 +1594,11 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
   - `ci` 的 `TEST_DATABASE_DSN` / `POSTGRES_DB` / 对齐 fixture `psql -d` 全改 `tellurion_test`（`pkg/testenv` 的 fail-loud 守卫要求库名含 `_test`，原 CI 指向 `tellurion`，全部库侧用例被拒）——已修 `317e1a3`。
   - `docs(tasks)` 去掉 TASKS.md 头部 UTF-8 BOM（`check_doc_links.py` 因 BOM 认不出 frontmatter）——已修 `ffb52d0`，本地 checker 三条全绿。
   - **剩**：`Dual-run alignment gate`（bh 策略；NT 侧 win_rate 0.74 vs Go 0.97、trades 216 vs 265）——量级指向 NT sidecar 模型差异，与 Go 补丁版本无关，另立单核查 sidecar。
-- **broker**：`Staticcheck` 报 `internal/repoguard/cleanup_scope_test.go:31 field reason is unused (U1000)`。未修（本单边界外）。
-- **analytics**：`Staticcheck` 报 `internal/analysis/labelspec.go:59 var coreVersionedRefPattern` 与 `internal/analysis/stress/garch_test.go:34 func garchTruth.params` 两个 U1000。未修。
+- **broker（已修）**：`Staticcheck` 曾报 `internal/repoguard/cleanup_scope_test.go:31 field reason is unused (U1000)`；broker 豁免表为空、`reason` 无人读，删字段即消警（`cbf4cd0`），守卫逻辑不变。
+- **analytics（已修）**：`Staticcheck` 曾报 `internal/analysis/labelspec.go:59 var coreVersionedRefPattern` 与 `internal/analysis/stress/garch_test.go:34 func garchTruth.params` 两个 U1000；均无引用（校验实际用 `versionedRefPattern`），删死代码即消警（`ecaaf9a`）。
 - **agent**：`Test(-race)` 的 `TestAdoptionLedger_EndToEnd`（断言「快照含 holdout 与 pending 行」）+ `Cross-repo guards` 的 `tools/core_snapshot -core ./core -check` 快照新鲜度检查。未修。
 - **orchestration**：`Test` 的 `TestPromotionReviewEndpoint`（既有登记 `ORCH-TEST-PROMOTION-REVIEW-RED`）连带把覆盖率门拉红。未修。
-- **重开条件**：逐仓认领——broker/analytics 删未用符号或补引用；agent 修集成用例与 core→agent 快照；orchestration 修 promotion review 端点；core 对齐门待 NT sidecar 侧复核后再判。
+- **重开条件**：broker/analytics 已删未用符号（CI 待重跑确认转绿）；**agent** 修 `TestAdoptionLedger_EndToEnd` 与 core→agent 快照；**orchestration** 修 promotion review 端点；**core 对齐门**待 NT sidecar 侧复核后再判。三者各自认领。
 
 ## 五、W5 起栈追加验收（2026-11-12）
 
