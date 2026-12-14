@@ -1553,7 +1553,8 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 登记 P0–P4 进展（P0 devkit 技
 - **P3 🔶 共享能力已落、跨仓接线 blocked**：kit `68f387f` 新增 `otel` 包——`Init`/`NewProvider`（OTLP HTTP、`ParentBased(TraceIDRatioBased)`、resource 只写 service.name/version）、`ConfigFromEnv`（标准 `OTEL_*`）、gin 与 stdlib 两版 server span 中间件（入站 traceparent 优先、`X-Request-ID` → `http.request_id`、`trace_id` 回写 `X-Trace-ID`）、出站 `Transport`；6 条用例 + 3 条破坏验证（去掉 inject / 去掉 request_id 属性 / 跳过 propagator 安装，各自变红后还原复绿）；三条门禁绿（`api-surface` 340 行、`check_scope` 14 包、`check_release_matrix` 一致）。
   **重开条件（唯一）**：把 kit 发成 `v0.9.0` 并 push tag（ADR-D31 只认 tag、禁 `replace`），随后逐仓 `go get` 升 pin + 接线（core 先行：`cmd/analysis` 的 gin 链装 `otel.GinMiddleware`、出站走 `otel.Transport`、`/healthz` 与一次回测链路补业务 span），一仓一 commit。未升 pin 的仓零影响。**发 tag 与 push 需主任点头**，本轮不做。
 - **P4 🔶 部分落地**：`create_env` / `destroy_env`（同 PG 一库一 database + TTL + reaper）与 `run_smoke` 已在 `f07830d` 内；`k8s-gitops` 追加 `platform/probes.yaml`（analysis `/api/health`、data `/health`、ai `/healthz` 三条黑盒探针，走集群内 Service 以区分「服务挂」与「入口挂」），已推分支 `09485c6`（同一观测栈 PR）。
-  **未做（各有明确阻塞）**：① V3 探针 CronJob——需要 devkit 探针镜像与构建流水线，当前没有镜像仓（不新造第二套构建）；② Grafana 数据源（Loki/Tempo/blackbox）与仪表盘——待观测栈真跑起来后再按实际 Service 名补；③ Alertmanager → 飞书中继——形态未裁决（ADR-054 §6 第 2 条），不写指向不存在 Service 的 webhook。
+  同分支 `fb3b0c9` 补上「指标有人抓」这一段：`platform/servicemonitor-analysis.yaml`（抓 `analysis-service-svc:8085/metrics`，只选带 `metrics.tellurion.dev/scrape=true` 的 Service —— 同名别名 Service 也匹配 `app=analysis-service`，两个都抓会让同一批指标出现两套 instance 序列）+ Grafana 数据源 Loki(:3100)/Tempo(:3200) 固定 uid 与 `tracesToLogsV2`。`/metrics` 在 core `pkg/auth` 的 publicPaths 里，不需要 token。
+  **未做（各有明确阻塞）**：① V3 探针 CronJob——需要 devkit 探针镜像与构建流水线，当前没有镜像仓（不新造第二套构建）；② Grafana 仪表盘（面板 JSON）——数据源已就位，面板留到观测栈真跑起来后按真实指标名画，避免现在写一份没人验证过的 JSON；③ Alertmanager → 飞书中继——形态未裁决（ADR-054 §6 第 2 条），不写指向不存在 Service 的 webhook。
 
 ## 五、W5 起栈追加验收（2026-11-12）
 
