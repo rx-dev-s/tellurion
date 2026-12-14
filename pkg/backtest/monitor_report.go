@@ -50,6 +50,7 @@ func buildRunMonitorReport(
 		report.Unavailable = append(report.Unavailable, "regime_observations_missing")
 	}
 	report.Process = summarizeProcessEstimates(regimeObs)
+	report.HMM = summarizeHMMEstimates(regimeObs)
 
 	returns := dailyReturns(values)
 	report.Performance = summarizePerformance(values, returns)
@@ -104,6 +105,11 @@ func buildRunMonitorReport(
 	// 那是身份缺失，必须响亮（V-06.P4 缺版本拒绝晋级）。
 	if report.Process.ProvenanceError != "" {
 		report.Unavailable = append(report.Unavailable, "process_provenance_invalid: "+report.Process.ProvenanceError)
+	}
+	// V-08.P3：HMM 的不可用是**被记录的结论**（与 OU 同口径），不改写监控总状态；
+	// 只有估计身份不合法（缺版本 / 不可用却带后验）才升级成 run 级缺口。
+	if report.HMM.ProvenanceError != "" {
+		report.Unavailable = append(report.Unavailable, "hmm_provenance_invalid: "+report.HMM.ProvenanceError)
 	}
 
 	report.Status = monitorStatus(report)
@@ -228,6 +234,91 @@ func summarizeProcessEstimates(obs []st.RegimeObservation) st.ProcessEstimateSum
 		HalfLifeDays:     summary.HalfLifeDays,
 		Reasons:          summary.LastReasons,
 	})
+	if err != nil {
+		summary.ProvenanceError = err.Error()
+		return summary
+	}
+	summary.Provenance = provenance.Fingerprint()
+	return summary
+}
+
+// summarizeHMMEstimates 汇总日观测里的 HMM 在线推断，并产出估计身份（V-08.P3）。
+//
+// 口径与 `summarizeProcessEstimates` 一致：
+//   - 只认 `ok` / `unavailable` 两种日观测；两者都没有 ⇒ not_recorded（未接线）；
+//   - `Last*` 取**最后一次可用**那天的后验/熵/自转移，而不是中位数：后验是
+//     逐日重估的分布，跨日取中位数会造出一个从未出现过的「平均状态」；
+//   - 缺版本 / 不可用却带后验 ⇒ `ProvenanceError` 非空，调用方据此把 run 的
+//     监控态降为 unavailable。
+func summarizeHMMEstimates(obs []st.RegimeObservation) st.HMMEstimateSummary {
+	summary := st.HMMEstimateSummary{Status: st.ProcessStatusNotRecorded}
+
+	var (
+		lastAvailable *st.HMMObservation
+		window        int
+		maxStates     int
+		kitVersion    string
+	)
+	for i := range obs {
+		hmm := obs[i].HMM
+		if hmm.Window <= 0 {
+			// 没有窗口的观测不算「推断过」：没有口径的推断不可复算。
+			continue
+		}
+		switch hmm.Status {
+		case st.ProcessStatusOK:
+			summary.DaysAvailable++
+			snapshot := hmm
+			lastAvailable = &snapshot
+		case st.ProcessStatusUnavailable:
+			summary.DaysUnavailable++
+			if len(hmm.Reasons) > 0 {
+				summary.LastReasons = append([]string(nil), hmm.Reasons...)
+			}
+		default:
+			continue
+		}
+		if hmm.Window > 0 {
+			window = hmm.Window
+		}
+		if hmm.MaxStates > 0 {
+			maxStates = hmm.MaxStates
+		}
+		if hmm.KitVersion != "" {
+			kitVersion = hmm.KitVersion
+		}
+	}
+
+	summary.Window = window
+	summary.MaxStates = maxStates
+	summary.KitVersion = kitVersion
+	if summary.DaysAvailable == 0 && summary.DaysUnavailable == 0 {
+		return summary // 未接线：状态保持 not_recorded，provenance 留空
+	}
+
+	input := HMMEstimateInput{
+		KitVersion: kitVersion,
+		Window:     window,
+		MaxStates:  maxStates,
+		Status:     st.ProcessStatusUnavailable,
+	}
+	if lastAvailable == nil {
+		summary.Status = st.ProcessStatusUnavailable
+	} else {
+		summary.Status = st.ProcessStatusOK
+		summary.LastStates = lastAvailable.States
+		summary.LastState = lastAvailable.State
+		summary.LastPosterior = append([]float64(nil), lastAvailable.Posterior...)
+		summary.LastEntropy = lastAvailable.Entropy
+		summary.LastPersistence = lastAvailable.Persistence
+		summary.LastExpectedDwellDays = lastAvailable.ExpectedDwellDays
+		input.Status = st.ProcessStatusOK
+		input.States = lastAvailable.States
+		input.Entropy = lastAvailable.Entropy
+		input.Persistence = lastAvailable.Persistence
+	}
+
+	provenance, err := NewHMMEstimateProvenance(input)
 	if err != nil {
 		summary.ProvenanceError = err.Error()
 		return summary

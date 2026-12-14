@@ -650,6 +650,90 @@ paths:
                         type: number
                       consecutive_losses:
                         type: integer
+                  process:
+                    type: object
+                    description: >-
+                      V-06.P3/P4. OU mean-reversion estimate summary. `status` is
+                      `ok` / `unavailable` / `not_recorded`; the last one means the run recorded
+                      no estimate at all (not wired), which is not the same as "wired but every
+                      day failed". An unavailable estimate does not change the top-level `status`.
+                    properties:
+                      status:
+                        type: string
+                        enum: [ok, unavailable, not_recorded]
+                      days_available:
+                        type: integer
+                      days_unavailable:
+                        type: integer
+                      filtered_days:
+                        type: integer
+                      mean_reversion:
+                        type: number
+                      half_life_days:
+                        type: number
+                      provenance:
+                        type: string
+                        description: Estimator identity fingerprint (`process:ou@…|kit=…|w=…`).
+                      provenance_error:
+                        type: string
+                        description: Non-empty when the estimator identity is invalid; this does raise the run-level `status` to `monitor_unavailable`.
+                      last_reasons:
+                        type: array
+                        items:
+                          type: string
+                  hmm:
+                    type: object
+                    description: >-
+                      V-08.P3. Online HMM regime inference (causal forward filter; only
+                      observations up to the as-of date). The rule baseline (MA + volatility)
+                      remains the verdict — the HMM posterior is reported alongside it, never
+                      used to overwrite it until the OOS-gain gate (V-08.P5) passes. `status` is
+                      `ok` / `unavailable` / `not_recorded`. `state = -1` means "no posterior"
+                      (a valid state index starts at 0); an unavailable estimate never carries a
+                      default posterior and does not change the top-level `status`.
+                    properties:
+                      status:
+                        type: string
+                        enum: [ok, unavailable, not_recorded]
+                      days_available:
+                        type: integer
+                      days_unavailable:
+                        type: integer
+                      window:
+                        type: integer
+                        description: HMM fit window in trading days.
+                      max_states:
+                        type: integer
+                        description: Upper bound of the BIC state-count search.
+                      kit_version:
+                        type: string
+                      last_states:
+                        type: integer
+                      last_state:
+                        type: integer
+                        description: Most likely state at the last available day (-1 when none).
+                      last_posterior:
+                        type: array
+                        items:
+                          type: number
+                      last_entropy:
+                        type: number
+                        description: Normalized Shannon entropy of the posterior (0 certain .. 1 uniform).
+                      last_persistence:
+                        type: number
+                        description: Self-transition probability of the most likely state.
+                      last_expected_dwell_days:
+                        type: number
+                      last_reasons:
+                        type: array
+                        items:
+                          type: string
+                      provenance:
+                        type: string
+                        description: Estimator identity fingerprint (`hmm:process:gaussian-hmm@…|kit=…|w=…|kmax=…`).
+                      provenance_error:
+                        type: string
+                        description: Non-empty when the identity is invalid (missing version, unavailable with a posterior); raises the run-level `status`.
                   unavailable:
                     type: array
                     items:

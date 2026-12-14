@@ -74,6 +74,48 @@ type MeanReversionEstimate struct {
 // Available 报告这次估计是否可用于过滤。
 func (e MeanReversionEstimate) Available() bool { return e.Status == RegimeEstimateOK }
 
+// HMMRegimeEstimate 是一次 regime 判定里的 **HMM 在线推断**（V-08.P3 的输出）。
+//
+// 只报告不裁决：`Trend` / `Volatility` 仍是规则基线的判定（V-08.P4 写的是
+// 「规则基线作为 fallback」，而升级到 HMM 驱动要先过 V-08.P5 的 OOS 增益门）。
+// 这里的字段回答「HMM 认为现在是什么状态、有多确定、这个状态通常持续多久」，
+// 供 run 监控与 provenance 使用；不拿它悄悄改写仓位。
+//
+// `Available()==false` 时 `Posterior` / `Transition` 必须为空、`State` 必须是
+// -1：不可用就是没有后验，调用方拿不到任何可以「凑合用」的概率（同 V-06.P5，
+// 不得用默认后验）。
+type HMMRegimeEstimate struct {
+	// Status 是 RegimeEstimateOK / RegimeEstimateUnavailable。
+	Status string `json:"status"`
+	// Reasons 在不可用时非空（含 kit 的失败类别），按固定顺序说明原因。
+	Reasons []string `json:"reasons,omitempty"`
+	// Window / MaxStates 是拟合窗口与 BIC 搜索上界（口径随参数走）。
+	Window    int `json:"window"`
+	MaxStates int `json:"max_states"`
+	// States 是 BIC 选出的状态数；State 是 asOf 后验最大的状态（cap 序）。
+	// 不可用时 State 为 -1（0 是合法状态号，不能拿来冒充「没有状态」）。
+	States int `json:"states"`
+	State  int `json:"state"`
+	// Posterior[j] = P(state_asOf = j | 至 asOf 的观测)，长度 States、和为 1。
+	Posterior []float64 `json:"posterior,omitempty"`
+	// Entropy 是后验的归一化 Shannon 熵（0 确定 .. 1 均匀）。
+	Entropy float64 `json:"entropy"`
+	// Persistence 是 asOf 最可能状态的自转移概率，ExpectedDwellDays 是其隐含
+	// 平均停留天数（状态转移矩阵的消费口径）。
+	Persistence       float64 `json:"persistence"`
+	ExpectedDwellDays float64 `json:"expected_dwell_days"`
+	// Transition 是 asOf 最可能状态那一行转移概率（长度 States）。
+	Transition []float64 `json:"transition,omitempty"`
+	// Observations 是实际参与拟合的观测数，AsOf 是本次推断的基准时刻。
+	Observations int       `json:"observations"`
+	AsOf         time.Time `json:"as_of"`
+	// KitVersion 是估计器所在模块版本（取自构建信息，失败时退回与 go.mod 对齐的兜底）。
+	KitVersion string `json:"kit_version"`
+}
+
+// Available 报告这次推断是否给出了后验。
+func (e HMMRegimeEstimate) Available() bool { return e.Status == RegimeEstimateOK }
+
 // RegimeAssessment 把规则判定与 OU 估计一起返回。
 //
 // `DetectRegime` 的返回契约（`domain.RiskManager`，冻结）只有 `*MarketRegime`，
@@ -82,6 +124,9 @@ func (e MeanReversionEstimate) Available() bool { return e.Status == RegimeEstim
 type RegimeAssessment struct {
 	Regime        *cdom.MarketRegime
 	MeanReversion MeanReversionEstimate
+	// HMM 是同一批行情上的在线隐状态推断（V-08.P3）。规则判定与 HMM 互不改写：
+	// 两条腿各自带可用性，读面能分清「规则怎么说」与「HMM 怎么说」。
+	HMM HMMRegimeEstimate
 }
 
 // RegimeDetector detects market regime from price data.
@@ -89,7 +134,10 @@ type RegimeDetector struct {
 	fastMAPeriod int // Fast MA period (e.g., 50-day)
 	slowMAPeriod int // Slow MA period (e.g., 200-day)
 	volLookback  int // Lookback for volatility comparison
-	logger       zerolog.Logger
+	// hmmFilter 是 HMM 在线推断器（V-08.P3）。为零值表示装配失败，
+	// 此时 `estimateRegimeHMM` 会把它记成显式不可用，而不是跳过这一段。
+	hmmFilter *RegimeFilter
+	logger    zerolog.Logger
 }
 
 // RegimeConfig holds configuration for the regime detector.
@@ -101,10 +149,18 @@ type RegimeConfig struct {
 
 // NewRegimeDetector creates a new RegimeDetector with the given configuration.
 func NewRegimeDetector(cfg RegimeConfig, logger zerolog.Logger) *RegimeDetector {
+	// HMM 窗口/状态上界是固定口径（见 `regimeHMMWindow` / `regimeHMMMaxStates`），
+	// 不从配置派生：它们是估计器的**口径**，不是策略旋钮。装配失败（常量配置
+	// 不可用）时留 nil，由 `estimateRegimeHMM` 报显式不可用。
+	filter, err := NewRegimeFilter(RegimeFilterConfig{Window: regimeHMMWindow, MaxStates: regimeHMMMaxStates})
+	if err != nil {
+		filter = nil
+	}
 	return &RegimeDetector{
 		fastMAPeriod: cfg.FastMAPeriod,
 		slowMAPeriod: cfg.SlowMAPeriod,
 		volLookback:  cfg.VolLookback,
+		hmmFilter:    filter,
 		logger:       logger.With().Str("component", "regime_detector").Logger(),
 	}
 }
@@ -123,8 +179,22 @@ func (rd *RegimeDetector) DetectRegime(ctx context.Context, ohlcv []domain.OHLCV
 	return assessment.Regime, nil
 }
 
-// AssessRegime 同时给出规则判定与 OU 均值回归估计（含可用性）。
+// AssessRegime 同时给出规则判定、OU 均值回归估计与 HMM 在线推断（各带可用性）。
+//
+// 单次调用（HTTP 读面 / 一次性判定）走这里：HMM 每次重新拟合并滤波。
 func (rd *RegimeDetector) AssessRegime(ctx context.Context, ohlcv []domain.OHLCV) (*RegimeAssessment, error) {
+	return rd.AssessRegimeWithHMM(ctx, ohlcv, nil)
+}
+
+// AssessRegimeWithHMM 是 `AssessRegime` 的会话版（回测/长驻日循环用）。
+//
+// `session` 非空时 HMM 走「固定参数前向滤波 + 每 step 个观测重估」；为空时
+// 每次重估（与 `RegimeFilter.Estimate` 同口径）。规则判定与 OU 过滤不受影响。
+func (rd *RegimeDetector) AssessRegimeWithHMM(
+	ctx context.Context,
+	ohlcv []domain.OHLCV,
+	session *RegimeHMMSession,
+) (*RegimeAssessment, error) {
 	if len(ohlcv) < rd.slowMAPeriod {
 		return nil, errors.DataQuality(
 			fmt.Sprintf("insufficient data for regime detection: need %d, got %d", rd.slowMAPeriod, len(ohlcv)),
@@ -135,6 +205,7 @@ func (rd *RegimeDetector) AssessRegime(ctx context.Context, ohlcv []domain.OHLCV
 	trend := rd.detectTrend(ohlcv)
 	estimate := rd.estimateMeanReversion(ohlcv)
 	trend, estimate.Filtered = rd.applyMeanReversionFilter(trend, estimate)
+	hmm := rd.estimateRegimeHMM(ohlcv, session)
 
 	volatility := rd.detectVolatility(ohlcv)
 	sentiment := rd.calculateSentiment(ohlcv, trend, volatility)
@@ -172,9 +243,78 @@ func (rd *RegimeDetector) AssessRegime(ctx context.Context, ohlcv []domain.OHLCV
 		Float64("mean_reversion_half_life_days", estimate.HalfLifeDays).
 		Bool("mean_reversion_filtered", estimate.Filtered).
 		Strs("mean_reversion_reasons", estimate.Reasons).
+		Str("hmm_status", hmm.Status).
+		Int("hmm_states", hmm.States).
+		Int("hmm_state", hmm.State).
+		Float64("hmm_entropy", hmm.Entropy).
+		Float64("hmm_persistence", hmm.Persistence).
+		Strs("hmm_reasons", hmm.Reasons).
 		Msg("detected market regime")
 
-	return &RegimeAssessment{Regime: regime, MeanReversion: estimate}, nil
+	return &RegimeAssessment{Regime: regime, MeanReversion: estimate, HMM: hmm}, nil
+}
+
+// estimateRegimeHMM 在 asOf 之前做一次因果 HMM 在线推断（V-08.P3 的消费点）。
+//
+// 与 OU 过滤的关键差别：**不改写** `Trend`。V-08.P4 把规则基线定成 HMM 的
+// fallback，而 HMM 要成为主判据必须先过 V-08.P5（相对规则基线的 OOS 增益）；
+// 该证据今天只有 analytics 的合成夹具（adopted/keep_rules 两态），没有真实
+// 行情的 adopted 结论。所以这里做的是「把后验与转移矩阵算出来、带可用性交给
+// 读面」，不是「用后验覆盖基线」—— 后者在无证据时上线等于拿仓位做实验。
+//
+// 失败口径同 V-06.P5：窗口不足 / 不收敛 / 不可识别 / 输入非法 ⇒ 显式
+// `unavailable` + 原因，`State=-1`、后验与转移为空，**不填默认后验**。
+func (rd *RegimeDetector) estimateRegimeHMM(ohlcv []domain.OHLCV, session *RegimeHMMSession) HMMRegimeEstimate {
+	estimate := HMMRegimeEstimate{
+		Status:    RegimeEstimateUnavailable,
+		Window:    regimeHMMWindow,
+		MaxStates: regimeHMMMaxStates,
+		State:     -1,
+	}
+	observations := RegimeObservationsFromBars(ohlcv)
+	if len(observations) == 0 {
+		estimate.Reasons = []string{"行情不足以构造市场级观测（收益或已实现波动缺失）"}
+		return estimate
+	}
+
+	asOf := observations[len(observations)-1].At
+	var result RegimeEstimate
+	if session != nil {
+		result = session.Estimate(observations, asOf)
+	} else if rd.hmmFilter == nil {
+		estimate.Reasons = []string{"HMM 估计器未装配（窗口/状态上界配置非法）"}
+		return estimate
+	} else {
+		result = rd.hmmFilter.Estimate(observations, asOf)
+	}
+	if !result.Available {
+		reason := "估计不可用"
+		if result.Unavailable != nil {
+			reason = string(result.Unavailable.Code) + ": " + result.Unavailable.Reason
+		}
+		estimate.Reasons = []string{reason}
+		return estimate
+	}
+
+	params := result.Parameters
+	if params == nil {
+		estimate.Reasons = []string{"估计器宣称可用但没有参数（违反估计契约）"}
+		return estimate
+	}
+	estimate.Status = RegimeEstimateOK
+	estimate.States = params.States
+	estimate.State = params.State
+	estimate.Posterior = append([]float64(nil), params.Posterior...)
+	estimate.Entropy = params.Entropy
+	estimate.Persistence = params.Persistence
+	estimate.ExpectedDwellDays = params.ExpectedDwellDays
+	if params.State >= 0 && params.State < len(params.Transitions) {
+		estimate.Transition = append([]float64(nil), params.Transitions[params.State]...)
+	}
+	estimate.Observations = params.Provenance.Observations
+	estimate.AsOf = params.Provenance.AsOf
+	estimate.KitVersion = params.Provenance.KitVersion
+	return estimate
 }
 
 // applyMeanReversionFilter 是均值回归过滤的**纯函数**（趋势 + 估计 ⇒ 趋势 + 是否改写）。

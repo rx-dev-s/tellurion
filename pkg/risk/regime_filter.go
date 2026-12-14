@@ -29,10 +29,29 @@ import (
 	"time"
 
 	"github.com/ruoxizhnya/tellurion-kit/statistics/process"
+
+	"tellurion/pkg/domain"
 )
 
 // regimeKitModule 是 HMM 实现所在的模块（provenance 的版本来源）。
 const regimeKitModule = "github.com/ruoxizhnya/tellurion-kit"
+
+const (
+	// regimeHMMWindow 是生产路径的 HMM 拟合窗（交易日）。
+	//
+	// 60 = 一个季度：短于 kit 的最小样本 30 不可估；再长则每个交易日都要重新
+	// Baum-Welch + BIC（120 条约 90ms、250 条约 300ms），回测日循环会被估计器
+	// 而不是撮合拖慢。窗口径随 `RegimeProvenance.Window` 原样带出，跨窗结果
+	// 不可直接比较（这是 provenance 存在的理由）。
+	regimeHMMWindow = 60
+	// regimeHMMMaxStates 是 BIC 搜索的状态数上界。
+	//
+	// P6「状态数不宜多」：60 个观测上放 5 个状态，BIC 只会用参数惩罚把状态数
+	// 压回来，却要多付两轮 EM。取 3 与设计里的「少数隐状态」一致。
+	regimeHMMMaxStates = 3
+	// regimeRealizedVolWindow 是观测第二维（已实现波动）的回看天数。
+	regimeRealizedVolWindow = 5
+)
 
 // regimeKitVersionFallback 是构建信息里取不到依赖版本时的兜底版本。
 //
@@ -166,6 +185,18 @@ type RegimeParameters struct {
 	Means       [][]float64
 	Variances   [][]float64
 	Transitions [][]float64
+	// Entropy 是 asOf 后验的归一化 Shannon 熵：0 = 状态确定，1 = 与均匀分布无异。
+	//
+	// 归一化（除以 ln States）而不是给原始 nats：状态数由 BIC 每天重选，
+	// 不归一化的熵在 K 变化时不可比。
+	Entropy float64
+	// Persistence 是 asOf 最可能状态的自转移概率 P(State→State)；
+	// ExpectedDwellDays = 1/(1-Persistence) 是它隐含的平均停留天数。
+	//
+	// 这两项是「状态转移」在消费侧的出口（V-08.P3 要求的转移矩阵读数）：
+	// 只报一个状态号，读的人无法判断这个状态是刚跳进来还是已持续半年。
+	Persistence       float64
+	ExpectedDwellDays float64
 	// LogLikelihood / BIC 是选中状态的拟合优度与选择准则值。
 	LogLikelihood float64
 	BIC           float64
@@ -183,43 +214,75 @@ type RegimeParameters struct {
 //
 // 所有失败都转成 `Available=false`：不返回参数、不缓存、不沿用上一次。
 func (f *RegimeFilter) Estimate(series []RegimeObservation, asOf time.Time) RegimeEstimate {
+	windowed, windowStart, windowEnd, visible, failure := f.windowedPrefix(series, asOf)
+	if failure != nil {
+		return *failure
+	}
+	fit, err := f.fitWindow(windowed)
+	if err != nil {
+		code, reason := classifyRegimeError(err)
+		return unavailable(asOf, code, reason)
+	}
+	return buildEstimate(fit, windowed, asOf, windowStart, windowEnd, visible)
+}
+
+// windowedPrefix 截出 asOf 可见的历史前缀及其尾部窗口（因果性的唯一入口）。
+//
+// 返回窗口观测、窗口首末时刻、可见观测总数；不可截取时第五项非空、前四项为零值，
+// 调用方原样返回那份不可用结论即可。
+func (f *RegimeFilter) windowedPrefix(series []RegimeObservation, asOf time.Time) (
+	windowed [][]float64, windowStart, windowEnd time.Time, visible int, failure *RegimeEstimate,
+) {
 	if f == nil {
-		return unavailable(asOf, RegimeInvalidInput, "regime 估计器为 nil")
+		result := unavailable(asOf, RegimeInvalidInput, "regime 估计器为 nil")
+		return nil, time.Time{}, time.Time{}, 0, &result
 	}
 	if asOf.IsZero() {
-		return unavailable(asOf, RegimeInvalidInput, "asOf 不能是零值时刻（估计必须有明确的基准时点）")
+		result := unavailable(asOf, RegimeInvalidInput, "asOf 不能是零值时刻（估计必须有明确的基准时点）")
+		return nil, time.Time{}, time.Time{}, 0, &result
 	}
 
 	ordered := make([]RegimeObservation, len(series))
 	copy(ordered, series)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].At.Before(ordered[j].At) })
 
-	visible := 0
 	for visible < len(ordered) && !ordered[visible].At.After(asOf) {
 		visible++
 	}
 	window := f.config.Window
 	if visible < window {
-		return unavailable(asOf, RegimeInsufficientWindow, fmt.Sprintf(
+		result := unavailable(asOf, RegimeInsufficientWindow, fmt.Sprintf(
 			"asOf=%s 时可见历史观测 %d 条，少于窗口 %d 条", asOf.Format(time.RFC3339), visible, window))
+		return nil, time.Time{}, time.Time{}, 0, &result
 	}
 	start := visible - window
-	windowed := make([][]float64, 0, window)
+	windowed = make([][]float64, 0, window)
 	for _, observation := range ordered[start:visible] {
 		windowed = append(windowed, append([]float64(nil), observation.Values...))
 	}
+	return windowed, ordered[start].At, ordered[visible-1].At, visible, nil
+}
 
+// fitWindow 在窗口上做一次 Baum-Welch + BIC 拟合（唯一的拟合入口）。
+func (f *RegimeFilter) fitWindow(windowed [][]float64) (process.HMMFit, error) {
 	// asOf 索引 = 历史前缀长度：kit 只会看 `[:asOf]` 这一段。
 	// 这里传入的切片本身已经是历史前缀，两层约束叠加而不是互相顶替。
-	fit, err := process.FitHMM(windowed, len(windowed), process.HMMOptions{
-		Window:    window,
+	return process.FitHMM(windowed, len(windowed), process.HMMOptions{
+		Window:    f.config.Window,
 		MaxStates: f.config.MaxStates,
 	})
-	if err != nil {
-		code, reason := classifyRegimeError(err)
-		return unavailable(asOf, code, reason)
-	}
+}
 
+// buildEstimate 用已拟合参数对窗口做前向滤波，组装可用的估计结果。
+//
+// 拟合与滤波分开是为了 `RegimeHMMSession`：重估只在每 step 个观测做一次，
+// 其余交易日用**固定参数**过滤新窗口（V-08.P3 的「固定参数前向滤波」）。
+func buildEstimate(
+	fit process.HMMFit,
+	windowed [][]float64,
+	asOf, windowStart, windowEnd time.Time,
+	visible int,
+) RegimeEstimate {
 	filtered, err := fit.Filter(windowed)
 	if err != nil {
 		code, reason := classifyRegimeError(err)
@@ -244,33 +307,105 @@ func (f *RegimeFilter) Estimate(series []RegimeObservation, asOf time.Time) Regi
 		})
 	}
 
+	persistence, dwell := transitionPersistence(fit.Transitions, state)
 	return RegimeEstimate{
 		AsOf:      asOf,
 		Available: true,
 		Parameters: &RegimeParameters{
-			States:        fit.States,
-			State:         state,
-			Posterior:     posterior,
-			Means:         fit.Means,
-			Variances:     fit.Variances,
-			Transitions:   fit.Transitions,
-			LogLikelihood: fit.LogLikelihood,
-			BIC:           fit.BIC,
-			Selection:     selection,
+			States:            fit.States,
+			State:             state,
+			Posterior:         posterior,
+			Means:             fit.Means,
+			Variances:         fit.Variances,
+			Transitions:       fit.Transitions,
+			Entropy:           normalizedEntropy(posterior),
+			Persistence:       persistence,
+			ExpectedDwellDays: dwell,
+			LogLikelihood:     fit.LogLikelihood,
+			BIC:               fit.BIC,
+			Selection:         selection,
 			Provenance: RegimeProvenance{
 				KitModule:    regimeKitModule,
 				KitVersion:   regimeKitVersion(),
 				Method:       regimeMethod,
 				Dimension:    fit.Dimensions,
-				Window:       window,
+				Window:       fit.Window,
 				Observations: fit.Window,
 				Eligible:     visible,
-				WindowStart:  ordered[start].At,
-				WindowEnd:    ordered[visible-1].At,
+				WindowStart:  windowStart,
+				WindowEnd:    windowEnd,
 				AsOf:         asOf,
 			},
 		},
 	}
+}
+
+// RegimeHMMSession 是一次 run 内的 HMM 在线推断会话（V-08.P3 的「固定参数
+// 前向滤波」+ P6 的「参数滚动重估」）。
+//
+// 为什么不每天重估：60 个观测上跑一次 BIC 选状态数约 15ms（250 个交易日的
+// 回测就是 ~4s，且随窗口增长更快），而这 15ms 里有 99% 花在**重估**而不是
+// 推断上。P3 写的是「固定参数前向滤波」：参数每 step 个观测重估一次，其余
+// 交易日只做前向滤波（微秒级）。
+//
+// 生命周期：**必须按 run 新建**（非并发安全）。会话里缓存的是「本 run 上一
+// 次重估的参数」，跨 run 复用会把别的票池/别的区间的状态定义带进来 ——
+// 与 `Estimate` 的无状态纪律不冲突：那是「一次调用不留痕」，这里是「一次 run
+// 明确声明自己的重估频率」。
+type RegimeHMMSession struct {
+	filter        *RegimeFilter
+	step          int
+	fit           *process.HMMFit
+	fittedVisible int
+	refits        int
+}
+
+// NewRegimeHMMSession 构造一个按生产口径（`regimeHMMWindow` / `regimeHMMMaxStates`）
+// 配置的会话；配置非法时返回 nil（调用方据此报显式不可用）。
+func NewRegimeHMMSession() *RegimeHMMSession {
+	filter, err := NewRegimeFilter(RegimeFilterConfig{Window: regimeHMMWindow, MaxStates: regimeHMMMaxStates})
+	if err != nil {
+		return nil
+	}
+	step := regimeHMMWindow / 3
+	if step < 1 {
+		step = 1
+	}
+	return &RegimeHMMSession{filter: filter, step: step}
+}
+
+// Refits 返回本会话累计重估次数（读面/测试用来区分「每天重估」与「按频率重估」）。
+func (s *RegimeHMMSession) Refits() int {
+	if s == nil {
+		return 0
+	}
+	return s.refits
+}
+
+// Estimate 在 asOf 时刻给出因果推断：到重估点时重新拟合，否则沿用上一次参数
+// 只做前向滤波。失败口径与 `RegimeFilter.Estimate` 完全一致（同一条
+// `buildEstimate`），因此「不可用」不会因为走了会话就变成另一个形状。
+func (s *RegimeHMMSession) Estimate(series []RegimeObservation, asOf time.Time) RegimeEstimate {
+	if s == nil || s.filter == nil {
+		return unavailable(asOf, RegimeInvalidInput, "regime HMM 会话未装配")
+	}
+	windowed, windowStart, windowEnd, visible, failure := s.filter.windowedPrefix(series, asOf)
+	if failure != nil {
+		return *failure
+	}
+
+	// 重估条件：尚未拟合、观测数倒退（数据被截短）、或距上次重估满 step 个观测。
+	if s.fit == nil || visible < s.fittedVisible || visible-s.fittedVisible >= s.step {
+		fit, err := s.filter.fitWindow(windowed)
+		if err != nil {
+			code, reason := classifyRegimeError(err)
+			return unavailable(asOf, code, reason)
+		}
+		s.fit = &fit
+		s.fittedVisible = visible
+		s.refits++
+	}
+	return buildEstimate(*s.fit, windowed, asOf, windowStart, windowEnd, visible)
 }
 
 // unavailable 构造一次不可用结果（参数恒为 nil）。
@@ -311,6 +446,170 @@ func argmax(values []float64) int {
 		}
 	}
 	return best
+}
+
+// normalizedEntropy 返回后验的归一化 Shannon 熵（[0,1]）。
+//
+// 状态数为 1 时熵恒为 0（退化为确定性）；后验含非有限值或概率和不为正时
+// 返回 0 并把「不可判」留给调用方看 Status —— 这里不猜一个中间值。
+func normalizedEntropy(posterior []float64) float64 {
+	if len(posterior) <= 1 {
+		return 0
+	}
+	entropy := 0.0
+	for _, p := range posterior {
+		if !(p > 0) || math.IsInf(p, 0) || math.IsNaN(p) {
+			continue
+		}
+		entropy -= p * math.Log(p)
+	}
+	scale := math.Log(float64(len(posterior)))
+	if !(scale > 0) || math.IsNaN(entropy) || math.IsInf(entropy, 0) {
+		return 0
+	}
+	normalized := entropy / scale
+	if normalized < 0 {
+		return 0
+	}
+	if normalized > 1 {
+		return 1
+	}
+	return normalized
+}
+
+// transitionPersistence 返回状态 state 的自转移概率与隐含平均停留天数。
+//
+// 转移在 kit 里被 floor 过（元素恒 > 0），因此 1-p 不会真正为 0；仍保留
+// 非有限值兜底（状态号越界 / 转移矩阵形状不符时返回 0，由 `State` 与
+// `Transitions` 的原值暴露问题，不在这里编一个好看的数字）。
+func transitionPersistence(transitions [][]float64, state int) (float64, float64) {
+	if state < 0 || state >= len(transitions) || state >= len(transitions[state]) {
+		return 0, 0
+	}
+	persistence := transitions[state][state]
+	stay := 1 - persistence
+	if !(stay > 0) || math.IsNaN(stay) || math.IsInf(stay, 0) {
+		return persistence, 0
+	}
+	dwell := 1 / stay
+	if math.IsNaN(dwell) || math.IsInf(dwell, 0) {
+		return persistence, 0
+	}
+	return persistence, dwell
+}
+
+// RegimeObservationsFromBars 把多标的日线压成**按交易日**的市场级观测序列。
+//
+// V-08.P3 的在线推断需要一个「市场」观测序列，而 `AssessRegime` 拿到的是多标的
+// 拼接行情；把拼接序列直接喂给 HMM 会让状态边界落在 symbol 拼接处。这里按日期
+// 横截面聚合，两个维度都是一次性可判、只用历史值的量：
+//
+//  1. 截面等权对数收益：当日所有有前后收盘价的标的的对数收益均值；
+//  2. 已实现波动：该均值序列最近 `regimeRealizedVolWindow` 天的总体标准差。
+//
+// 缺失口径：任一维算不出来（当日价格非正 / 不足一个波动窗）就不产出那一天 ——
+// 跳过而不是补 0；补齐会把「停牌/缺数据」变成「零收益的平静日」。
+//
+// 因果性：`day t` 的收益只用 `t-1, t`，波动只用 `t-4..t`。因此 CALLER 可以传
+// 整段（含 asOf 之后）的行情，`RegimeFilter.Estimate` 仍会按 asOf 截断；
+// 两层都不看未来。设计表 I-V08.P1 里更宽的 Feature 集合（换手 / 宽度 / 流动性 /
+// 价差）未交付，本函数只做 OHLCV 就能算的前两维。
+//
+// 分配纪律：日循环每天都会调它（`AssessRegime` 的一部分），所以不建 per-symbol
+// map / per-date slice —— 一次拷贝 + 两次排序 + 三段线性扫描就够。wasm 分片的
+// 单次调用预算是 5ms 墙（`pkg/sandbox/wasm`），日循环里的额外分配会以 GC 的
+// 形式挤到别人的预算里（见 `qt25_symbol_scope_test.go` 的实测教训）。
+func RegimeObservationsFromBars(ohlcv []domain.OHLCV) []RegimeObservation {
+	if len(ohlcv) == 0 {
+		return nil
+	}
+
+	bars := make([]domain.OHLCV, len(ohlcv))
+	copy(bars, ohlcv)
+	// 按 (标的, 日期) 排：同一标的的收益必须取相邻两根 bar，截面均值又要求
+	// 标的顺序确定（浮点求和末位会变）。
+	sort.SliceStable(bars, func(i, j int) bool {
+		if bars[i].Symbol != bars[j].Symbol {
+			return bars[i].Symbol < bars[j].Symbol
+		}
+		return bars[i].Date.Before(bars[j].Date)
+	})
+
+	type datedReturn struct {
+		at  time.Time
+		ret float64
+	}
+	returns := make([]datedReturn, 0, len(bars))
+	for i := 1; i < len(bars); i++ {
+		if bars[i].Symbol != bars[i-1].Symbol {
+			continue // 标的边界：前一根不是同一序列的前值
+		}
+		prev, current := bars[i-1].Close, bars[i].Close
+		// 对数收益就地算，不走 `pkg/feature.LogReturns`：pkg/risk 是执行面
+		// （I-V02.P4 / E-V02-3），import 研究面的 `pkg/feature` 是禁区。
+		if !(prev > 0) || !(current > 0) {
+			continue
+		}
+		ret := math.Log(current / prev)
+		if math.IsNaN(ret) || math.IsInf(ret, 0) {
+			continue
+		}
+		returns = append(returns, datedReturn{at: bars[i].Date, ret: ret})
+	}
+	if len(returns) == 0 {
+		return nil
+	}
+	sort.SliceStable(returns, func(i, j int) bool { return returns[i].at.Before(returns[j].at) })
+
+	// 同一天的一批收益合成一个截面均值；日期升序，截面内保持标的顺序。
+	marketDates := make([]time.Time, 0, len(returns))
+	marketReturns := make([]float64, 0, len(returns))
+	for i := 0; i < len(returns); {
+		j := i
+		sum := 0.0
+		for j < len(returns) && returns[j].at.Equal(returns[i].at) {
+			sum += returns[j].ret
+			j++
+		}
+		marketDates = append(marketDates, returns[i].at)
+		marketReturns = append(marketReturns, sum/float64(j-i))
+		i = j
+	}
+
+	observations := make([]RegimeObservation, 0, len(marketReturns))
+	for i := range marketReturns {
+		if i < regimeRealizedVolWindow-1 {
+			// 波动维还没有足够样本：整条观测先不产出（不补 0）。
+			continue
+		}
+		vol := populationStdDev(marketReturns[i-regimeRealizedVolWindow+1 : i+1])
+		if math.IsNaN(vol) || math.IsInf(vol, 0) {
+			continue
+		}
+		observations = append(observations, RegimeObservation{
+			At:     marketDates[i],
+			Values: []float64{marketReturns[i], vol},
+		})
+	}
+	return observations
+}
+
+// populationStdDev 是总体标准差（除以 n）；空序列返回 NaN。
+func populationStdDev(values []float64) float64 {
+	if len(values) == 0 {
+		return math.NaN()
+	}
+	mean := 0.0
+	for _, value := range values {
+		mean += value
+	}
+	mean /= float64(len(values))
+	variance := 0.0
+	for _, value := range values {
+		diff := value - mean
+		variance += diff * diff
+	}
+	return math.Sqrt(variance / float64(len(values)))
 }
 
 // regimeKitVersion 从构建信息里取 kit 的实际版本。

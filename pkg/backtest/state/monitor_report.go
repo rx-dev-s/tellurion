@@ -35,6 +35,30 @@ type RegimeObservation struct {
 	// 为什么逐日留：估计不可用是「没估出来」，不是「参数为 0」。只留 Trend 的话，
 	// 一整年的侧向行情分不清是市场如此、检测失败、还是估计一直没通过诊断。
 	MeanReversion MeanReversionObservation
+	// HMM 是当日 HMM 在线推断的可用性快照（V-08.P3）。
+	HMM HMMObservation
+}
+
+// HMMObservation 是 HMM 在线推断在某一日的快照（只留读面要的字段）。
+//
+// 与 `pkg/risk.HMMRegimeEstimate` 同口径但不引用它：state 包是纯读面载荷，
+// 不把风控包的类型带进状态层。
+//
+// `State = -1` 且 `Posterior` 为空表示不可用（没有后验）；可用时
+// `State` 是合法下标、`Posterior` 长度为 `States`。
+type HMMObservation struct {
+	Status            string    `json:"status"`
+	Reasons           []string  `json:"reasons,omitempty"`
+	Window            int       `json:"window"`
+	MaxStates         int       `json:"max_states"`
+	States            int       `json:"states"`
+	State             int       `json:"state"`
+	Posterior         []float64 `json:"posterior,omitempty"`
+	Entropy           float64   `json:"entropy"`
+	Persistence       float64   `json:"persistence"`
+	ExpectedDwellDays float64   `json:"expected_dwell_days"`
+	Observations      int       `json:"observations"`
+	KitVersion        string    `json:"kit_version,omitempty"`
 }
 
 // MeanReversionObservation 是 OU 估计在某一日的可用性快照（只留读面要的字段）。
@@ -83,8 +107,37 @@ type ProcessEstimateSummary struct {
 	LastReasons     []string `json:"last_reasons,omitempty"`
 }
 
-// SizingSummary 是一次 run 的仓位裁剪记账（CORE-RISK-TREND-MULTIPLIER-CAP-ORDER）。
+// HMMEstimateSummary 是一次 run 的 HMM 在线推断汇总（V-08.P3 的读面）。
 //
+// 与 `ProcessEstimateSummary` 同构：可用/不可用天数分开计；只在至少有一天
+// 可用时给 `Last*` 快照（最后一次可用那天的后验与转移读数）；`Provenance`
+// 是估计器身份串，缺身份时 `ProvenanceError` 非空（缺版本拒绝晋级）。
+//
+// 它**不**改写监控总状态：HMM 不可用是被记录的结论（`Status=unavailable`），
+// 不是「监控没接上」；只有身份非法才会升级成 run 级缺口。
+type HMMEstimateSummary struct {
+	Status          string `json:"status"`
+	DaysAvailable   int    `json:"days_available"`
+	DaysUnavailable int    `json:"days_unavailable"`
+	// Window / MaxStates / KitVersion 是口径（最后一条观测的来源信息）。
+	Window     int    `json:"window"`
+	MaxStates  int    `json:"max_states"`
+	KitVersion string `json:"kit_version,omitempty"`
+	// Last* 是最后一次可用推断的快照：状态、后验、熵与转移读数。
+	LastStates            int       `json:"last_states"`
+	LastState             int       `json:"last_state"`
+	LastPosterior         []float64 `json:"last_posterior,omitempty"`
+	LastEntropy           float64   `json:"last_entropy"`
+	LastPersistence       float64   `json:"last_persistence"`
+	LastExpectedDwellDays float64   `json:"last_expected_dwell_days"`
+	// LastReasons 是最后一次不可用的原因（供读面回答「为什么没算出来」）。
+	LastReasons []string `json:"last_reasons,omitempty"`
+	// Provenance 是估计器身份指纹；ProvenanceError 非空时 Status 必为 unavailable。
+	Provenance      string `json:"provenance,omitempty"`
+	ProvenanceError string `json:"provenance_error,omitempty"`
+}
+
+// SizingSummary 是一次 run 的仓位裁剪记账（CORE-RISK-TREND-MULTIPLIER-CAP-ORDER）。//
 // 为什么必须进监控面：趋势乘数（bull 1.1 / bear 0.7）在 medium/low 波动档会被
 // 单票上限截断；只报最终权重的话，「乘数生效」与「乘数被上限吃掉」两种 run
 // 完全同形。CapBinding 就是那条分界线 —— 非零表示本 run 的权重确实撞过上限，
@@ -151,6 +204,9 @@ type RunMonitorReport struct {
 	// Process 是 OU 估计的 run 级汇总（V-06.P3/P4）。零值 = 本 run 的日循环
 	// 没有产生任何估计观测，读面据此报 unavailable，而不是「估计很好」。
 	Process ProcessEstimateSummary `json:"process"`
+	// HMM 是 HMM 在线推断的 run 级汇总（V-08.P3）。零值 = 本 run 没有产生
+	// 任何 HMM 观测（未接线），与「接了但一直算不出来」分开。
+	HMM HMMEstimateSummary `json:"hmm"`
 	// Sizing 是本 run 的仓位裁剪记账。由 run 收尾时填（engine.go 的
 	// runBacktestInternal）；零值 = 本 run 没有产出任何 sizing 结果。
 	Sizing      SizingSummary `json:"sizing"`

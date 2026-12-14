@@ -1,0 +1,72 @@
+# E-V08-1（core 腿）· HMM 在线推断消费的破坏验证
+
+- 任务单 `CORE-V2-V08-HMM-CONSUMPTION`；设计 `I-V08.P3`（在线推断）/ `I-V08.P4`（消费；参数包路由装配仍挂起）。
+- 隔离方式：独立 worktree `/tmp/wt-mut`（`314ec33` + 本次工作区改动副本），**不在共享工作树里改坏**。
+- 每条：改坏 → 跑对应判据 → 贴红 → 用工作区版本覆盖还原 → 复绿。下面 `sha256` 用 `sha256sum` 实取；
+  「改坏后」是注入 mutation 的文件哈希，「还原后」是覆盖回工作区版本后的哈希（= 改坏前哈希）。
+
+```
+### M1 禁用 HMM 生产结果（pkg/risk：estimateRegimeHMM 提前返回不可用）
+改坏后 sha256: 9504b4f129398f3a0c45d6bcb5351de7fd3aac8756ded60ee876f88d32b7bc11  pkg/risk/regime.go
+--- FAIL: TestHMMConsumption (0.00s)
+    regime_hmm_test.go:71: 构造出来的两段式行情必须能给出可用 HMM，实际原因：[mutation: disabled]
+FAIL
+FAIL	tellurion/pkg/risk	0.008s
+改坏后退出码：exit 1
+还原后 sha256: e60dfc5ab99fd021eca653c2dee868fb0b86d109daac60375df7ee8449d50ba1  pkg/risk/regime.go
+
+### M2 丢掉日循环 HMM 观测载荷（pkg/backtest：RegimeObservation.HMM 只留 Status）
+改坏后 sha256: 1feefbc01ecb9330c3d736f546d63244c90a77d922859a6faf34bfc98810ac7a  pkg/backtest/engine.go
+--- FAIL: TestEngineRecordsHMMObservation (0.02s)
+        	Messages:   	HMM 是本 run 的日循环算出来的（provenance="" err=""）
+FAIL
+FAIL	tellurion/pkg/backtest	0.036s
+改坏后退出码：exit 1
+还原后 sha256: 8384393700c9502cf2b6661ee90106c55bbdf966eef04adc635fb6cafeb26c47  pkg/backtest/engine.go
+
+### M3 不可用时塞默认后验（pkg/risk：unavailable 分支写 Status=ok + Posterior=[1]）
+改坏后 sha256: 6da689d3679e0e61ef0b1ad1c343d7b66ce3f7c9462ae7216909ad58c810090d  pkg/risk/regime.go
+--- FAIL: TestHMMUnavailable (0.00s)
+        regime_hmm_test.go:151: 观测不足时不得宣称可用：{Status:ok Reasons:[insufficient_window: asOf=2025-02-10T00:00:00Z 时可见历史观测 35 条，少于窗口 60 条] Window:60 MaxStates:3 States:1 State:0 Posterior:[1] Entropy:0 Persistence:0 ExpectedDwellDays:0 Transition:[] Observations:0 AsOf:0001-01-01 00:00:00 +0000 UTC KitVersion:}
+        regime_hmm_test.go:196: 第二次不可用时不得沿用第一次的后验：{Status:ok Reasons:[insufficient_window: asOf=2025-02-10T00:00:00Z 时可见历史观测 35 条，少于窗口 60 条] Window:60 MaxStates:3 States:1 State:0 Posterior:[1] Entropy:0 Persistence:0 ExpectedDwellDays:0 Transition:[] Observations:0 AsOf:0001-01-01 00:00:00 +0000 UTC KitVersion:}
+FAIL
+改坏后退出码：exit 1
+还原后 sha256: e60dfc5ab99fd021eca653c2dee868fb0b86d109daac60375df7ee8449d50ba1  pkg/risk/regime.go
+
+### M4 Last 取第一次可用而非最后一次（pkg/backtest：summarizeHMMEstimates）
+改坏后 sha256: d7252447cf93dec14fe4c2edb58801dc6ec5addbf12f1908703aaeb02a2aaeee  pkg/backtest/monitor_report.go
+--- FAIL: TestHMMEstimateSummary (0.00s)
+    --- FAIL: TestHMMEstimateSummary/可用与不可用分天计数_Last_取最后一次可用 (0.00s)
+            	Messages:   	Last 取最后一次可用的状态（0，不是第一次的 1）
+改坏后退出码：exit 1
+还原后 sha256: 4433fff53077b813f3e0bf6ed53634632ee65362b39be7bc6bcd6193b3b57d7a  pkg/backtest/monitor_report.go
+
+### M5 跳过 HMM provenance 校验（pkg/backtest：HMMEstimateProvenance.Validate 直接返回 nil）
+改坏后 sha256: dee02de5512eecbe0e2edd54f81ea809ad566306ed08818419dfbb581e34ffa6  pkg/backtest/provenance.go
+--- FAIL: TestHMMEstimateProvenance (0.00s)
+            	Messages:   	不可用却带状态数 = 默认后验
+FAIL
+FAIL	tellurion/pkg/backtest	0.019s
+改坏后退出码：exit 1
+还原后 sha256: efa76c241d80d7470ae4de0f0a107b66bcea097f6d140db01ccc9a84b6c68a50  pkg/backtest/provenance.go
+
+### 还原后复绿（与工作区逐字节一致）
+ok  	tellurion/pkg/risk	0.093s
+复绿退出码：exit 0
+ok  	tellurion/pkg/backtest	0.036s
+复绿退出码：exit 0
+
+还原声明：五个被改坏的文件均已用工作区版本覆盖回去，sha256 与改坏前（= 工作区当前版本）逐字节一致；
+共享工作树 /workspace/tellurion-dywniwtf 全程未改动。
+```
+
+## 备注（如实登记）
+
+- M1/M3 证「生产路径真的在算、且不可用不带默认后验」；M2 证「日循环 → 读面」这段接线；
+  M4 证汇总语义（Last = 最后一次可用）；M5 证身份校验不是装饰。
+- **未单做**破坏验证：`TestHMMObservationsCausal`（观测构造的因果性）只有正向断言
+  （截断 vs 全量前缀 + 同一 asOf 追加未来逐位不变）；该分支的语义由既有
+  `TestRegimeFilter` 的「追加未来观测」用例一并覆盖，未在本单重做改坏。
+- 「HMM 不改写 `Trend`」由 `TestHMMConsumption` 的正向断言钉住（趋势 == 规则 + OU 过滤）；
+  若把 HMM 接到 `Trend` 上，该断言会红。本单**没有**做「HMM 改写 Trend」的改坏，因为
+  那需要真的改变设计语义（不是注入 bug），不属于破坏验证。

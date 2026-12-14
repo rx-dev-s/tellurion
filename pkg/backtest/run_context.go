@@ -87,6 +87,12 @@ type runContext struct {
 	// provider 是本 run 的信号供给（QT-11 的 run 级实例缓存在它里面）。
 	provider strategy.SignalProvider
 
+	// hmmSession 是本 run 的 HMM 在线推断会话（V-08.P3）：参数每 step 个观测
+	// 重估一次、其余交易日只做固定参数前向滤波。挂 runContext 而不是 Engine：
+	// 会话里的「上一次参数」是 run 私有状态，共享会串票池/串区间。
+	// nil = 本 run 不启用 HMM（装配失败时逐日报显式不可用）。
+	hmmSession *risk.RegimeHMMSession
+
 	// wasmArtifact 是本 run 私有的 wasm 制品（CORE-AI-GEN-WASM-CARRIER C4）。
 	//
 	// 来自 ctx（WithWASMArtifact），由装配层在过资产闸后取回并注入。nil =
@@ -291,6 +297,8 @@ func newRunContext(ctx context.Context, e *Engine, params domain.BacktestParams)
 		end:          params.EndDate,
 		warmEnd:      params.EndDate,
 		workers:      workers,
+		// V-08.P3：每个 run 一份 HMM 会话（重估频率 = 拟合窗/3 个观测）。
+		hmmSession: risk.NewRegimeHMMSession(),
 	}
 	if seedFactor != nil {
 		rc.factor = seedFactor.Copy()
