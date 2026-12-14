@@ -3964,6 +3964,9 @@ When an execution port is attached, the engine can run in "paper trading" mode w
 
 - **路由键**：`RunSpec.kernel`（`tellurion-contracts:engine.BacktestRequest.Kernel`）。空值 =
   默认内核 `"go"`（`EffectiveKernel()` 语义，默认值**不**回填字段 —— 存量请求序列化不变）。
+  **K3 权威切换（2026-12-15）**：未写 `kernel` 的请求改为按 `engine.authority_phase` 选默认内核
+  （k3_before → `go`；k3_after → `event_kernel`，唯一实现 `backtest.DefaultKernelForPhase`）；
+  **显式 kernel 不被改写** —— 写了 `go` 就按 `go` 路由，k3_after 下由 run 权威闸当场拒绝。
 - **注册表**：`contracts.EngineRegistry`（`Register` / `Resolve`）是内核路由的唯一实现。
   注册仅发生在**装配期**（无热插拔）；`Resolve` 可并发。同步 handler（`POST /api/backtest`
   旧格式）、异步 job（`pkg/backtest/job`）、batch 编排统一经 `Resolve` 取 runner。

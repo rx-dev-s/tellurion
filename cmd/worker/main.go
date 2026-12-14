@@ -109,7 +109,14 @@ func run() error {
 		return fmt.Errorf("register event_kernel: %w", err)
 	}
 
-	kernels := parseKernels(*kernelsFlag)
+	// K3 默认路由：未显式给 -kernels 时，worker 的能力声明跟着权威阶段走
+	// （k3_after → event_kernel）。否则 run_spec 默认写 event_kernel，而 worker
+	// 只声明 go，编排侧永远派不到这条任务。显式 -kernels 永远优先。
+	kernelsRaw := *kernelsFlag
+	if !flagWasSet("kernels") && authorityPhase == backtest.PhaseAfterK3 {
+		kernelsRaw = backtest.DefaultKernelForPhase(authorityPhase)
+	}
+	kernels := parseKernels(kernelsRaw)
 	for _, k := range kernels {
 		if _, err := registry.Resolve(k); err != nil {
 			return fmt.Errorf("declared kernel %q is not registered in this worker: %w", k, err)
@@ -180,6 +187,8 @@ func run() error {
 		// 失败留痕：failed 行没有载荷，走结果面的直接写口（见 recordFailure）。
 		Face:    resultFaceStore{store: store},
 		Timeout: *runTimeout,
+		// 与 -kernels 同源：run_spec 未写 kernel 时按同一默认内核解析。
+		DefaultKernel: backtest.DefaultKernelForPhase(authorityPhase),
 		StrategyResolve: func(ctx context.Context, rawRef string) (*backtest.StrategyAssetIdentity, orchestrationworker.AssetSpec, error) {
 			identity, resolution, err := wiring.CheckStrategyRefResolved(ctx, strategyAssetGate, rawRef)
 			if err != nil {
@@ -264,6 +273,17 @@ func parseKernels(raw string) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// flagWasSet 报告某个命令行 flag 是否被显式传过（用于区分默认值与用户声明）。
+func flagWasSet(name string) bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
 }
 
 func defaultWorkerID() string {

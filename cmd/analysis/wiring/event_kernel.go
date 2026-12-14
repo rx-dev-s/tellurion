@@ -12,9 +12,9 @@ package wiring
 //     `pkg/backtest/metrics` 这**唯一实现**计算后填进 `BacktestResponse`。
 //     不在这里另写一套公式——两套公式就会有两套 Sharpe。
 //
-// 权威归属不在本文件：K3 的权威切换要求事件内核覆盖全部策略执行路径，而它今天
-// 只消费目标权重信号流。它的产物在 `k3_before` 阶段只能作 reference（见
-// `pkg/backtest/metric_authority.go`）。注册 ≠ 权威，两件事分开算。
+// 权威归属不在本文件：产物地位由 `engine.authority_phase` 推导（k3_before =
+// reference，k3_after = authoritative，见 `pkg/backtest/metric_authority.go`）。
+// 注册 ≠ 权威，两件事分开算。
 
 import (
 	"context"
@@ -268,21 +268,24 @@ func newEventBarAssembler() (*marketdata.BarAssembler, error) {
 
 // RegisterEventKernel 把事件内核登记进内核路由注册表（装配期一次）。
 //
-// 登记的是「可路由」，不是「权威」：K3 权威切换未完成前，事件内核的产物只
-// 能作 reference（ADR-044 D6）。日志把这两件事分开写，避免读者把注册读成切换。
+// 登记与权威是两个维度：登记只代表「可路由」；产物地位由权威阶段推导
+// （k3_before = reference，k3_after = authoritative，ADR-044 D6）。
 func RegisterEventKernel(reg *cengine.EngineRegistry, router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, logger zerolog.Logger) error {
 	runner, err := NewEventKernelRunner(router, recorder, phase, logger)
 	if err != nil {
 		return err
 	}
 	reg.Register(event.KernelName, runner)
+	authority := "reference"
+	if phase == backtest.PhaseAfterK3 {
+		authority = "authoritative"
+	}
 	logger.Info().
 		Str("kernel", event.KernelName).
 		Str("strategy", event.WeightReplayStrategy).
-		Str("authority", "reference").
+		Str("authority", authority).
 		Str("authority_phase", string(phase)).
-		Msg("event_kernel registered (K1/K2 complete, strategy host wired for OHLCV strategies, " +
-			"reference runs persisted) — authority stays with the legacy daily-bar engine until the " +
-			"K3 authority switch (ADR-044 D6)")
+		Msg("event_kernel registered (strategy host wired for OHLCV strategies incl. wasm artifacts, " +
+			"reference runs persisted) — product class follows the authority phase (ADR-044 D6)")
 	return nil
 }

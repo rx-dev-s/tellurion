@@ -258,6 +258,15 @@ func main() {
 	if err := wiring.RegisterEventKernel(ds.EngineRegistry, ak.Wiring.Router, store, authorityPhase, logger); err != nil {
 		logger.Fatal().Err(err).Msg("event_kernel registration failed")
 	}
+	// K3 已切到事件内核权威：/batch/backtest 与 /walkforward 仍由日频引擎执行，
+	// 因此它们的 run 会在写 run 账本时被权威闸拒绝（fail-closed，不产生第二套
+	// 权威）。这是显式边界而非静默降级 —— 迁移前不要依赖这两个入口。
+	if authorityPhase == backtest.PhaseAfterK3 {
+		logger.Warn().
+			Str("authority_phase", string(authorityPhase)).
+			Msg("authority is k3_after: /batch/backtest and /walkforward still execute on the legacy " +
+				"daily-bar engine and will be refused by the run-authority gate until they are migrated")
+	}
 	pluginLoader := initStrategyAndPlugins(v, logger)
 
 	// V-42.P1（E-V42-5）：生产模型工件的装配。`router.model_path` 为空 =

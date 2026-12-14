@@ -28,6 +28,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/ruoxizhnya/tellurion-contracts/engine"
 	"tellurion/internal/orchestrationworker"
+	"tellurion/pkg/backtest"
 	"tellurion/pkg/persistence"
 	"tellurion/pkg/storage"
 )
@@ -294,11 +295,26 @@ func isOrchestrationNotFound(err error) bool {
 
 // ─── 异步入口 → run_spec ───────────────────────────────────────────────
 
+// asyncDefaultKernel 返回异步 run_spec 的默认内核。
+//
+// 只有 K3 后（k3_after）才显式写入事件内核：K3 前返回空串，run_spec 形状与
+// 存量逐字节一致，默认值仍由执行侧按 EffectiveKernel 解析。
+func asyncDefaultKernel(engine *backtest.Engine) string {
+	if engine == nil || engine.AuthorityPhase() != backtest.PhaseAfterK3 {
+		return ""
+	}
+	return backtest.DefaultKernelForPhase(backtest.PhaseAfterK3)
+}
+
 // buildAsyncRunSpec 把异步入口的请求翻成编排的 run_spec。
 //
 // 只翻执行路径真正消费的字段（strategy / stock_pool / 区间 / 初始资金 /
 // kernel / engine_params）：多翻字段会让同一条请求在不同版本跑出不同结果。
-func buildAsyncRunSpec(req asyncBacktestRequest, marketRouter *contracts.MarketRouter) ([]byte, error) {
+//
+// defaultKernel 由调用方按权威阶段传入（K3 后 = event_kernel，K3 前 = 空）。
+// 空 kernel 不写进 spec —— K3 前的 run_spec 形状逐字节不变，默认值仍由
+// 执行侧解析，不在这里回填。
+func buildAsyncRunSpec(req asyncBacktestRequest, marketRouter *contracts.MarketRouter, defaultKernel string) ([]byte, error) {
 	kernel := req.Kernel
 	if req.Market != "" {
 		resolved, err := contracts.ResolveRunTarget(marketRouter, req.Market, req.Kernel)
@@ -306,6 +322,9 @@ func buildAsyncRunSpec(req asyncBacktestRequest, marketRouter *contracts.MarketR
 			return nil, err
 		}
 		kernel = resolved
+	}
+	if kernel == "" {
+		kernel = defaultKernel
 	}
 
 	spec := map[string]any{

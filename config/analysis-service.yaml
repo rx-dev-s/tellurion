@@ -341,7 +341,9 @@ backtest:
 # 值必须是已注册的内核名（`go` 恒可用；`nautilus` 需 NT_SIDECAR_ENABLED=1）。
 kernel_routing:
   markets:
-    CN: go
+    # K3（2026-12-15）：A 股默认内核随权威切换到事件内核；显式 kernel 仍
+    # 优先，写了 go 会被引擎权威闸当场拒绝（不静默改写）。
+    CN: event_kernel
     US: nautilus
 
 # Sprint 6 P0-4 (ODR-013): AI Copilot sandbox Stage 1
@@ -536,13 +538,14 @@ result_retention:
 
 # ADR-044 §6 · K3 权威阶段（部署级开关）
 #
-# k3_before（默认）＝ 日频引擎是唯一权威，事件内核只能显式双跑对照。
-# k3_after          ＝ 事件内核是唯一权威；日频引擎 run 在写 run 账本时被
-#                       fail-closed 拒绝（不会悄悄降级成 reference）。
+# k3_before ＝ 日频引擎是唯一权威，事件内核只能显式双跑对照。
+# k3_after  ＝ 事件内核是唯一权威；日频引擎 run 在写 run 账本时被
+#              fail-closed 拒绝（不会悄悄降级成 reference）。
 #
-# 切换前提（docs/TASKS.md · CORE-V3-K3-AUTHORITY-SWITCH）：
-# 事件内核覆盖全部策略执行路径 + reference 事件产物补 run 记账。未满足前
-# 把这里改成 k3_after，正常策略 run 会失败而不是产出错误权威。
+# 2026-12-15 已切 k3_after（CORE-V3-K3-AUTHORITY-SWITCH）：事件内核覆盖全部
+# 注册策略（含 wasm 宿主，CORE-AI-GEN-WASM-CARRIER C4b），默认路由由
+# backtest.DefaultKernelForPhase 决定（未写 kernel 的请求进 event_kernel）。
+# 回退到 k3_before 是唯一的「切回日频权威」手段；两种阶段互斥，不并行。
 # env 覆盖：ENGINE_AUTHORITY_PHASE（配置项优先）。
 engine:
-  authority_phase: k3_before
+  authority_phase: k3_after

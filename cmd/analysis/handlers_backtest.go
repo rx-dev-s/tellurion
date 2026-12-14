@@ -292,7 +292,7 @@ func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineR
 					return
 				}
 
-				spec, specErr := buildAsyncRunSpec(jobReq, marketRouter)
+				spec, specErr := buildAsyncRunSpec(jobReq, marketRouter, asyncDefaultKernel(engine))
 				if specErr != nil {
 					if errors.Is(specErr, contracts.ErrMarketNotRegistered) ||
 						errors.Is(specErr, contracts.ErrKernelNotRegistered) {
@@ -424,7 +424,16 @@ func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineR
 				// **零静默回退**（FR-1.3）：调用方必须知道自己点名的内核没跑，
 				// 而不是拿到一份默认内核偷偷算出来的结果。解析发生在任何执行
 				// 与落库之前，被拒时响应与库内都不会有 go 产物。
-				runner, err := engineRegistry.Resolve(req.EffectiveKernel())
+				//
+				// K3 默认路由（CORE-V3-K3-AUTHORITY-SWITCH）：**未显式写 kernel**
+				// 的请求按权威阶段选默认内核（k3_before → go / k3_after →
+				// event_kernel）。显式 kernel 不受影响：写了 go 就按 go 走，K3 后
+				// 由引擎权威闸当场拒绝，绝不静默改写成「能跑」的内核。
+				kernel := req.EffectiveKernel()
+				if req.Kernel == "" {
+					kernel = backtest.DefaultKernelForPhase(engine.AuthorityPhase())
+				}
+				runner, err := engineRegistry.Resolve(kernel)
 				if err != nil {
 					httpserver.Fail(c, http.StatusBadRequest, err.Error())
 					return

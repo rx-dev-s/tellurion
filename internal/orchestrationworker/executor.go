@@ -72,7 +72,12 @@ type Executor struct {
 	// run 作用域注入）。非 wasm 载体应返回 (nil, nil)。需要制品而未装配本字段
 	// = 拒绝（fail-closed），不允许「过闸就算跑」。
 	ArtifactFetcher func(ctx context.Context, id backtest.StrategyAssetIdentity, spec AssetSpec) (*backtest.WASMArtifact, error)
-	Log             zerolog.Logger
+	// DefaultKernel 是 run_spec **未写 kernel** 时的默认内核（K3 默认路由）。
+	// 空串 = 走 contracts.EffectiveKernel 的既有默认（go）；K3 后装配层传
+	// event_kernel，保证默认请求不会落到已被权威闸拒绝的日频路径。
+	// 显式 kernel 不受本字段影响 —— 写了 go 就按 go 解析，绝不静默改写。
+	DefaultKernel string
+	Log           zerolog.Logger
 }
 
 // strategyAssetCarrierWASM 是唯一需要 worker 取回字节的载体（与资产服务
@@ -255,9 +260,18 @@ func (e *Executor) Execute(ctx context.Context, req contracts.BacktestRequest) (
 		}
 	}
 
-	runner, err := e.RunnerFor(req.EffectiveKernel())
+	// K3 默认路由：run_spec 没写 kernel 时按装配期声明的默认内核走
+	// （k3_after = event_kernel）。显式 kernel 原样解析，由引擎权威闸裁决。
+	kernel := req.Kernel
+	if kernel == "" {
+		kernel = e.DefaultKernel
+	}
+	if kernel == "" {
+		kernel = req.EffectiveKernel()
+	}
+	runner, err := e.RunnerFor(kernel)
 	if err != nil {
-		msg := fmt.Sprintf("kernel %q: %v", req.EffectiveKernel(), err)
+		msg := fmt.Sprintf("kernel %q: %v", kernel, err)
 		e.recordFailure(ctx, req.RunID, msg)
 		return Outcome{ResultStatus: string(contracts.StatusFailed), Error: msg}, nil
 	}
