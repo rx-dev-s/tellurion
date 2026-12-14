@@ -138,6 +138,27 @@ func TestGatePresetGolden(t *testing.T) {
 		assert.Contains(t, reason, "CORE-V2-W5-V42-MANUAL-ORDER-SOURCES",
 			"%s 的不适用原因必须点名 P0 前置单（补触发源，不补默认值）", step.Gate)
 	}
+
+	// 2026-12-15（CORE-V2-W5-V42-MANUAL-ORDER-SOURCES）：四条输入腿的接线让
+	// 不适用原因必须换成**当前真实缺口**，不得再沿用「没有取数口 / 没有账本」那
+	// 些已经变成假话的老句子。
+	assert.Contains(t, manual.NotEvaluated[GateFreshness], "阈值未配置",
+		"新鲜度：as-of 生产者已落地，缺的是部署期阈值")
+	assert.Contains(t, manual.NotEvaluated[GateTurnover], "未配置",
+		"换手：账本读写面已接，缺的是 account_id / daily_fraction 两个部署事实")
+	assert.Contains(t, manual.NotEvaluated[GateTurnover], "部署事实")
+	assert.Contains(t, manual.NotEvaluated[GateLiquidity], "未登记",
+		"流动性：ADT 取数口已接，缺的是治理面的参与率上限登记")
+	assert.Contains(t, manual.NotEvaluated[GateCooldown], "持久化",
+		"冷静期：读面是持久化状态行，未接线不等于未冷却")
+	assert.Contains(t, manual.NotEvaluated[GateBreaker], "接管态")
+	assert.Contains(t, manual.NotEvaluated[GateBreaker], "阈值触发")
+	for gate, reason := range manual.NotEvaluated {
+		assert.NotContains(t, reason, "没有行情时戳取数口",
+			"%s 的原因仍是「没有取数口」老话 —— 取数口已接线", gate)
+		assert.NotContains(t, reason, "没有日度换手记账面",
+			"%s 的原因仍是「没有记账面」老话 —— 账本已接线", gate)
+	}
 }
 
 // TestGatePresetValidateRejectsIncompleteDeclaration：漏写原因 / 重排 / 未知来源都要红。

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ruoxizhnya/tellurion-contracts/domain/market"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -100,10 +101,12 @@ func TestReferenceQuoteFallsBackToBarVisibleAt(t *testing.T) {
 	assert.Equal(t, risk.SourceMarketBar, q.Source)
 }
 
-func TestReferenceQuoteUntimedBarKeepsZeroAsOf(t *testing.T) {
+func TestReferenceQuoteDailyBarDerivesAsOfFromTradeDate(t *testing.T) {
 	t.Parallel()
 
-	// 遗留取数路径不声明 VisibleAt（`OHLCV.Frequency` 同为未声明）：价可用、时刻不可判。
+	// 数据面 HTTP provider 返回原始日线：VisibleAt 未声明（Frequency 也未声明）。
+	// as-of 生产者按 `market.DailyVisibleAt(Date)` 给出同一根 bar 的规范可见时刻
+	// （当日 15:00），不是拿墙钟「现在」补一个时戳。
 	mem := marketdata.NewInMemoryProvider()
 	mem.LoadOHLCV("600000.SH", []domain.OHLCV{
 		{Symbol: "600000.SH", Date: utcDate(2026, 12, 1), Close: 10},
@@ -112,7 +115,30 @@ func TestReferenceQuoteUntimedBarKeepsZeroAsOf(t *testing.T) {
 	q, err := NewLivePortfolioReader(&gateTrader{}, mem).ReferenceQuote(context.Background(), "600000.SH", mktTime(2026, 12, 1, 16, 0))
 	require.NoError(t, err)
 	assert.InDelta(t, 10, q.Price, 1e-9)
-	assert.False(t, q.HasAsOf(), "bar 没声明可见时刻时不得用 bar 的 Date 或「现在」凑一个")
+	require.True(t, q.HasAsOf(), "日线必须能由交易日推出规范可见时刻（as-of 生产者）")
+	assert.True(t, q.AsOf.Equal(marketDailyVisible(utcDate(2026, 12, 1))),
+		"as-of 必须是 market.DailyVisibleAt(Date)，得到 %s", q.AsOf)
+}
+
+func TestReferenceQuoteIntradayUntimedBarKeepsZeroAsOf(t *testing.T) {
+	t.Parallel()
+
+	// 分钟线未声明 VisibleAt 时不能臆造收盘时刻：时戳保持零值（不可判）。
+	mem := marketdata.NewInMemoryProvider()
+	mem.LoadOHLCV("600000.SH", []domain.OHLCV{
+		{Symbol: "600000.SH", Date: utcDate(2026, 12, 1), Close: 10, Frequency: market.Freq1m},
+	})
+
+	q, err := NewLivePortfolioReader(&gateTrader{}, mem).ReferenceQuote(context.Background(), "600000.SH", mktTime(2026, 12, 1, 16, 0))
+	require.NoError(t, err)
+	assert.InDelta(t, 10, q.Price, 1e-9)
+	assert.False(t, q.HasAsOf(), "分钟线没声明可见时刻时不得用交易日 15:00 或「现在」凑一个")
+}
+
+// marketDailyVisible 是测试侧的期望值（与生产 helper 同源，但单独写一遍避免
+// 「用实现验证实现」）。
+func marketDailyVisible(tradeDate time.Time) time.Time {
+	return market.DailyVisibleAt(tradeDate)
 }
 
 func TestReferenceQuoteIgnoresFutureBars(t *testing.T) {

@@ -230,11 +230,11 @@ func ManualOrderPreset() GatePreset {
 		Source:     SourceManualOrder,
 		Applicable: []GateStep{boundsStep},
 		NotEvaluated: map[Gate]string{
-			GateFreshness: "手工单没有预测输入，也没有行情时戳取数口（P0 CORE-V2-W5-V42-MANUAL-ORDER-SOURCES 补触发源）",
-			GateBreaker:   "手工单路径没有权益曲线观测生产者（P0 CORE-V2-W5-V42-MANUAL-ORDER-SOURCES 补触发源）",
-			GateCooldown:  "手工单没有标的/策略冷却触发源（P0 CORE-V2-W5-V42-MANUAL-ORDER-SOURCES 补触发源）",
-			GateTurnover:  "手工单路径没有日度换手记账面（P0 CORE-V2-W5-V42-MANUAL-ORDER-SOURCES 补触发源）",
-			GateLiquidity: "参与率上限未登记（parameter_bounds.participation_cap 缺键）—— 流动性门不在适用集，不阻塞下单（P0 CORE-V2-W5-V42-MANUAL-ORDER-SOURCES 补 ADT 取数口）",
+			GateFreshness: "新鲜度阈值未配置（risk.freshness.max_trading_age / max_wall_age）—— 取数口与 as-of 生产者已在，未配置不等于新鲜，本门未评估（CORE-V2-W5-V42-MANUAL-ORDER-SOURCES）",
+			GateBreaker:   "手工单路径没有权益曲线观测生产者 —— 阈值触发不可判（接管态读面接线后只裁决接管态，不记 pass）（CORE-V2-W5-V42-MANUAL-ORDER-SOURCES）",
+			GateCooldown:  "冷静期持久化读面未接线（quant.risk_cooldown_state）—— 未接线不等于未冷却，本门未评估（CORE-V2-W5-V42-MANUAL-ORDER-SOURCES）",
+			GateTurnover:  "换手账未配置（risk.turnover.account_id / daily_fraction）—— 账本读写面已接线，缺的是账户与日度比例这两个部署事实（CORE-V2-W5-V42-MANUAL-ORDER-SOURCES）",
+			GateLiquidity: "参与率上限未登记（parameter_bounds.participation_cap 缺键）—— 流动性门不在适用集；ADT 取数口已接线，登记上限后即可判（CORE-V2-W5-V42-MANUAL-ORDER-SOURCES）",
 		},
 	}
 }

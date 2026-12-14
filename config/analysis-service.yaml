@@ -375,7 +375,7 @@ copilot:
 # 只配一半（只留一项）⇒ 服务**拒绝启动**：交易龄与墙钟龄是两条互补的上界，
 # 只判一条会放过「节前收盘价在节后开市那一刻」（交易龄恰为 0）。
 #
-# 推荐值（按策略频率，运维按实际制度选定后取消注释）：
+# 推荐值（按策略频率，运维按实际制度选定；本部署先采用「日线 4h/72h」）：
 #   - 日线策略：max_trading_age: 4h + max_wall_age: 72h
 #     （72h 容得下常规周末 66.5h，容不下「周末 + 额外休市日」与国庆/春节长假）
 #   - 单日策略 / 盘中决策：max_trading_age: 30m + max_wall_age: 8h
@@ -384,14 +384,21 @@ copilot:
 # + 带 as-of 的参考价取数口（wiring.LivePortfolioReader.ReferenceQuote）。
 # 持仓行的现价结构上无时戳（broker_position），那种情况下门如实记 not_evaluated，
 # 不拿「当前时刻」补一个时戳。
-# risk:
-#   freshness:
-#     max_trading_age: 4h
-#     max_wall_age: 72h
+# 2026-12-15 启用（CORE-V2-W5-V42-MANUAL-ORDER-SOURCES）：as-of 生产者已落地
+# （`wiring.LivePortfolioReader.ReferenceQuote` 对原始日线按 `market.DailyVisibleAt`
+# 补可见时刻），下面这组「日线 4h/72h」才真的有判断力。阈值仍是**部署期决策**：
+# 换部署形态（单日/盘中策略）时改这里，不要改代码默认值。
+risk:
+  freshness:
+    max_trading_age: 4h
+    max_wall_age: 72h
 
 # 冷静期（V-35.P1）：手工单链的冷静期门读 `quant.risk_cooldown_state`（持久化真相：
-# 状态行 + 只增的触发/解除事件）。**本服务不触发冷却** —— 触发发生在成交侧
-# （`PersistentCooldown.TriggerIfWarranted` 落库）。
+# 状态行 + 只增的触发/解除事件）。**本服务现有一条触发侧写入口**：手工单被券商回执
+# 确认的卖出成交（成交前成本与成交时权益都可算出）经
+# `risk.NewPersistentCooldownController` 跑判据，满足亏损阈值才落库
+# （`PersistentCooldown.TriggerIfWarranted`）。判据不满足时库保持为空是**真话**，
+# 不代表冷却机制已生效 —— 外部成交回报流仍缺（CORE-V2-W5-LIVE-FILL-FEED）。
 #
 # 下面三个键只用于装配读面时的「窗口同源」校验（`NewPersistentCooldown` 要求状态机
 # 窗口 = 判据窗口），**不参与任何放行判断**：门按库里的解冻日判到期，不在这里算窗口。
@@ -406,11 +413,13 @@ copilot:
 #     loss_window_trading_days: 3   # 亏损统计窗口（交易日）
 #     loss_threshold_bps: 300       # 触发阈值（bps of equity）
 
-# 换手（V-35.P3）：手工单链的换手门读 `quant.turnover_day` + `quant.turnover_fill`
-# （当日已用 = 库里 `SUM(notional)`，不是进程内存的计数器）。**本服务不记账** ——
-# 成交后记账在成交侧；这里只读账、并在当日未开账时按交易日历惰性开账
-# （`turnover.Source.EnsureOpen`：先判「这一天是不是交易日」，取数失败与「日历不含
-# 当日」都拒且不落库）。
+# 换手（V-35.P3）：手工单链的换手门读 `quant.turnover_budget_days` +
+# `quant.turnover_budget_fills`（当日已用 = 库里 `SUM(notional)`，不是进程内存的
+# 计数器）。**本服务现在是这条账的写者之一**：配置本块后，手工单被券商回执确认
+# 成交时按账户记账（`wiring.TurnoverFillProducer`，与读面共用同一个
+# `turnover.Source`）；未配置则既不读也不写，门报「未配置」。读账时若当日未开账，
+# 按交易日历惰性开账（`turnover.Source.EnsureOpen`：先判「这一天是不是交易日」，
+# 取数失败与「日历不含当日」都拒且不落库）。
 #
 # 两个键都是**部署事实**，所以不写代码默认值：
 #   - account_id  换手是账户级口径（不是标的级），空账户不得当默认账户；
