@@ -47,6 +47,17 @@ type backtestProvenanceReader interface {
 // tellurion-orchestration `internal/httpapi/provenance.go` 的 `provenanceView`
 // 逐字对齐（15 个键）——两侧读的是同一个概念，wire 形状不能各说各话。
 // 跟它对齐的测试见 handlers_backtest_provenance_test.go。
+//
+// ADR-043 D2（2026-12-01）：**数据版本状态不进这个 DTO，也不落库**。状态由消费者
+// 按 `data_version` 的内容指纹派生，core 不复制一份：
+//   - `not_configured`：本部署没接 data 的 `/datasets/resolve` —— 部署属性，不是逐 run 事实；
+//   - `unregistered`  ：留痕里的 `data_version` 为空串；
+//   - `resolved`      ：`data_version` 非空，形状 `1d:<水位>+n=<行数>#c=<指纹>`
+//     （形状判据唯一在 tellurion-data `internal/serving/version.go` 的 `IsRegisteredDataVersion`）。
+//
+// core 只在 run 级日志里记录这三态（`pkg/backtest/provenance.go` 的 `data_version` +
+// `data_version_status`）。往这里加一个 status 键会把冻结的 15 键变成 16 键，并与
+// orchestration 的 `provenanceView` 分叉；守卫是 `TestProvenanceView_KeySetFrozen`。
 type backtestProvenanceView struct {
 	RunID               string     `json:"run_id"`
 	RunSpecHash         string     `json:"run_spec_hash"`
@@ -93,6 +104,11 @@ func registerBacktestProvenanceRoute(api *gin.RouterGroup, reader backtestProven
 }
 
 // provenanceViewOf 把「留痕 ⋈ job」折成对外 DTO。
+//
+// ADR-043 D2：这里**只做「行 → 冻结 15 键」的投影**，不派生任何数据版本状态
+// （派生规则见类型注释：`resolved` / `unregistered` / `not_configured` 归消费者，
+// core 不复制）。加 / 删 / 改键都会触发 `TestProvenanceView_KeySetFrozen`，且必须与
+// `tellurion-orchestration` 的 `provenanceView`、`contracts/run.ProvenanceView` 同批改。
 func provenanceViewOf(row *storage.BacktestProvenance) backtestProvenanceView {
 	p := row.Provenance
 	seed := p.Seed
