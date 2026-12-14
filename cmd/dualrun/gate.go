@@ -147,8 +147,10 @@ func EvaluateGate(r *Report) []GateViolation {
 		}
 	}
 
-	// 明细层：mismatch 是同键（日期/标的/方向/量/价到分）的量价费矛盾，
-	// 价源精度分叉只应产生 go_only/nt_only——出现 mismatch 即机制性差异。
+	// 明细层：mismatch 是同键（日期/标的/方向/量/价到分）的量价费矛盾。
+	// 价源精度分叉本身只产生 go_only/nt_only；同键上由价源精度带来的费用差
+	// 已由 diff.go 的 feeTolerance 按笔扣减（价差半 tick × 有效费率 + Money
+	// 量化），能走到这里的费用矛盾即超出已知口径的机制性差异。
 	for _, row := range r.TradeRows {
 		if row.Kind == "mismatch" {
 			violations = append(violations, GateViolation{

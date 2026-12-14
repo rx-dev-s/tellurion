@@ -104,3 +104,56 @@ func TestReconcileTrades_NTDuplicateExcessNotDropped(t *testing.T) {
 		t.Fatalf("多出的 NT 重复必须留下一条 nt_only 行，rows=%+v", r.TradeRows)
 	}
 }
+
+// ④ CI 实测（2026-12-15）：同键成交的费用差全部由「价源精度」贡献时不得判 mismatch。
+//
+// 两侧价格舍到分后同键，但 Go 的 4 位小数价与 NT 的 0.01 tick 仍相差 ≤ 半个
+// tick；费用按成交额线性放大，NT 又以 Money（分）回报 —— 固定半分钱公差会把
+// 这类已知口径差误判成机制性差异。样例取自 align-gate 实测失败行。
+func TestReconcileTrades_PricePrecisionFeeDeltaStaysMatched(t *testing.T) {
+	cases := []struct {
+		name         string
+		day, symbol  string
+		dir          domain.Direction
+		qty, goPx    float64
+		ntPx         float64
+		goFee, ntFee float64
+	}{
+		// 佣金触最低值，NT 到分量化恰好跨过半分的上界（实测 5.66 vs 5.67）。
+		{"半分边界", "2024-05-28", "000001.SZ", domain.DirectionClose, 100, 13.0391, 13.04, 5.664994, 5.67},
+		// 大额单：qty × 半个 tick × 费率 ≈ 0.03，远超固定半分钱（实测 201.33 vs 201.29）。
+		{"大额单精度差", "2024-12-31", "600000.SH", domain.DirectionClose, 14200, 17.5042, 17.50, 201.333308, 201.29},
+		{"建仓精度差", "2024-01-02", "000001.SZ", domain.DirectionLong, 24900, 10.0283, 10.03, 77.408448, 77.42},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			goT := b2Trade(tc.day, tc.symbol, tc.dir, tc.qty, tc.goPx, tc.goFee)
+			ntT := b2Trade(tc.day, tc.symbol, tc.dir, tc.qty, tc.ntPx, tc.ntFee)
+
+			r := b2Report([]domain.Trade{goT}, []domain.Trade{ntT})
+
+			if r.MatchedTrades != 1 || r.GoOnlyTrades != 0 || r.NTOnlyTrades != 0 {
+				t.Fatalf("matched/go_only/nt_only = %d/%d/%d, want 1/0/0（同键成交）",
+					r.MatchedTrades, r.GoOnlyTrades, r.NTOnlyTrades)
+			}
+			if ms := b2RowsOfKind(r, "mismatch"); len(ms) != 0 {
+				t.Fatalf("价源精度可解释的费用差不得判 mismatch，got rows=%+v", ms)
+			}
+		})
+	}
+}
+
+// ⑤ 反证：费用口径本身漂移（如 NT 缺过户费）仍必须判 mismatch——公差放宽只
+// 覆盖已知的价源精度与到分量化，不能把真实费率差异放过去。
+func TestReconcileTrades_FeeModelDriftStillMismatch(t *testing.T) {
+	goT := b2Trade("2024-12-31", "600000.SH", domain.DirectionClose, 14200, 17.5042, 201.333308)
+	// 同价同量，但 NT 少收过户费（248,559.64 × 0.00001 ≈ 2.49）。
+	ntT := b2Trade("2024-12-31", "600000.SH", domain.DirectionClose, 14200, 17.50, 198.84)
+
+	r := b2Report([]domain.Trade{goT}, []domain.Trade{ntT})
+
+	ms := b2RowsOfKind(r, "mismatch")
+	if len(ms) != 1 {
+		t.Fatalf("缺过户费的费用口径漂移必须判 mismatch，got rows=%+v", r.TradeRows)
+	}
+}
