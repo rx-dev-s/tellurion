@@ -23,6 +23,7 @@ import (
 	"tellurion/pkg/storage"
 	"tellurion/pkg/strategy"
 	"tellurion/pkg/trading/reconciliation"
+	"tellurion/pkg/turnover"
 	// 注册内置表达式策略 expression_template。agent 侧 HTTP 化后无法再在
 	// 自己进程里注册策略（QT-17 S3-c-3），只能提交 strategy=expression_template
 	// + strategy_params；不导入本包时该名字在注册表里不存在，请求必然
@@ -612,11 +613,17 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 	// 仍报 `not_evaluated` —— 两套适用集按「本链真的装了什么」选，不在运行期猜。
 	// 冷静期（V-35.P1）同日接上持久化读面：`quant.risk_cooldown_state` 有 active ⇒ 拒，
 	// 读不到 ⇒ 拒（未知不是未冷却），明确 clear ⇒ pass（它不依赖权益曲线，clear 是真结论）。
-	// 流动性门（V-34，2026-12-01）的上限来源已由契约 `v0.22.0` 的
-	// `parameter_bounds.participation_cap` 给出：登记了 ⇒ 声明适用（本链暂无 ADT
-	// 取数口，门记 not_evaluated 点名缺读数）；未登记（nil）⇒ 门不在适用集，
+	// 流动性门（V-34）的上限来源由契约 `v0.22.0` 的
+	// `parameter_bounds.participation_cap` 给出：登记了 ⇒ 声明适用并接 ADT 取数口
+	// （取不到读数时门记 not_evaluated 点名缺读数）；未登记（nil）⇒ 门不在适用集，
 	// 不是 503、也不是「参与率无限」。台账：CORE-V2-W5-V42-MANUAL-ORDER-SOURCES。
-	var orderChain *risk.OrderChain
+	var (
+		orderChain       *risk.OrderChain
+		turnoverRecorder TurnoverFillRecorder
+		cooldownObserver CooldownStopLossObserver
+		adtSource        risk.ADTSource
+		adtCaliber       risk.ADTCaliber
+	)
 	stdGate, gateOK := deps.RiskGate.(*risk.StandardRiskEngine)
 	switch {
 	case deps.RiskGate == nil:
@@ -641,10 +648,22 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 		// 缺读数（不阻塞下单）；**未登记（nil）时根本不进适用集**，也不 503 ——
 		// 治理面没登记一个值不等于停机。
 		if manualBounds.ParticipationCap != 0 {
+			// ADT 取数口（I-V34.P5）：口径与算法取自 `pkg/backtest`，这里只接
+			// 行情 provider。缺 provider ⇒ 装配失败：声明了适用却没有取数口，
+			// 门只会稳定 not_evaluated —— 那是「看起来接了」。
+			if deps.Engine == nil {
+				deps.Logger.Fatal().Msg("manual-order ADT source assembly failed: 参与率上限已登记但没有行情引擎（无取数口）")
+			}
+			source, caliber, adtErr := wiring.NewADTSource(deps.Engine.MarketDataProvider())
+			if adtErr != nil {
+				deps.Logger.Fatal().Err(adtErr).Msg("manual-order ADT source assembly failed")
+			}
+			adtSource, adtCaliber = source, caliber
 			applicable = append(applicable, risk.GateLiquidity)
 			deps.Logger.Info().
 				Float64("participation_cap", manualBounds.ParticipationCap).
-				Msg("manual-order liquidity gate declared applicable (participation_cap registered); ADT source not wired ⇒ not_evaluated")
+				Str("adt_caliber", caliber.String()).
+				Msg("manual-order liquidity gate wired: ADT source attached (backtest ADT caliber); unavailable readings仍记 not_evaluated")
 		}
 		breakerWired := false
 		if deps.Store != nil {
@@ -678,6 +697,18 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 			chainCfg.PersistentCooldown = persistentCooldown
 			applicable = append(applicable, risk.GateCooldown)
 			cooldownWired = true
+			// 触发侧唯一写入口（CORE-V2-W5-V35-COOLDOWN-PRODUCER）：读面与写面
+			// 共用同一个 `PersistentCooldown`（同一 scope、同一窗口、同一判据），
+			// 不允许再建第二个状态机。
+			cooldownCtrl, ctrlErr := risk.NewPersistentCooldownController(persistentCooldown)
+			if ctrlErr != nil {
+				deps.Logger.Fatal().Err(ctrlErr).Msg("manual-order cooldown producer assembly failed")
+			}
+			observer, obsErr := wiring.NewCooldownStopLossProducer(cooldownCtrl)
+			if obsErr != nil {
+				deps.Logger.Fatal().Err(obsErr).Msg("manual-order cooldown producer assembly failed")
+			}
+			cooldownObserver = observer
 			// 启动恢复：把库里 active 的冷却按剩余交易日放回内存，并给已到期的行补
 			// expired 留痕。读失败不阻止启动（门按库判，读不到就拒），但必须响亮。
 			if report, restoreErr := persistentCooldown.Restore(context.Background(), time.Now()); restoreErr != nil {
@@ -690,6 +721,62 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 					Msg("manual-order cooldown gate wired: state restored from quant.risk_cooldown_state (V-35.P1)")
 			}
 		}
+		// 换手（V-35.P3）：账户与日度比例都是**部署事实**，两个键都没配 ⇒ 门不适用
+		// （reason 点名「未配置」）；只配一个 / 配了缺账本或日历 ⇒ 拒绝启动。
+		// 配齐则同时接「读面」（EnsureDay 当日已用）与「写面」（成交后记账）——
+		// 只接读面会让当日已用永远为 0，只接写面则门不知道额度。
+		turnoverWired := false
+		if deps.Viper != nil {
+			accountSet := deps.Viper.IsSet("risk.turnover.account_id")
+			fractionSet := deps.Viper.IsSet("risk.turnover.daily_fraction")
+			if accountSet || fractionSet {
+				if !accountSet || !fractionSet {
+					deps.Logger.Fatal().
+						Bool("account_id_set", accountSet).
+						Bool("daily_fraction_set", fractionSet).
+						Msg("risk.turnover 只配了一半 —— account_id 与 daily_fraction 必须同时给出（只配一个会让人以为换手门在判）")
+				}
+				account := strings.TrimSpace(deps.Viper.GetString("risk.turnover.account_id"))
+				fraction := deps.Viper.GetFloat64("risk.turnover.daily_fraction")
+				if account == "" {
+					deps.Logger.Fatal().Msg("risk.turnover.account_id 为空 —— 换手是账户级口径，空账户不得当默认账户")
+				}
+				if !(fraction > 0 && fraction <= 1) {
+					deps.Logger.Fatal().Float64("daily_fraction", fraction).
+						Msg("risk.turnover.daily_fraction 必须落在 (0,1] —— 配置非法直接拒绝启动")
+				}
+				if deps.Store == nil || deps.TradingCalendar == nil {
+					deps.Logger.Fatal().
+						Bool("store_wired", deps.Store != nil).
+						Bool("calendar_wired", deps.TradingCalendar != nil).
+						Msg("换手门已配置但缺账本或交易日历 —— 声明适用却没有读面/日历是装配错误，不降级成「不适用」")
+				}
+				turnoverSource, srcErr := turnover.NewSource(
+					storage.NewPostgresTurnoverLedger(deps.Store), deps.TradingCalendar)
+				if srcErr != nil {
+					deps.Logger.Fatal().Err(srcErr).Msg("manual-order turnover source assembly failed")
+				}
+				ledger, ledgerErr := wiring.NewTurnoverLedger(turnoverSource)
+				if ledgerErr != nil {
+					deps.Logger.Fatal().Err(ledgerErr).Msg("manual-order turnover ledger assembly failed")
+				}
+				recorder, recErr := wiring.NewTurnoverFillProducer(turnoverSource, account, fraction)
+				if recErr != nil {
+					deps.Logger.Fatal().Err(recErr).Msg("manual-order turnover recorder assembly failed")
+				}
+				chainCfg.TurnoverLedger = ledger
+				chainCfg.TurnoverDailyFraction = fraction
+				chainCfg.TurnoverAccountID = account
+				applicable = append(applicable, risk.GateTurnover)
+				turnoverRecorder = recorder
+				turnoverWired = true
+				deps.Logger.Info().
+					Str("account_id", account).
+					Float64("daily_fraction", fraction).
+					Msg("manual-order turnover gate wired: read face (quant.turnover_*) + fill recorder both attached")
+			}
+		}
+
 		// 新鲜度：阈值 + 日历 + 带 as-of 的取数口三者齐了才声明适用。
 		// 判不了的唯一诚实结局是 not_evaluated（由门自己给出原因），不是 pass。
 		freshnessCfg, freshnessWired := assembleSessionFreshness(deps, deps.Logger)
@@ -744,11 +831,14 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 			Float64("max_leverage", manualBounds.MaxLeverage).
 			Bool("breaker_takeover_wired", breakerWired).
 			Bool("cooldown_wired", cooldownWired).
+			Bool("cooldown_producer_wired", cooldownObserver != nil).
+			Bool("turnover_wired", turnoverWired).
 			Bool("freshness_wired", freshnessWired).
+			Bool("adt_wired", adtSource != nil).
 			Int("gates_evaluated", len(manualPreset.Applicable)).
 			Int("gates_not_evaluated", len(manualPreset.NotEvaluated)).
 			Str("pending_prerequisite", "CORE-V2-W5-V42-MANUAL-ORDER-SOURCES").
-			Msg("order gate chain wired for manual orders (bounds + cooldown adjudicated; breaker adjudicates takeover state only when wired; remaining gates report not_evaluated, never pass)")
+			Msg("order gate chain wired for manual orders (bounds + cooldown adjudicated; breaker adjudicates takeover state only; freshness/turnover/liquidity adjudicate only when their producers/config are wired; otherwise not_evaluated, never pass)")
 	}
 	NewExecutionHandler(deps.ExecutionTrader, deps.Logger, deps.EmergencyToken,
 		WithExecutionAuth(deps.AuthSvc), WithExecutionRiskGate(deps.RiskGate),
@@ -756,7 +846,12 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 		// F9：订单账本落在 core 自有库（quant.order_ledger），与 broker 快照
 		// 独立对账；写失败只记日志，不阻塞下单。
 		WithExecutionLedger(storage.NewPostgresOrderLedger(deps.Store)),
-		WithExecutionOrderChain(orderChain)).RegisterRoutes(router)
+		WithExecutionOrderChain(orderChain),
+		// 成交侧生产（V-35.P1 / V-35.P3）：未装配时字段为 nil，handler 不产生观测。
+		WithExecutionTurnoverRecorder(turnoverRecorder),
+		WithExecutionCooldownObserver(cooldownObserver),
+		// 流动性 ADT 取数口（V-34）：只在参与率上限已登记时非 nil。
+		WithExecutionADT(adtSource, adtCaliber)).RegisterRoutes(router)
 
 	// P2-4 (ODR-028): investor suitability (compliance) endpoints.
 	// The handler is read-only — it does not block order submission

@@ -65,10 +65,10 @@ type ExecutionHandler struct {
 
 	// orderChain 是 V-42.P4 的闸门链（顺序单点在 pkg/risk）。
 	//
-	// 手工单按 `risk.SourceManualOrder` 声明适用集：今天六道门都没有输入腿，
-	// 全部落第三态（not_evaluated）并逐条写原因 —— 未评估**不得**显示成通过，
-	// 也不因缺输入把整单拒掉（2026-12-01 裁决）。补触发源的 P0 前置单：
-	// CORE-V2-W5-V42-MANUAL-ORDER-SOURCES。
+	// 手工单按 `risk.SourceManualOrder` 声明适用集：只有装配层真的接上输入的
+	// 门才进适用集；其余落第三态（not_evaluated）并逐条写原因 —— 未评估**不得**
+	// 显示成通过，也不因缺输入把整单拒掉（2026-12-01 裁决）。输入腿接线见
+	// CORE-V2-W5-V42-MANUAL-ORDER-SOURCES 与 main.go 的装配判据。
 	//
 	// 类型是接口而非 `*risk.OrderChain`：入口必须能被证明「未知状态映射成 503」，
 	// 而真实链不会产出词表外状态（它自己就守着），所以留一个可在测试里注入的缝。
@@ -83,6 +83,27 @@ type ExecutionHandler struct {
 	// ledger 是订单账本（F9 / ODR-078 D8）。nil = 未接线：账本读面与对账端点
 	// 返回 503，但**不阻塞下单**——账本是旁路留痕，不是订单前置条件。
 	ledger persistence.OrderLedger
+
+	// adtSource 是流动性门的 ADT 取数口（V-34 / I-V34.P5）。
+	//
+	// 只在**治理面已登记参与率上限**时装配（见 main.go 的适用性判据）：
+	// 未登记时流动性门不在适用集，取一次数也没有消费者。取不到 ADT 时留零值，
+	// 由门判 not_evaluated —— 零不是「没有流动性」，是「没有结论」。
+	adtSource  risk.ADTSource
+	adtCaliber risk.ADTCaliber
+
+	// turnoverRecorder 是换手日账的成交侧生产入口（V-35.P3）。
+	//
+	// nil = 未配置账户/日度比例：本进程不记手工单成交（不编造账户归属）。
+	// 非 nil 时**只对真实成交**记账；写失败只记日志，不阻塞订单（订单已在
+	// 券商侧生效，把记账失败翻译成下单失败会诱导重复下单）。
+	turnoverRecorder TurnoverFillRecorder
+
+	// cooldownObserver 是冷静期触发侧的唯一生产入口（V-35.P1 / PersistentCooldown）。
+	//
+	// nil = 未装配持久化控制器：本进程不产生冷却观测。非 nil 时只在「卖出成交 +
+	// 成交前成本已知 + 权益已知」时喂观测 —— 缺任一事实不猜，避免用默认值触发冷却。
+	cooldownObserver CooldownStopLossObserver
 
 	mu     sync.RWMutex
 	orders map[string]*trading.OrderResult
@@ -157,6 +178,42 @@ func WithExecutionReferenceQuote(reader risk.ReferenceQuoteReader) ExecutionHand
 	return func(h *ExecutionHandler) { h.quoteReader = reader }
 }
 
+// TurnoverFillRecorder 是换手日账的成交侧写入口（生产实现见 wiring）。
+//
+// 参数只带一次成交的**事实**：成交前权益（开账冻结用）、标的、方向、幂等键、
+// 名义额、成交时刻。账户作用域与日度比例由实现方持有（部署事实，不在请求里）。
+type TurnoverFillRecorder interface {
+	RecordManualFill(ctx context.Context, equity float64, symbol, side, fillRef string, notional float64, filledAt time.Time) error
+}
+
+// WithExecutionTurnoverRecorder 注入换手日账的成交侧生产入口（V-35.P3）。
+//
+// 未配置账户/日度比例时不注入：那意味着本进程不能给成交归属一个账户，
+// 而不是「用默认账户凑一个」。
+func WithExecutionTurnoverRecorder(recorder TurnoverFillRecorder) ExecutionHandlerOption {
+	return func(h *ExecutionHandler) { h.turnoverRecorder = recorder }
+}
+
+// CooldownStopLossObserver 是冷静期触发侧的写入口（生产实现见 wiring）。
+type CooldownStopLossObserver interface {
+	ObserveManualSell(ctx context.Context, symbol string, day time.Time, realizedPnL, equity float64) error
+}
+
+// WithExecutionCooldownObserver 注入冷静期触发侧（V-35.P1，落库由实现方完成）。
+func WithExecutionCooldownObserver(observer CooldownStopLossObserver) ExecutionHandlerOption {
+	return func(h *ExecutionHandler) { h.cooldownObserver = observer }
+}
+
+// WithExecutionADT 注入流动性门的 ADT 取数口与口径（V-34 / I-V34.P5）。
+//
+// 只在治理面已登记参与率上限时注入；取数失败由门判 not_evaluated，不阻塞下单。
+func WithExecutionADT(source risk.ADTSource, caliber risk.ADTCaliber) ExecutionHandlerOption {
+	return func(h *ExecutionHandler) {
+		h.adtSource = source
+		h.adtCaliber = caliber
+	}
+}
+
 // riskChainReport 是闸门链在本次订单上的结论：**总体结论 + 逐门明细**。
 //
 // 为什么必须两样都有：六道门全 `not_evaluated` 时，只给明细读起来仍然像「过了」。
@@ -204,9 +261,9 @@ func (h *ExecutionHandler) accountFacts() risk.AccountFacts {
 //
 // 未接线闸门链时返回 Allowed=true 的 verdict：本层次没有拒绝，但仍携带身份 ——
 // 「没装链」不等于「没身份」，两件事不能互相掩盖。
-func (h *ExecutionHandler) evaluateOrderChain(ctx context.Context, req createOrderRequest) (*riskChainReport, risk.Verdict, error) {
+func (h *ExecutionHandler) evaluateOrderChain(ctx context.Context, req createOrderRequest) (*riskChainReport, risk.Verdict, orderChainFacts, error) {
 	if h.orderChain == nil {
-		return nil, risk.Verdict{Allowed: true, DecisionID: req.DecisionID}, nil
+		return nil, risk.Verdict{Allowed: true, DecisionID: req.DecisionID}, orderChainFacts{}, nil
 	}
 	// 手工单只提供它能证明的事实：标的、价格，以及**硬边界门**需要的目标权重。
 	// 权重用 `quantity × 参考价 / 权益`，权益与参考价来自 `CheckOrder` 同一个
@@ -223,14 +280,14 @@ func (h *ExecutionHandler) evaluateOrderChain(ctx context.Context, req createOrd
 	// 手工单的适用集里有硬边界门：没有账户事实就判不了，不许拿零权重通过。
 	facts := h.accountFacts()
 	if facts == nil {
-		return nil, risk.Verdict{}, errors.New(
+		return nil, risk.Verdict{}, orderChainFacts{}, errors.New(
 			"风险: 账户事实读取面不可用（riskGate 不提供 AccountFacts）—— 硬边界门无法裁决，拒绝上报（不把未知当成权重 0）")
 	}
 	weight, refPrice, equity, err := risk.OrderTargetWeight(ctx, facts, req.Symbol, req.Quantity, req.Price)
 	if err != nil {
 		// 折不出权重 ⇒ 硬边界门无法裁决。这不是「权重 0 合法」，按依赖不可用
 		// 拒绝（503），不回 201。
-		return nil, risk.Verdict{}, err
+		return nil, risk.Verdict{}, orderChainFacts{}, err
 	}
 	chainReq.TargetWeight = weight
 	chainReq.Price = refPrice
@@ -252,9 +309,22 @@ func (h *ExecutionHandler) evaluateOrderChain(ctx context.Context, req createOrd
 		}
 	}
 
+	// 流动性门（V-34 / I-V34.P5）：ADT 取数口只在治理面登记了参与率上限时装配。
+	// 取不到就留零值 —— 门会把「没有结论」记成 not_evaluated，不会把 0 当容量。
+	if h.adtSource != nil {
+		input, adtErr := risk.ResolveADT(h.adtCaliber, h.adtSource, req.Symbol, decisionTime)
+		if adtErr != nil {
+			h.logger.Warn().Err(adtErr).Str("symbol", req.Symbol).
+				Msg("ADT unavailable — liquidity gate will report not_evaluated, never treat 0 as capacity")
+		} else {
+			chainReq.ADT = input.ADT
+			chainReq.ADTAsOf = input.AsOf
+		}
+	}
+
 	decision, err := h.orderChain.EvaluateContext(ctx, chainReq)
 	if err != nil {
-		return nil, risk.Verdict{}, err
+		return nil, risk.Verdict{}, orderChainFacts{}, err
 	}
 	report := &riskChainReport{
 		Preset:           decision.Preset,
@@ -266,14 +336,21 @@ func (h *ExecutionHandler) evaluateOrderChain(ctx context.Context, req createOrd
 	}
 	evaluated, notEvaluated, err := countGateAssessments(decision.Gates)
 	if err != nil {
-		return nil, risk.Verdict{}, err
+		return nil, risk.Verdict{}, orderChainFacts{}, err
 	}
 	report.Evaluated = evaluated
 	report.NotEvaluated = notEvaluated
 	// 转换点：Gate 与 DecisionID 一并带出（`ToOrderVerdict` 是唯一转换实现，
 	// 拒绝时 Gate 非空；放行时留空）。丢掉 Gate 等于让调用方去猜。
 	verdict := decision.ToOrderVerdict(req.DecisionID)
-	return report, verdict, nil
+	// 成交侧生产者要用**本次裁决的同一份权益**，不在成交后再取一次账户快照 ——
+	// 两份权益会拼出「闸门用 A、记账用 B」的两套口径。
+	return report, verdict, orderChainFacts{Equity: equity}, nil
+}
+
+// orderChainFacts 是本次闸门裁决使用的账户事实，供成交侧生产者复用。
+type orderChainFacts struct {
+	Equity float64
 }
 
 // countGateAssessments 按**穷举三态**统计逐门结论。
@@ -526,7 +603,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	// V-42.P4：整链裁决（手工单按自己的适用集：未评估的门如实报告，不冒充通过）。
 	// 位置在 CheckOrder 之后：订单级硬规则（数量/停牌/单票权重）最便宜，先拒掉
 	// 明确的坏单；整链结论随响应返回，供审计与前端展示「哪几道评估了」。
-	chainReport, chainVerdict, chainErr := h.evaluateOrderChain(ctx, req)
+	chainReport, chainVerdict, chainFacts, chainErr := h.evaluateOrderChain(ctx, req)
 	if chainErr != nil {
 		spanErr = chainErr
 		h.logger.Error().Err(chainErr).Str("symbol", req.Symbol).
@@ -551,6 +628,14 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 			"risk_chain":  chainReport,
 		})
 		return
+	}
+
+	// 冷静期触发侧需要**成交前**的持仓成本：成交后均价已并入本次成交，再算
+	// 已实现盈亏会得到 0。只在卖出且装配了触发侧时才取；取不到（通道失败 /
+	// 无该持仓）留 0，成交后不产生观测（不拿默认成本编一笔盈亏）。
+	var preTradeAvgCost float64
+	if h.cooldownObserver != nil && isSellDirection(req.Direction) {
+		preTradeAvgCost = h.positionAvgCost(ctx, req.Symbol)
 	}
 
 	result, err := h.trader.SubmitOrder(ctx, req.Symbol, req.Direction, req.OrderType, req.Quantity, req.Price)
@@ -620,6 +705,9 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 		Source:        persistence.OrderLedgerSourceManual,
 	})
 
+	// 成交侧生产：真实成交才记账 / 喂冷静期判据；失败只上报，不阻塞下单。
+	h.recordExecutionFacts(ctx, req, result, chainFacts, preTradeAvgCost)
+
 	span.SetAttributes(attribute.String("order.id", result.OrderID), attribute.String("order.status", result.Status))
 	c.JSON(http.StatusCreated, createOrderResponse{OrderResult: result, RiskChain: chainReport})
 }
@@ -664,6 +752,111 @@ func (h *ExecutionHandler) appendOrderEvent(ctx context.Context, ev persistence.
 			Str("client_order_id", ev.ClientOrderID).
 			Str("event_type", ev.EventType).
 			Msg("order ledger append failed — order flow unaffected")
+	}
+}
+
+// recordExecutionFacts 把一笔**真实成交**同时喂给换手日账与冷静期触发判据。
+//
+// 两个生产者的共同前提是「券商回执确认有成交量」：`filled_qty <= 0` 时直接
+// 返回（挂单/撤单/拒绝都不产生换手与已实现盈亏）。任何一侧写失败都只记日志
+// ——订单已在券商侧生效，把旁路记账失败翻译成下单失败会诱导重复下单。
+func (h *ExecutionHandler) recordExecutionFacts(
+	ctx context.Context,
+	req createOrderRequest,
+	result *trading.OrderResult,
+	facts orderChainFacts,
+	preTradeAvgCost float64,
+) {
+	if result == nil {
+		return
+	}
+	filledQty := result.FilledQty
+	if filledQty <= 0 && result.Status == "filled" {
+		// 部分通道只回状态不回成交量；「filled」即请求量全额成交。
+		filledQty = result.Quantity
+	}
+	if !(filledQty > 0) {
+		return
+	}
+	side, ok := turnoverSide(req.Direction)
+	if !ok {
+		return
+	}
+	fillPrice := result.FillPrice
+	if !(fillPrice > 0) {
+		fillPrice = result.Price
+	}
+	if !(fillPrice > 0) {
+		fillPrice = req.Price
+	}
+	if !(fillPrice > 0) {
+		return
+	}
+	filledAt := time.Now()
+	notional := filledQty * fillPrice
+
+	if h.turnoverRecorder != nil {
+		if !(facts.Equity > 0) {
+			h.logger.Error().Str("symbol", result.Symbol).
+				Msg("turnover fill not recorded: 成交前权益缺失 —— 日账额度算不出来，拒绝编造开账")
+		} else if err := h.turnoverRecorder.RecordManualFill(
+			ctx, facts.Equity, result.Symbol, side, result.OrderID, notional, filledAt,
+		); err != nil {
+			h.logger.Error().Err(err).Str("symbol", result.Symbol).Str("fill_ref", result.OrderID).
+				Msg("turnover fill recording failed — 当日已用可能与真实成交不符（不阻塞下单，但必须修）")
+		}
+	}
+
+	if h.cooldownObserver != nil && side == "sell" {
+		if preTradeAvgCost > 0 && facts.Equity > 0 {
+			// 已实现盈亏 =（成交价 − 成交前成本）× 成交数量 − 费用。
+			realized := (fillPrice-preTradeAvgCost)*filledQty - result.Fee
+			if err := h.cooldownObserver.ObserveManualSell(
+				ctx, result.Symbol, filledAt, realized, facts.Equity,
+			); err != nil {
+				h.logger.Error().Err(err).Str("symbol", result.Symbol).
+					Msg("cooldown trigger write failed — 内存与库可能不同步（不阻塞下单，但必须修）")
+			}
+		} else {
+			h.logger.Warn().Str("symbol", result.Symbol).
+				Msg("cooldown observation skipped: 缺成交前持仓成本或权益 —— 已实现盈亏不可计算，不用默认值触发冷却")
+		}
+	}
+}
+
+// positionAvgCost 取某标的的**成交前**持仓均价；取不到返回 0（调用方据此跳过观测）。
+func (h *ExecutionHandler) positionAvgCost(ctx context.Context, symbol string) float64 {
+	if h.trader == nil {
+		return 0
+	}
+	positions, err := h.trader.GetPositions(ctx)
+	if err != nil {
+		h.logger.Warn().Err(err).Str("symbol", symbol).
+			Msg("pre-trade positions unavailable — cooldown observation will be skipped, not guessed")
+		return 0
+	}
+	for _, p := range positions {
+		if p.Symbol == symbol {
+			return p.AvgCost
+		}
+	}
+	return 0
+}
+
+// isSellDirection 报告该方向是否减仓（卖出）。
+func isSellDirection(dir cdom.Direction) bool {
+	return dir == cdom.DirectionShort || dir == cdom.DirectionClose
+}
+
+// turnoverSide 把交易方向翻成换手账的方向词表（buy/sell）；其余方向不记账。
+func turnoverSide(dir cdom.Direction) (string, bool) {
+	switch dir {
+	case cdom.DirectionLong:
+		return "buy", true
+	case cdom.DirectionShort, cdom.DirectionClose:
+		return "sell", true
+	default:
+		return "", false
 	}
 }
 

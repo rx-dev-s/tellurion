@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ruoxizhnya/tellurion-contracts/domain/market"
 	"tellurion/pkg/marketdata"
 	"tellurion/pkg/risk"
 	"tellurion/pkg/trading"
@@ -199,15 +200,16 @@ func (r *LivePortfolioReader) ReferenceQuote(ctx context.Context, symbol string,
 		if !(bar.Close > 0) || math.IsInf(bar.Close, 0) {
 			continue
 		}
-		if !bar.VisibleAt.IsZero() && bar.VisibleAt.After(decision) {
+		visibleAt := barVisibleAt(bar)
+		if !visibleAt.IsZero() && visibleAt.After(decision) {
 			// 未来可见的 bar 不可用（前视泄漏），既不能定价也不能定时。
 			continue
 		}
-		// 只保留「可见时刻最晚」的一根；零 VisibleAt 视为未声明（不比任何已声明时刻更新）。
-		if picked && !bar.VisibleAt.After(barAsOf) {
+		// 只保留「可见时刻最晚」的一根；零 as-of 视为未声明（不比任何已声明时刻更新）。
+		if picked && !visibleAt.After(barAsOf) {
 			continue
 		}
-		picked, barPrice, barAsOf = true, bar.Close, bar.VisibleAt
+		picked, barPrice, barAsOf = true, bar.Close, visibleAt
 	}
 	if !picked {
 		if quoteErr != nil {
@@ -222,3 +224,24 @@ func (r *LivePortfolioReader) ReferenceQuote(ctx context.Context, symbol string,
 
 // 编译期断言：适配器满足新鲜度判据的取数口。
 var _ risk.ReferenceQuoteReader = (*LivePortfolioReader)(nil)
+
+// barVisibleAt 返回一根 bar 的可见时刻（as-of 生产者）。
+//
+// 规范层日线路径（`marketdata.Router`）会显式填 `VisibleAt`；但数据面 HTTP
+// provider 返回的是原始日线，`VisibleAt` 为零值。此时按 `market.DailyVisibleAt`
+// 由交易日推出「收盘后可见」的规范时刻 —— 这是**同一根 bar 的可见时刻**，
+// 不是拿墙钟补一个时戳（后者会把任意一根旧 bar 洗成「现在很新鲜」）。
+//
+// 非日线（分钟级）且未声明 `VisibleAt` 时保持零值：调用方只能判「不可判」，
+// 不由这里臆造一个收盘时刻。
+func barVisibleAt(bar market.OHLCV) time.Time {
+	if !bar.VisibleAt.IsZero() {
+		return bar.VisibleAt
+	}
+	if bar.Frequency == market.Freq1d || bar.Frequency == "" {
+		if !bar.Date.IsZero() {
+			return market.DailyVisibleAt(bar.Date)
+		}
+	}
+	return time.Time{}
+}
