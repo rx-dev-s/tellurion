@@ -1,4 +1,4 @@
-name: CI
+﻿name: CI
 
 # 项目此前没有任何自动化门禁（见 TASKS P0-2），文档承诺与代码严重脱节。
 # 本 workflow 是最小可用门禁：构建 + 静态检查 + 测试 + 文档链接校验。
@@ -41,7 +41,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           cache: true
 
       - name: Build
@@ -382,7 +382,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           cache: true
 
       - uses: actions/setup-python@v5
@@ -525,7 +525,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           cache: true
 
       # 把 agent 的 `replace tellurion` 指到本 runner 上 checkout 的 core（含本次 PR 的改动），
