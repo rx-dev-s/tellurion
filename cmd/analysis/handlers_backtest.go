@@ -206,6 +206,8 @@ func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineR
 
 	api := router.Group("/api/backtest")
 	{
+		// 成本口径只读读面：UI 读引擎真实口径，避免镜像常量漂移（SSOT）。
+		registerCostCaliberRoute(api, engine)
 		// QT-72：X0 三 hash 对外读面（读 quant.run_provenance ⋈ run.backtest_results）。
 		registerBacktestProvenanceRoute(api, provenanceReader, logger)
 		api.GET("", func(c *gin.Context) {

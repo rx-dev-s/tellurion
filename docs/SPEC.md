@@ -638,6 +638,11 @@ top-N 截断按 `(weight desc, symbol asc)` 裁决、缩放求和按 symbol 升�
 `fees.DefaultSlippageRate`，此处不覆盖」。理由是显式写死任何数字都会重新制造
 「部署样例与默认值各自漂移」——今天写 0.001，明天默认变了样例又落后，且看不出两边不一致。
 
+**对外只读读面（单一真相源）**：`GET /api/backtest/cost-caliber` 返回引擎实际口径
+（`Engine.EffectiveCostCaliber()`：滑点 + 佣金，异步 `fill_timing=next_open`）。前端据此
+展示与锁定对齐，**不再在 UI 侧镜像常量**；部署改 `backtest.*` 时读面自动跟随，锁定值
+与引擎实际口径恒等，`locked_params_drift` 从结构上不可能发生。
+
 > ⚠️ **口径已变，旧基线不可直接比**：该 yaml 的生效滑点由此从 **1bp（0.01%）** 变为
 > **10bp（0.1%）**。2026-12-01 之前用这份部署样例跑出的回测/对账/对比数字（成交价、
 > 总收益、回测 vs paper 差异、e2e 断言的历史值）都取自 1bp 口径，**不能与现在的数字

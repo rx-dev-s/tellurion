@@ -53,6 +53,7 @@ var apiIndexDescByRoute = map[string]string{
 	"GET /api/backtest/:id/export/:format":              "导出运行报告",
 	"GET /api/backtest/compare":                         "多运行对比",
 	"GET /api/backtest/:id/provenance":                  "运行血缘（三 hash ⇄ 结果）",
+	"GET /api/backtest/cost-caliber":                    "引擎成本口径（只读，单一真相源：滑点/佣金/成交口径）",
 	"POST /api/batch":                                   "提交批量回测",
 	"GET /api/batch/:batch_id":                          "批量回测结果",
 	"GET /api/batch/:batch_id/export/:format":           "导出批量回测结果",

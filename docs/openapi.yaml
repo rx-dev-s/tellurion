@@ -883,6 +883,29 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
 
+  /api/backtest/cost-caliber:
+    get:
+      tags: [Backtest]
+      summary: Read engine effective cost caliber (single source of truth)
+      description: |
+        Returns the engine's effective slippage/commission — config value or
+        contracts `fees` default (slippage 0.001, commission 0.0003) — plus the
+        async fill_timing. Read-only, no side effects. The UI reads this instead
+        of mirroring constants, so locked_params never drifts from the engine.
+      operationId: getBacktestCostCaliber
+      responses:
+        '200':
+          description: Engine effective cost caliber
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  slippage_rate: { type: number }
+                  commission_rate: { type: number }
+                  fill_timing: { type: string }
+                  source: { type: string }
+
   # ============================================================
   # WalkForward
   # ============================================================
