@@ -1256,3 +1256,127 @@ func kitModuleVersion() string {
 	}
 	return "unknown"
 }
+
+// ── V-08.P3：HMM 在线推断进 provenance ──────────────────────────────
+//
+// 与 V-06.P4 的 OU 同构：后验/熵/自转移概率是**被消费的数值结论**，参数由 kit
+// `statistics/process` 的 Baum-Welch + BIC 产生。只记状态号不记「哪版估计器、
+// 多大窗口、多少状态上界」时，kit 升级或换窗口后的两次 run 无从归因。
+//
+// 不可用侧的口径比 OU 更硬：**不得携带后验**。`state=-1` / 空后验 / 零熵，
+// 与「状态 0、后验 [1,0]」必须能被区分开 —— 后者是一个结论，前者是没结论。
+
+const (
+	// ProcessEstimatorHMM 是 HMM 估计器的标识（kit `statistics/process` 的 FitHMM）。
+	ProcessEstimatorHMM = "process:gaussian-hmm"
+	// ProcessEstimatorVersionHMM 是 core 侧声明消费的估计口径版本。
+	//
+	// 什么时候必须升：kit 改了 `FitHMM`/`Filter` 的数值语义、或本仓改了观测构造
+	// （收益/已实现波动的口径）、窗口、状态上界 —— 任何会让同一份行情得出不同
+	// 后验的变化。
+	ProcessEstimatorVersionHMM = "gaussian-hmm-bic-filter-v1"
+)
+
+// HMMEstimateInput 是构造 HMM 估计 provenance 的输入（不依赖风控包类型）。
+type HMMEstimateInput struct {
+	// KitVersion 是估计器所在模块（tellurion-kit）的版本，缺失记 "unknown"。
+	KitVersion string
+	// Window 是拟合窗（交易日），MaxStates 是 BIC 搜索上界。
+	Window    int
+	MaxStates int
+	// Status 是 ok / unavailable。
+	Status string
+	// States / Entropy / Persistence 只在 Status=ok 时有值。
+	States      int
+	Entropy     float64
+	Persistence float64
+}
+
+// HMMEstimateProvenance 描述一次 run 里被消费的 HMM 推断身份。
+type HMMEstimateProvenance struct {
+	Estimator        string  `json:"estimator"`
+	EstimatorVersion string  `json:"estimator_version"`
+	KitVersion       string  `json:"kit_version,omitempty"`
+	Window           int     `json:"window"`
+	MaxStates        int     `json:"max_states"`
+	Status           string  `json:"status"`
+	States           int     `json:"states"`
+	Entropy          float64 `json:"entropy"`
+	Persistence      float64 `json:"persistence"`
+}
+
+// NewHMMEstimateProvenance 构造 provenance；缺版本 / 参数非法一律错误（fail-closed）。
+func NewHMMEstimateProvenance(in HMMEstimateInput) (HMMEstimateProvenance, error) {
+	p := HMMEstimateProvenance{
+		Estimator:        ProcessEstimatorHMM,
+		EstimatorVersion: ProcessEstimatorVersionHMM,
+		KitVersion:       strings.TrimSpace(in.KitVersion),
+		Window:           in.Window,
+		MaxStates:        in.MaxStates,
+		Status:           strings.TrimSpace(in.Status),
+		States:           in.States,
+		Entropy:          in.Entropy,
+		Persistence:      in.Persistence,
+	}
+	if p.KitVersion == "" {
+		p.KitVersion = kitModuleVersion()
+	}
+	if err := p.Validate(); err != nil {
+		return HMMEstimateProvenance{}, err
+	}
+	return p, nil
+}
+
+// Empty 报告是否没有估计身份（零值 = 本 run 没接 HMM 推断）。
+func (p HMMEstimateProvenance) Empty() bool {
+	return p.Estimator == "" && p.EstimatorVersion == "" && p.Status == ""
+}
+
+// Validate 校验身份完整：窗口/状态上界为正、状态数不超过上界、可用时熵与
+// 自转移概率在取值域内、不可用时三者必须为零（不得携带默认后验）。
+func (p HMMEstimateProvenance) Validate() error {
+	if p.Empty() {
+		return nil // 未接线：由调用方决定是否算缺口
+	}
+	if p.Estimator == "" || p.EstimatorVersion == "" {
+		return fmt.Errorf("backtest: HMM 估计 provenance 缺估计器身份（estimator=%q version=%q）—— 缺版本拒绝晋级（V-08.P3）",
+			p.Estimator, p.EstimatorVersion)
+	}
+	if p.Window <= 0 {
+		return fmt.Errorf("backtest: HMM 估计 provenance 的 window 必须为正，得到 %d（没有窗口的推断无法复算）", p.Window)
+	}
+	if p.MaxStates <= 0 {
+		return fmt.Errorf("backtest: HMM 估计 provenance 的 max_states 必须为正，得到 %d", p.MaxStates)
+	}
+	switch p.Status {
+	case risk.RegimeEstimateOK:
+		if p.States < 1 || p.States > p.MaxStates {
+			return fmt.Errorf("backtest: HMM 可用时状态数应在 [1,%d]，得到 %d", p.MaxStates, p.States)
+		}
+		if math.IsNaN(p.Entropy) || math.IsInf(p.Entropy, 0) || p.Entropy < 0 || p.Entropy > 1 {
+			return fmt.Errorf("backtest: HMM 可用时 entropy 必须在 [0,1]，得到 %v", p.Entropy)
+		}
+		if math.IsNaN(p.Persistence) || math.IsInf(p.Persistence, 0) || !(p.Persistence > 0) || p.Persistence > 1 {
+			return fmt.Errorf("backtest: HMM 可用时 persistence 必须在 (0,1]，得到 %v", p.Persistence)
+		}
+	case risk.RegimeEstimateUnavailable:
+		if p.States != 0 || p.Entropy != 0 || p.Persistence != 0 {
+			return fmt.Errorf("backtest: HMM 不可用时不得携带状态/熵/自转移（states=%d entropy=%v persistence=%v；不得用默认后验）",
+				p.States, p.Entropy, p.Persistence)
+		}
+	default:
+		return fmt.Errorf("backtest: HMM 估计 provenance 的 status %q 不是 %s/%s",
+			p.Status, risk.RegimeEstimateOK, risk.RegimeEstimateUnavailable)
+	}
+	return nil
+}
+
+// Fingerprint 返回进快照/比对用的稳定串；零值返回空串。
+func (p HMMEstimateProvenance) Fingerprint() string {
+	if p.Empty() {
+		return ""
+	}
+	return fmt.Sprintf("hmm:%s@%s|kit=%s|w=%d|kmax=%d|status=%s|k=%d|entropy=%.6g|p=%.6g",
+		p.Estimator, p.EstimatorVersion, p.KitVersion, p.Window, p.MaxStates,
+		p.Status, p.States, p.Entropy, p.Persistence)
+}

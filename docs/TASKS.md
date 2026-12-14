@@ -10,7 +10,7 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
 >
 > 状态：`⬜ 待做` / `🔶 进行中` / `⛔ 阻塞（有未解除前置）` / `⏸ 挂起（外部依赖或已裁决暂不实施；**不计入开放项**，重开须另立单并满足该条「重开条件」）` / `❌ 作废（主任裁决不做或前提证伪；**不计完成、不计入开放项**，留裁决记录）` / `✅ 完成（附日期，随即移入归档）`
 
-> **挂起计数（判据维护，勿手改）**：§一 9 · §二 0 · §三 0 · §四 0 · §五 0 · §六 4 · §七 1 · §八 0 · §九 1 · 合计 15
+> **挂起计数（判据维护，勿手改）**：§一 9 · §二 0 · §三 0 · §四 0 · §五 0 · §六 3 · §七 1 · §八 0 · §九 1 · 合计 14
 > 口径 = 各分区内 `### ` 条目标题含 `⏸` 的条数；判据 = `internal/repoguard/tasks_census_test.go`，手改数字一位即红并点名差在哪几条。下方 2026-11-12 的「18 条」是历史审计快照，不作现状读。
 
 > **台账口径订正（2026-11-12 复核查出）**：
@@ -1690,17 +1690,17 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
 - **⑤ 验收**：`go test ./pkg/risk -run 'TestPolicyFromSnapshot|TestBlacklist' -count=1` PASS（含 null=未登记、写 0 拒收、未知键拒收）；`go test ./cmd/analysis -run TestWalkForward -count=1` PASS。
 - **⑥ 边界**：形状与编码归 contracts；本仓只做消费。
 
-### CORE-V2-V08-HMM-CONSUMPTION · HMM regime 后端消费（I-V08.P3/P4）⏸
+### CORE-V2-V08-HMM-CONSUMPTION · HMM regime 后端消费（I-V08.P3/P4）✅ 2026-12-15
 
-> 档 5（v2 门禁）· 来源：v2 实现设计 V-08 P3/P4 · 依赖：kit HMM 估计器
+> 档 5（v2 门禁）· 来源：v2 实现设计 V-08 P3/P4 · 依赖：kit HMM 估计器（现 pin `v0.9.0` 的 `statistics/process` 已含 `FitHMM` / `Filter` / `HMMRollingStability`）
 
-- **① 目标**：`pkg/backtest/walkforward` / `policy.go` 消费 HMM 后验与状态转移。
-- **② 上下文（实测）**：kit `v0.6.0` 只交付 `statistics/process`（OU/GBM/诊断），**没有** HMM 估计器；core 侧无消费接口可接。
-- **③ 要求**：待 kit 交付 HMM 后按 P3（后验消费点）与 P4（`policy.go:106` 状态转移）落地；先出「不可用」口径（同 V-06.P5），不得用默认后验。
-- **④ 约束与非目标**：不自写 HMM、不用 mock 后验充数。
-- **⑤ 验收**（重开后填）：`go test ./pkg/... -run TestHMM` 类判据需随 kit 的判据名对齐。
-- **⑥ 边界**：估计器归 kit。
-- **重开条件**：kit 发布含 HMM 估计器的版本（`go get ...@vX.Y.Z` 可解析且 `statistics/process` 或新包导出 HMM 拟合）后重开。
+- **① 目标**：让 HMM 后验与状态转移在 core 的生产判定路径里**真的被算出来并进入读面**，不可用时按 V-06.P5 的口径显式化；不改写规则基线（V-08.P4 写明规则是 fallback，HMM 上位要先过 V-08.P5 的 OOS 增益门）。
+- **② 上下文（实测）**：kit `v0.9.0` 已提供 HMM（重开条件成立）；`pkg/risk/regime_filter.go` 的因果估计器（`RegimeFilter`）此前**零生产调用方**，`RegimeAssessment` 只有 OU 一条腿；`pkg/risk/regime_routing.go` / `regime_pack_provenance.go` 同样零生产调用方（E-V08-3 已登记「接线留后续单」）；analytics 的 `E-V08-3` 结论只有合成夹具（adopted / keep_rules 两态），**没有**真实行情的 adopted 证据。
+- **③ 要求与落地**：① `RegimeObservationsFromBars` 把多标的行情压成按交易日的市场级观测（截面等权对数收益 + 5 日已实现波动；只用当日及以前，缺失跳过不补 0）；② `RegimeParameters` 增 `Entropy`（归一化 Shannon 熵）/ `Persistence`（asOf 最可能状态的自转移概率）/ `ExpectedDwellDays`，即「状态转移」的消费读数；③ `AssessRegime` 增 `HMM HMMRegimeEstimate`（后验、熵、状态转移、kit 版本、窗口、asOf），**不改写 `Trend`**；④ `RegimeHMMSession`（run 级）实现「固定参数前向滤波 + 每 `window/3` 个观测重估」，日循环走会话、单次判定（HTTP 读面）走逐次重估；⑤ 日循环把 HMM 观测写进 `state.RegimeObservation.HMM`，run 收尾汇总进 `RunMonitorReport.HMM`（可用/不可用天数、最后一次可用后验、`HMMEstimateProvenance` 身份串；身份非法 ⇒ run 级 `hmm_provenance_invalid`）。
+- **④ 约束与非目标**：不自写 HMM、不用 mock 后验充数；**不让 HMM 覆盖规则基线**（P5 无真实行情增益证据）；不改 `tellurion-contracts`（P4 的参数包来源未定，新增快照族属契约变更 ⇒ 停下不动）。
+- **⑤ 验收（可机械执行）**：`go test ./pkg/risk -run 'TestHMM' -count=1` PASS（`TestHMMConsumption` / `TestHMMUnavailable` / `TestHMMSession` / `TestHMMObservationsCausal`）；`SKIP_DB_TESTS=1 go test ./pkg/backtest -run 'TestHMM|TestEngineRecordsHMMObservation' -count=1` PASS（含一次真 run 的日循环接线腿）；五条破坏验证（禁用 HMM 结果 / 丢掉日循环 HMM 观测 / 不可用塞默认后验 / Last 取第一次而非最后一次 / 跳过 provenance 校验）各自变红后逐字节还原复绿，留痕 `reports/v2/E-V08-1/mutation.log`。
+- **⑥ 边界**：估计器归 kit；观测构造、消费映射与读面在本仓；参数包路由的**装配来源**（哪一族快照承载 packs）未裁决，不在本单发明。
+- **重开条件（仍挂起的 P4 接线）**：契约或 risk 服务给出参数包来源（新增快照族 / 独立配置面）后，把 `RegimeRoutingTable` 装配进 `Policy`/`manager`，并把 `RoutedParameters` 写进 run provenance —— 届时 `E-V08-3` 从「能力可用、未接线」转为「端到端可验」。
 
 ### CORE-V2-V06-GBM-BASELINE · GBM 基准消费点（I-V06.P3 的另一半）⏸
 

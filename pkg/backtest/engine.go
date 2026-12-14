@@ -1652,10 +1652,13 @@ func (e *Engine) runBacktestInternal(ctx context.Context, state *BacktestState) 
 		// weekly / monthly 的成交就取决于你周几跑（详见 TASKS.md P1-12）。
 		state.Tracker.SetAsOf(date)
 
-		assessment, assessErr := e.assessRegime(ctx, marketDataCache)
+		assessment, assessErr := e.assessRegimeWithHMM(ctx, marketDataCache, rc.hmmSession)
 		regimeFallback := false
 		var regime *cdom.MarketRegime
 		var processEstimate btstate.MeanReversionObservation
+		// 默认值是「没有推断」：State=-1（0 是合法状态号），Window=0 让汇总
+		// 把它算成 not_recorded，而不是一条无窗的不可用。
+		hmmEstimate := btstate.HMMObservation{State: -1}
 		if assessErr != nil {
 			logger.Warn().Err(assessErr).Msg("Failed to detect market regime, using default")
 			regimeFallback = true
@@ -1685,6 +1688,25 @@ func (e *Engine) runBacktestInternal(ctx context.Context, state *BacktestState) 
 				HalfLifeDays:     assessment.MeanReversion.HalfLifeDays,
 				Filtered:         assessment.MeanReversion.Filtered,
 			}
+			// V-08.P3：HMM 的在线推断随当日 regime 观测一起留下。它与规则判定
+			// 并列（不改写 Trend）。Status 为空 = 当天没有做推断（行情不足的
+			// 提前返回路径），保持「未记录」而不是伪造一条不可用。
+			if assessment.HMM.Status != "" {
+				hmmEstimate = btstate.HMMObservation{
+					Status:            assessment.HMM.Status,
+					Reasons:           assessment.HMM.Reasons,
+					Window:            assessment.HMM.Window,
+					MaxStates:         assessment.HMM.MaxStates,
+					States:            assessment.HMM.States,
+					State:             assessment.HMM.State,
+					Posterior:         assessment.HMM.Posterior,
+					Entropy:           assessment.HMM.Entropy,
+					Persistence:       assessment.HMM.Persistence,
+					ExpectedDwellDays: assessment.HMM.ExpectedDwellDays,
+					Observations:      assessment.HMM.Observations,
+					KitVersion:        assessment.HMM.KitVersion,
+				}
+			}
 		}
 		// CORE-V2-P2A-A：把当日观测连同「是否回落默认值」一起留下 ——
 		// 只留 Trend/Volatility 的话，「一整年 sideways」分不清是市场如此
@@ -1696,6 +1718,7 @@ func (e *Engine) runBacktestInternal(ctx context.Context, state *BacktestState) 
 			Sentiment:     regime.Sentiment,
 			Fallback:      regimeFallback,
 			MeanReversion: processEstimate,
+			HMM:           hmmEstimate,
 		})
 
 		// QT-23：当日可交易名单 = 在市名单 − 停牌。它只用于「今天能做什么」，
@@ -2115,6 +2138,18 @@ func (e *Engine) detectRegime(ctx context.Context, marketData map[string][]domai
 // 保留 detectRegime 是给只关心 `*MarketRegime` 的调用方与既有用例；两者走同一条
 // 装配路径，不允许出现「一个带估计、一个不带」的两套实现。
 func (e *Engine) assessRegime(ctx context.Context, marketData map[string][]domain.OHLCV) (*risk.RegimeAssessment, error) {
+	return e.assessRegimeWithHMM(ctx, marketData, nil)
+}
+
+// assessRegimeWithHMM 在 `assessRegime` 之上接受一个 run 级 HMM 会话（V-08.P3）。
+//
+// 会话非空时 HMM 按「固定参数前向滤波 + 周期重估」运行；为空时每次重估
+// （单次判定路径）。其余逻辑（拼接定序、行情不足兜底、风险器缺装配）完全一致。
+func (e *Engine) assessRegimeWithHMM(
+	ctx context.Context,
+	marketData map[string][]domain.OHLCV,
+	hmmSession *risk.RegimeHMMSession,
+) (*risk.RegimeAssessment, error) {
 	// 拼接顺序必须确定：allData 的顺序会进到 DetectRegime 的统计里
 	// （浮点求和、均线），进而改变仓位倍数的判断 —— 顺序一变，同一天
 	// 买卖的数量就不同，回测不可复现（P1-14）。
@@ -2143,7 +2178,7 @@ func (e *Engine) assessRegime(ctx context.Context, marketData map[string][]domai
 	e.mu.RUnlock()
 
 	if rm != nil {
-		assessment, err := rm.AssessRegime(ctx, allData)
+		assessment, err := rm.AssessRegimeWithHMM(ctx, allData, hmmSession)
 		if err != nil {
 			return nil, apperrors.Wrap(err, apperrors.ErrCodeInternal, "in-process regime detection failed", "assessRegime")
 		}

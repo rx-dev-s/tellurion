@@ -389,6 +389,16 @@ func (rm *RiskManager) DetectRegime(ctx context.Context, ohlcv []domain.OHLCV) (
 // 需要「这次估计到没估出来」的调用方（回测的 run 收尾监控、provenance 快照）走这里，
 // 而不是从三个字符串反推。
 func (rm *RiskManager) AssessRegime(ctx context.Context, ohlcv []domain.OHLCV) (*RegimeAssessment, error) {
+	return rm.AssessRegimeWithHMM(ctx, ohlcv, nil)
+}
+
+// AssessRegimeWithHMM 是 `AssessRegime` 的会话版：回测/长驻日循环传一个
+// run 级 `RegimeHMMSession`，避免每个交易日都重估 HMM（见该类型注释）。
+func (rm *RiskManager) AssessRegimeWithHMM(
+	ctx context.Context,
+	ohlcv []domain.OHLCV,
+	session *RegimeHMMSession,
+) (*RegimeAssessment, error) {
 	if len(ohlcv) < rm.config.SlowMAPeriod {
 		rm.logger.Error().
 			Int("required", rm.config.SlowMAPeriod).
@@ -399,7 +409,7 @@ func (rm *RiskManager) AssessRegime(ctx context.Context, ohlcv []domain.OHLCV) (
 			"AssessRegime",
 		)
 	}
-	return rm.regimeDetector.AssessRegime(ctx, ohlcv)
+	return rm.regimeDetector.AssessRegimeWithHMM(ctx, ohlcv, session)
 }
 
 // CheckStopLoss checks positions for stop loss and take profit triggers.
