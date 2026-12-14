@@ -48,6 +48,14 @@ var httpClient = bootstrap.HTTPClient
 func main() {
 	logger := initLogger()
 	m := initMetrics(logger)
+	shutdownTracing, traceErr := initTracing()
+	if traceErr != nil {
+		logger.Warn().Err(traceErr).Msg("tracing init failed; continuing without spans")
+	} else {
+		defer func() { _ = shutdownTracing(context.Background()) }()
+	}
+	// 出站调用也进同一条 trace：内层 transport 仍负责 X-Request-ID 与出站指标。
+	httpClient = withTracing(bootstrap.HTTPClient)
 	v := loadConfig(logger)
 
 	// 出站地址启动期体检：宿主机上若还留着容器 DNS（data-service 等），

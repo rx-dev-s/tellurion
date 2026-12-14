@@ -10,6 +10,7 @@ package main
 // bootstrap 包里并被其测试覆盖。
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 	"github.com/ruoxizhnya/tellurion-contracts/engine"
+	kitotel "github.com/ruoxizhnya/tellurion-kit/otel"
 	"github.com/spf13/viper"
 	"tellurion/cmd/analysis/wiring"
 	"tellurion/internal/orchestrationworker"
@@ -71,6 +73,10 @@ func applyGinMode(v *viper.Viper, logger zerolog.Logger) { bootstrap.ApplyGinMod
 
 func buildRouter(authSvc *auth.Service, v *viper.Viper, logger zerolog.Logger) *gin.Engine {
 	router := bootstrap.BuildRouter(authSvc, v, logger)
+	// ADR-054 D5：追踪最先挂——被角色闸 403 的请求也要有 span，
+	// 否则「谁被拒了、拒在哪一跳」在追踪里完全不可见。
+	// 必须在 registerRoutes 之前 Use（gin 注册路由时快照 handler 链）。
+	router.Use(kitotel.GinMiddleware("analysis-service"))
 	// REV-17：变更端点按「端点 × 最低角色」明文表执法（route_policy.go）。
 	// 必须在 registerRoutes 之前挂：gin 在**注册路由时**就把当时的 handler
 	// 链快照进路由节点，注册之后再 Use 不会生效。
@@ -100,6 +106,26 @@ var rateLimitExemptPaths = bootstrap.RateLimitExemptPaths
 func isRateLimitExempt(path string) bool { return bootstrap.IsRateLimitExempt(path) }
 
 func initLogger() zerolog.Logger { return bootstrap.InitLogger() }
+
+// initTracing 按标准 OTEL_* 环境变量启动追踪（ADR-054 D5）：
+// OTEL_EXPORTER_OTLP_ENDPOINT 缺省时 kit 返回 no-op，但一定装 propagator——
+// 「本地没 Tempo」是常态，不能因此拒绝启动，也不能让 traceparent 在这一跳断。
+func initTracing() (func(context.Context) error, error) {
+	return kitotel.Init(context.Background(), kitotel.ConfigFromEnv("analysis-service"))
+}
+
+// withTracing 在既有出站 transport 外套一层 span + traceparent 注入。
+// 内层仍是 observability.HTTPTransport（X-Request-ID 传播与
+// http_client_requests_total），两层职责不合并：追踪与指标各自可关。
+func withTracing(base *http.Client) *http.Client {
+	if base == nil {
+		return nil
+	}
+	return &http.Client{
+		Timeout:   base.Timeout,
+		Transport: kitotel.Transport{Base: base.Transport},
+	}
+}
 
 // ─── analysis 独有 builder（不随 AI 拆仓迁移）─────────────────────────
 

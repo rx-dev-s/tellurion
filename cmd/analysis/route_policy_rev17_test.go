@@ -379,10 +379,11 @@ func TestRoutePolicy_ProductionRouterMountsPolicy(t *testing.T) {
 	base := bootstrap.BuildRouter(svc, v, logger)
 	withPolicy := buildRouter(svc, v, logger)
 
-	// 两个全局 handler：authz.Middleware（REV-17 端点 × 角色）+
+	// 三个全局 handler：otel.GinMiddleware（ADR-054 D5 追踪，必须最先）+
+	// authz.Middleware（REV-17 端点 × 角色）+
 	// capabilityMiddleware（I-V02.P1 分析面能力闸）。少任何一个，对应的
 	// 那条闸在线上就根本不存在；多出来一个则说明有人在本函数外偷偷挂链。
-	assert.Equal(t, len(base.Handlers)+2, len(withPolicy.Handlers),
-		"buildRouter 必须比 bootstrap.BuildRouter 恰好多挂两个全局 handler："+
-			"authz.Middleware（端点 × 角色）与 capabilityMiddleware（分析面能力闸）")
+	assert.Equal(t, len(base.Handlers)+3, len(withPolicy.Handlers),
+		"buildRouter 必须比 bootstrap.BuildRouter 恰好多挂三个全局 handler："+
+			"otel.GinMiddleware（追踪）、authz.Middleware（端点 × 角色）与 capabilityMiddleware（分析面能力闸）")
 }
