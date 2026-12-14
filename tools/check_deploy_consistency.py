@@ -1034,7 +1034,7 @@ def check_engine_version_stamp_wiring(errors: list[str]) -> None:
     """CORE-V2-P1A-ENGINE-VERSION-STAMP：注入键必须处处同一份。
 
     为什么需要静态守护：`-X tellurion/pkg/backtest.versionOverride=<commit>` 是
-    一条**字符串**约定，散在 Makefile / CI / 两个 Dockerfile 里；任何一处写错
+    一条**字符串**约定，散在 tools/ci/testrun / CI / 两个 Dockerfile 里；任何一处写错
     包路径、少一个字符、或退回短 SHA，都不会让编译失败 —— 只会让运行时退回
     devel，而「留痕能写」看起来一切正常。这里把「四处必须同键 + 必须是完整
     commit」钉成一处。
@@ -1044,7 +1044,7 @@ def check_engine_version_stamp_wiring(errors: list[str]) -> None:
     """
     key = "tellurion/pkg/backtest.versionOverride"
     targets = [
-        ROOT / "Makefile",
+        ROOT / "tools" / "ci" / "testrun" / "main.go",
         ROOT / ".github" / "workflows" / "ci.yml",
         ROOT / "cmd" / "analysis" / "Dockerfile",
         ROOT / "Dockerfile.service",
@@ -1390,7 +1390,7 @@ def main() -> int:
           "`go build ./cmd/xxx` 目标目录存在（CORE-CI-IMAGE-GATE 静态半边；"
           "动态半边 = CI image-build job 真跑 docker build）")
     print("✓ engine_version 注入键（tellurion/pkg/backtest.versionOverride）在 "
-          "Makefile / ci.yml / 两个 Dockerfile 里是同一份，且 Makefile 传完整 SHA"
+          "tools/ci/testrun / ci.yml / 两个 Dockerfile 里是同一份，且 Makefile 传完整 SHA"
           "（CORE-V2-P1A-ENGINE-VERSION-STAMP 静态半边）")
     return 0
 
