@@ -504,102 +504,90 @@ func transitionPersistence(transitions [][]float64, state int) (float64, float64
 // 拼接行情；把拼接序列直接喂给 HMM 会让状态边界落在 symbol 拼接处。这里按日期
 // 横截面聚合，两个维度都是一次性可判、只用历史值的量：
 //
-//  1. 截面等权对数收益：当日所有有前后收盘价的标的的 `feature.LogReturns` 均值；
+//  1. 截面等权对数收益：当日所有有前后收盘价的标的的对数收益均值；
 //  2. 已实现波动：该均值序列最近 `regimeRealizedVolWindow` 天的总体标准差。
 //
-// 缺失口径：任一维算不出来（当日只有一个观测 / 价格非正）就不产出那一天 ——
+// 缺失口径：任一维算不出来（当日价格非正 / 不足一个波动窗）就不产出那一天 ——
 // 跳过而不是补 0；补齐会把「停牌/缺数据」变成「零收益的平静日」。
 //
 // 因果性：`day t` 的收益只用 `t-1, t`，波动只用 `t-4..t`。因此 CALLER 可以传
 // 整段（含 asOf 之后）的行情，`RegimeFilter.Estimate` 仍会按 asOf 截断；
 // 两层都不看未来。设计表 I-V08.P1 里更宽的 Feature 集合（换手 / 宽度 / 流动性 /
 // 价差）未交付，本函数只做 OHLCV 就能算的前两维。
+//
+// 分配纪律：日循环每天都会调它（`AssessRegime` 的一部分），所以不建 per-symbol
+// map / per-date slice —— 一次拷贝 + 两次排序 + 三段线性扫描就够。wasm 分片的
+// 单次调用预算是 5ms 墙（`pkg/sandbox/wasm`），日循环里的额外分配会以 GC 的
+// 形式挤到别人的预算里（见 `qt25_symbol_scope_test.go` 的实测教训）。
 func RegimeObservationsFromBars(ohlcv []domain.OHLCV) []RegimeObservation {
 	if len(ohlcv) == 0 {
 		return nil
 	}
 
-	type series struct {
-		dates  []time.Time
-		closes []float64
-	}
-	bySymbol := make(map[string]*series, 8)
-	for _, bar := range ohlcv {
-		s, ok := bySymbol[bar.Symbol]
-		if !ok {
-			s = &series{}
-			bySymbol[bar.Symbol] = s
+	bars := make([]domain.OHLCV, len(ohlcv))
+	copy(bars, ohlcv)
+	// 按 (标的, 日期) 排：同一标的的收益必须取相邻两根 bar，截面均值又要求
+	// 标的顺序确定（浮点求和末位会变）。
+	sort.SliceStable(bars, func(i, j int) bool {
+		if bars[i].Symbol != bars[j].Symbol {
+			return bars[i].Symbol < bars[j].Symbol
 		}
-		s.dates = append(s.dates, bar.Date)
-		s.closes = append(s.closes, bar.Close)
-	}
+		return bars[i].Date.Before(bars[j].Date)
+	})
 
-	symbols := make([]string, 0, len(bySymbol))
-	for symbol := range bySymbol {
-		symbols = append(symbols, symbol)
+	type datedReturn struct {
+		at  time.Time
+		ret float64
 	}
-	// 顺序必须确定：截面均值是浮点求和，标的顺序一变、末位就可能不同。
-	sort.Strings(symbols)
-
-	returnsByDate := make(map[time.Time][]float64, len(ohlcv))
-	for _, symbol := range symbols {
-		s := bySymbol[symbol]
-		order := make([]int, len(s.dates))
-		for i := range order {
-			order[i] = i
+	returns := make([]datedReturn, 0, len(bars))
+	for i := 1; i < len(bars); i++ {
+		if bars[i].Symbol != bars[i-1].Symbol {
+			continue // 标的边界：前一根不是同一序列的前值
 		}
-		sort.SliceStable(order, func(i, j int) bool { return s.dates[order[i]].Before(s.dates[order[j]]) })
-
-		prices := make([]float64, len(order))
-		dates := make([]time.Time, len(order))
-		for i, idx := range order {
-			prices[i] = s.closes[idx]
-			dates[i] = s.dates[idx]
+		prev, current := bars[i-1].Close, bars[i].Close
+		// 对数收益就地算，不走 `pkg/feature.LogReturns`：pkg/risk 是执行面
+		// （I-V02.P4 / E-V02-3），import 研究面的 `pkg/feature` 是禁区。
+		if !(prev > 0) || !(current > 0) {
+			continue
 		}
-		for i := 1; i < len(prices); i++ {
-			// 对数收益就地算，不走 `pkg/feature.LogReturns`：pkg/risk 是执行面
-			// （I-V02.P4 / E-V02-3），import 研究面的 `pkg/feature` 是禁区。
-			// 这里只有一次 `ln(c_t / c_{t-1})`，非正价格与零分母一律跳过。
-			if !(prices[i] > 0) || !(prices[i-1] > 0) {
-				continue
-			}
-			ret := math.Log(prices[i] / prices[i-1])
-			if math.IsNaN(ret) || math.IsInf(ret, 0) {
-				continue
-			}
-			returnsByDate[dates[i]] = append(returnsByDate[dates[i]], ret)
+		ret := math.Log(current / prev)
+		if math.IsNaN(ret) || math.IsInf(ret, 0) {
+			continue
 		}
+		returns = append(returns, datedReturn{at: bars[i].Date, ret: ret})
 	}
-
-	dates := make([]time.Time, 0, len(returnsByDate))
-	for date := range returnsByDate {
-		dates = append(dates, date)
+	if len(returns) == 0 {
+		return nil
 	}
-	sort.Slice(dates, func(i, j int) bool { return dates[i].Before(dates[j]) })
+	sort.SliceStable(returns, func(i, j int) bool { return returns[i].at.Before(returns[j].at) })
 
-	marketReturns := make([]float64, len(dates))
-	for i, date := range dates {
-		values := returnsByDate[date]
+	// 同一天的一批收益合成一个截面均值；日期升序，截面内保持标的顺序。
+	marketDates := make([]time.Time, 0, len(returns))
+	marketReturns := make([]float64, 0, len(returns))
+	for i := 0; i < len(returns); {
+		j := i
 		sum := 0.0
-		for _, value := range values {
-			sum += value
+		for j < len(returns) && returns[j].at.Equal(returns[i].at) {
+			sum += returns[j].ret
+			j++
 		}
-		marketReturns[i] = sum / float64(len(values))
+		marketDates = append(marketDates, returns[i].at)
+		marketReturns = append(marketReturns, sum/float64(j-i))
+		i = j
 	}
 
-	observations := make([]RegimeObservation, 0, len(dates))
-	for i, date := range dates {
+	observations := make([]RegimeObservation, 0, len(marketReturns))
+	for i := range marketReturns {
 		if i < regimeRealizedVolWindow-1 {
 			// 波动维还没有足够样本：整条观测先不产出（不补 0）。
 			continue
 		}
-		window := marketReturns[i-regimeRealizedVolWindow+1 : i+1]
-		vol := populationStdDev(window)
+		vol := populationStdDev(marketReturns[i-regimeRealizedVolWindow+1 : i+1])
 		if math.IsNaN(vol) || math.IsInf(vol, 0) {
 			continue
 		}
 		observations = append(observations, RegimeObservation{
-			At:     date,
+			At:     marketDates[i],
 			Values: []float64{marketReturns[i], vol},
 		})
 	}
