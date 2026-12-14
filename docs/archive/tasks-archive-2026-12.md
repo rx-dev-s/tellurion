@@ -69,3 +69,46 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 
 四条孤立门禁与 agent 表达式对拍按裁决**标注、不接线**，重开条件登记在活跃台账
 `../TASKS.md` §一 的 `CORE-V2-GATES-UNWIRED`，不在本归档重复。
+
+---
+
+## 三十一、DD-10 下游两项收口（2026-12-15，`TASKS-SWEEP`）
+
+> 来源：`../TASKS.md` §六。两项均归属外仓，core 未改其一行；收口判据回指各归属仓自己的台账 / 用例。
+> 活跃层现只留一行指针（`../TASKS.md` §六）。
+
+### 31.1 X-ANALYTICS-REGIME-ROUTE-MISSING-KEY · regime 标签缺键会 panic（归属 tellurion-analytics）✅ 2026-12-01
+
+**原文（逐字）**
+
+> 档 5（v2 门禁）· 来源：DD-10 下游核查 · 归属：**tellurion-analytics**（本仓未改该仓一行）
+
+- **① 现象（读码取证）**：`internal/analysis/regime_study.go` 的 OOS 路由按 `Definition.Labels` 选参数包（`selected[...]` → `in.PackReturns[...]` → `pack[t]`）。DD-10 之前 regime 恒为单值 `sideways`，切片定义的标签集几乎必然覆盖；现在出现 bull/bear，若某个 OOS 标签不在切片定义的 `Labels` 里（或定义未登记该标签），选中值为空串、`PackReturns[""]` 为 nil，随后 `nil[t]` **越界 panic**，而不是回落到基线参数包或报错。
+- **③ 要求**：缺键必须显式失败或回落基线（并记账），不得 panic；补「标签不在定义内」的用例。
+- **④ 约束**：本仓不修改 analytics 代码；修复与用例归 analytics 仓。
+- **重开条件**：analytics 仓立单修复。
+
+**收口证据（2026-12-15 核对）**
+
+- analytics 仓已于 2026-12-01 在 `ANALYTICS-V2-W4-REGIME-STUDY` 的缺陷修复里收口（该仓台账记为 commit `ff0846b`；本环境克隆为该仓 PR #2 `fix/analytics-regime-missing-key`，合并提交 `dd83686`）：入口校验与 OOS 路由取键都显式失败并点名缺失标签与可选集合，**不回退默认包**。
+- 用例在 `internal/analysis/regime_labels_test.go`：`TestRegimeStudyUnknownLabelFails` / `TestRegimeOOSRoutingGuard` / 正控 `TestRegimeStudyThreeRegimes`。2026-12-15 在本环境实跑
+  `go test ./internal/analysis -run 'TestRegimeStudyUnknownLabelFails|TestRegimeOOSRoutingGuard|TestRegimeStudyThreeRegimes' -count=1 -v` → 3 条全 PASS。
+- 重开条件（「analytics 仓立单修复」）已满足，本 ID 关闭。
+
+### 31.2 X-AGENT-REGIME-SAMPLE-STALE · regime 工具样例口径过期（归属 tellurion-agent）✅ 2026-12-15
+
+**原文（逐字）**
+
+> 档 5（v2 门禁）· 来源：DD-10 下游核查 · 归属：**tellurion-agent**（本仓未改该仓一行）
+
+- **① 现象（读码取证）**：`market_regime_tool_test.go` 的样例登记了 `=> trend=sideways` 的旧口径，工具描述/示例仍隐含「regime 只会是 sideways」。mock 夹具不会因此变红，但文档与样例会把旧口径继续教给 agent。
+- **② 要求**：样例与工具描述按三值更新，并补一条 bull/bear 的样例。
+- **③ 约束**：归属 agent 仓。
+- **重开条件**：agent 仓立单更新样例。
+
+**收口证据（2026-12-15 核对）**
+
+- `tellurion-agent:docs/TASKS.md` 的 `completed-2026-12-15` 记录本条 ✅：`pkg/ai/tools/builtin/market_regime_tool_test.go` 的样例登记表按 `valid` / `stale` / `undecidable` 三态从字段推导（trend 不在 bull/bear/sideways、缺 `as_of` 或缺区间 ⇒ `undecidable`，不替服务端补结论；`as_of` 早于 DD-10 斜率修正落地日 2026-12-01 ⇒ `stale`），`validRegimeGolden` 只放行 `valid`；旧口径 `sideways` 样例降为证据；补 bull/bear/sideways 三条现行口径逐字段透传样例。
+- 工具 `Description` 与 `OutputSchema.trend` 明说三值均可达、不得假设固定 `sideways`，并删掉「本地做均线判定」的旧表述；`docs/hermes/tools-quant-backtest.yaml` 同步。
+- 本环境读码核对：`market_regime_tool_test.go` 现有 `knownRegimeTrends = {"bull","bear","sideways"}`、`legacy-sideways-pre-dd10` 仅作 stale 证据、`current-sideways` 为 valid；`market_regime_tool.go` 的 `Description` / `OutputSchema.trend` 已是三值表述。
+- 重开条件（「agent 仓立单更新样例」）已满足，本 ID 关闭。
