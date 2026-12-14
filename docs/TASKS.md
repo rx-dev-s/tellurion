@@ -1593,12 +1593,13 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
   - `fix(risk)` kit 版本兜底常量 `regimeKitVersionFallback` `v0.7.0→v0.9.0`（`TestRegimeFilter` 读 go.mod 交叉校验，kit 升 pin 后回退路径即红）——已修 `cf695d6`。
   - `ci` 的 `TEST_DATABASE_DSN` / `POSTGRES_DB` / 对齐 fixture `psql -d` 全改 `tellurion_test`（`pkg/testenv` 的 fail-loud 守卫要求库名含 `_test`，原 CI 指向 `tellurion`，全部库侧用例被拒）——已修 `317e1a3`。
   - `docs(tasks)` 去掉 TASKS.md 头部 UTF-8 BOM（`check_doc_links.py` 因 BOM 认不出 frontmatter）——已修 `ffb52d0`，本地 checker 三条全绿。
-  - **剩**：`Dual-run alignment gate`（bh 策略；NT 侧 win_rate 0.74 vs Go 0.97、trades 216 vs 265）——量级指向 NT sidecar 模型差异，与 Go 补丁版本无关，另立单核查 sidecar。
+  - **实测进展（run `49285785330`）**：`Build & Test` 已**转绿**（kit 版本常量 + `TEST_DATABASE_DSN` 改 `tellurion_test` 两处生效，全部库侧用例 + 覆盖率门通过）；`agent-compat` / `NT sidecar tests` / `Docker image build` 绿。`ci` 的 DB 改名有个 follow-up（`dba51b7`）：首版整份 replace 误伤 align-gate（dualrun 无 DSN、默认连 `tellurion`），已改回——单元 Test 用 `tellurion_test`，align-gate 保持 `tellurion`。
+  - **剩 2 项**：① `Dual-run alignment gate`（bh；NT 侧 win_rate 0.74 vs Go 0.97、trades 216 vs 265）——NT sidecar 模型差异，非 Go 补丁所致，另立单核查 sidecar；② `Doc link check` 里的 `check_deploy_consistency.py` 报「Makefile 缺少 `-X tellurion/pkg/backtest.versionOverride=...`」——**检查器与重构脱节**：该 `-X` 注入实际已移入 `tools/ci/testrun/main.go:189`（Makefile 的 `test` 目标委托 testrun，`build-analysis` 经 `BUILD_COMMIT`→Dockerfile 注入），但检查器 targets 仍写 `Makefile`。属既有护栏口径滞后，需在**独立 worktree 做破坏验证**后把 target 从 `Makefile` 换成 `tools/ci/testrun/main.go`，另立单。
 - **broker（已修）**：`Staticcheck` 曾报 `internal/repoguard/cleanup_scope_test.go:31 field reason is unused (U1000)`；broker 豁免表为空、`reason` 无人读，删字段即消警（`cbf4cd0`），守卫逻辑不变。
 - **analytics（已修）**：`Staticcheck` 曾报 `internal/analysis/labelspec.go:59 var coreVersionedRefPattern` 与 `internal/analysis/stress/garch_test.go:34 func garchTruth.params` 两个 U1000；均无引用（校验实际用 `versionedRefPattern`），删死代码即消警（`ecaaf9a`）。
 - **agent**：`Test(-race)` 的 `TestAdoptionLedger_EndToEnd`（断言「快照含 holdout 与 pending 行」）+ `Cross-repo guards` 的 `tools/core_snapshot -core ./core -check` 快照新鲜度检查。未修。
 - **orchestration**：`Test` 的 `TestPromotionReviewEndpoint`（既有登记 `ORCH-TEST-PROMOTION-REVIEW-RED`）连带把覆盖率门拉红。未修。
-- **重开条件**：broker/analytics 已删未用符号（CI 待重跑确认转绿）；**agent** 修 `TestAdoptionLedger_EndToEnd` 与 core→agent 快照；**orchestration** 修 promotion review 端点；**core 对齐门**待 NT sidecar 侧复核后再判。三者各自认领。
+- **重开条件**：broker/analytics 已删未用符号且 CI 实测转绿（`cbf4cd0` / `ecaaf9a`）；**core** 剩 align-gate（NT sidecar 核查）与 docs 的 Makefile/checker 滞后（独立 worktree 改 target 后破坏验证）；**agent** 修 `TestAdoptionLedger_EndToEnd` 与 core→agent 快照；**orchestration** 修 promotion review 端点。
 
 ## 五、W5 起栈追加验收（2026-11-12）
 
