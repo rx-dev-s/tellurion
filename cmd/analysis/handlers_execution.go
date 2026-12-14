@@ -17,7 +17,9 @@ import (
 	"github.com/rs/zerolog"
 	cdom "github.com/ruoxizhnya/tellurion-contracts/domain"
 	apperrors "github.com/ruoxizhnya/tellurion-kit/errors"
+	"go.opentelemetry.io/otel/attribute"
 	"tellurion/pkg/auth"
+	"tellurion/pkg/observability"
 	"tellurion/pkg/persistence"
 	"tellurion/pkg/risk"
 	"tellurion/pkg/trading"
@@ -457,6 +459,17 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
+	// ADR-054 D5：下单链路业务 span。身份四要素 + 决策号是审计对账的最小集；
+	// 风险闸拒绝与报送失败都记成 Error，Tempo 里能直接看出「卡在哪一道」。
+	ctx, span := observability.StartSpan(ctx, "execution.order.submit",
+		attribute.String("order.symbol", req.Symbol),
+		attribute.String("order.side", string(req.Direction)),
+		attribute.String("order.type", string(req.OrderType)),
+		attribute.Float64("order.quantity", req.Quantity),
+		attribute.String("order.decision_id", req.DecisionID),
+	)
+	var spanErr error
+	defer func() { observability.EndSpan(span, spanErr) }()
 	if id := strings.TrimSpace(req.ClientOrderID); id != "" {
 		// F9：幂等键随 context 一路传到 brokerhttp 的 client_order_id；
 		// 重试同一键 ⇒ 网关幂等重放，不产生第二笔。
@@ -467,6 +480,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	// 三条出口都要分清：未装配（503，不静默放行）、裁决失败（503，闸门故障）、
 	// 裁决拒绝（422 + code=risk_rejected，专用错误码而不是模糊 400）。
 	if h.riskGate == nil {
+		spanErr = fmt.Errorf("pre-trade risk gate not configured")
 		httpserver.Fail(c, http.StatusServiceUnavailable,
 			"pre-trade risk gate not configured — refusing to submit an unchecked order")
 		return
@@ -482,6 +496,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	}
 	verdict, riskErr := h.riskGate.CheckOrder(ctx, intent)
 	if riskErr != nil {
+		spanErr = riskErr
 		h.logger.Error().Err(riskErr).Str("symbol", req.Symbol).
 			Msg("pre-trade risk check failed — order NOT submitted")
 		httpserver.FailCause(c, http.StatusServiceUnavailable, "pre-trade risk check failed", riskErr)
@@ -489,6 +504,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	}
 	if !verdict.Allowed {
 		rejection := risk.NewRejectionError(verdict.Reason)
+		spanErr = rejection
 		h.logger.Warn().
 			Str("symbol", req.Symbol).
 			Str("rule", rejection.Rule).
@@ -512,6 +528,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	// 明确的坏单；整链结论随响应返回，供审计与前端展示「哪几道评估了」。
 	chainReport, chainVerdict, chainErr := h.evaluateOrderChain(ctx, req)
 	if chainErr != nil {
+		spanErr = chainErr
 		h.logger.Error().Err(chainErr).Str("symbol", req.Symbol).
 			Msg("order gate chain failed to evaluate — order NOT submitted")
 		httpserver.FailCause(c, http.StatusServiceUnavailable, "order gate chain unavailable", chainErr)
@@ -519,6 +536,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	}
 	if !chainVerdict.Allowed {
 		rejection := risk.NewRejectionError(chainVerdict.Reason)
+		spanErr = rejection
 		h.logger.Warn().Str("symbol", req.Symbol).
 			Str("gate", chainVerdict.Gate).
 			Str("decision_id", chainVerdict.DecisionID).
@@ -537,6 +555,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 
 	result, err := h.trader.SubmitOrder(ctx, req.Symbol, req.Direction, req.OrderType, req.Quantity, req.Price)
 	if err != nil {
+		spanErr = err
 		// 错误分类（AUD-58 口径的延伸）：broker 不可达 / 超时 / 5xx 是
 		// **上游不可用**，必须回 503/504；把它拍成 400「rejected」等于
 		// 告诉调用方"你的参数不对"，而真正的问题是通道挂了。
@@ -601,6 +620,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 		Source:        persistence.OrderLedgerSourceManual,
 	})
 
+	span.SetAttributes(attribute.String("order.id", result.OrderID), attribute.String("order.status", result.Status))
 	c.JSON(http.StatusCreated, createOrderResponse{OrderResult: result, RiskChain: chainReport})
 }
 

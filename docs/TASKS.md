@@ -1565,7 +1565,8 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 收口 P1/P3 主体（P1 两个 infra
     | orchestration | `orchestration-service` | `cmd/orchestrationservice` 的 `newMux` | — | 同上 |
     | analytics | `analytics-service` | `cmd/analyticsservice` 的 `newMux` | — | 同上 |
   - **判据形态的坑（已避开）**：broker 第一版测试自己包了 `otel.Handler(...)` 再喂 `newRouter`，改成「从 `newHandler` 里摘掉追踪」时不红 —— 测的是测试自己的包装，不是生产链路。改成 `newHandler(mock, writeToken)` 作为唯一装配入口后，破坏验证才真红。
-  - **观察点**：`/healthz` 之外的业务 span（回测链路、下单链路）尚未单独命名；面板画出来之前不预先埋大量自定义 span，避免先造一份没人验证的名字表。
+  - **业务 span（core 先行）**：`backtest.run`（属性：策略 / 内核 / 标的数 / 区间；成功补 `run_id`+`status`，失败置 Error）与 `execution.order.submit`（属性：symbol / side / type / quantity / decision_id；风控或整链拒绝、报送失败均置 Error，成功补 `order.id`+`order.status`）。入口统一在 `pkg/observability/trace.go`（`StartSpan` / `EndSpan`），业务代码不直接依赖 otel API。判据 `cmd/analysis/tracing_business_span_test.go`（真 provider + 内存 exporter，断言属性与状态，不是「能编过就算」）。
+  - **观察点**：异步 worker（`cmd/worker`）的回测执行尚未埋业务 span（worker 是独立进程，span 需从编排任务携带 traceparent，另立单）；面板画出来之前不预先埋大量自定义 span，避免先造一份没人验证的名字表。
   - **未接**：`tellurion-ui`（Vue；浏览器侧 traceparent 另立单）、`contracts` / `kit`（库，不是服务）、`docs` / `devkit`（无 HTTP 服务）。
 - **P4 🔶 部分落地**：`create_env` / `destroy_env`（同 PG 一库一 database + TTL + reaper）与 `run_smoke` 已在 `f07830d` 内；`k8s-gitops` 追加 `platform/probes.yaml`（analysis `/api/health`、data `/health`、ai `/healthz` 三条黑盒探针，走集群内 Service 以区分「服务挂」与「入口挂」），已推分支 `09485c6`（同一观测栈 PR）。
   同分支 `fb3b0c9` 补上「指标有人抓」这一段：`platform/servicemonitor-analysis.yaml`（抓 `analysis-service-svc:8085/metrics`，只选带 `metrics.tellurion.dev/scrape=true` 的 Service —— 同名别名 Service 也匹配 `app=analysis-service`，两个都抓会让同一批指标出现两套 instance 序列）+ Grafana 数据源 Loki(:3100)/Tempo(:3200) 固定 uid 与 `tracesToLogsV2`。`/metrics` 在 core `pkg/auth` 的 publicPaths 里，不需要 token。

@@ -16,10 +16,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/ruoxizhnya/tellurion-contracts/engine"
+	"go.opentelemetry.io/otel/attribute"
 	"tellurion/cmd/analysis/wiring"
 	"tellurion/internal/orchestrationworker"
 	"tellurion/pkg/backtest"
 	"tellurion/pkg/backtest/reporting"
+	"tellurion/pkg/observability"
 	"tellurion/pkg/persistence"
 )
 
@@ -540,6 +542,17 @@ func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineR
 				idemStore.run(c, idemKey, backtestModeSync, caliber, func() *idempotencyOutcome {
 					ctx, cancel := context.WithTimeout(baseCtx, syncBacktestRunBudget)
 					defer cancel()
+					// ADR-054 D5：回测业务 span —— 只放对账要用的身份，不放价格序列。
+					// 失败时由 EndSpan 记异常并把 span 状态置 Error（与 4xx/5xx 同源）。
+					ctx, span := observability.StartSpan(ctx, "backtest.run",
+						attribute.String("backtest.strategy", req.Strategy),
+						attribute.String("backtest.kernel", req.EffectiveKernel()),
+						attribute.Int("backtest.stock_pool_size", len(req.StockPool)),
+						attribute.String("backtest.start_date", req.StartDate),
+						attribute.String("backtest.end_date", req.EndDate),
+					)
+					var spanErr error
+					defer func() { observability.EndSpan(span, spanErr) }()
 					var result *backtest.BacktestResponse
 					if identityRunner != nil {
 						result, err = identityRunner.RunBacktestWithIdentity(ctx, req, runIdentity)
@@ -547,6 +560,7 @@ func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineR
 						result, err = runner.RunBacktest(ctx, req)
 					}
 					if err != nil {
+						spanErr = err
 						// 引擎返回的是**带类别**的错误（pkg/errors），别把它拍平成 500 ——
 						// 见 httpserver.StatusForAppError 的注释（AUD-60）。
 						// 4xx 走 Error：把原因原样给用户（那本来就是给他看的）；
@@ -559,6 +573,8 @@ func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineR
 						}
 						return nil
 					}
+					span.SetAttributes(attribute.String("backtest.run_id", result.ID),
+						attribute.String("backtest.status", result.Status))
 					if saveErr := jobService.SaveSyncResult(c.Request.Context(), result); saveErr != nil {
 						logger.Warn().Err(saveErr).Str("backtest_id", result.ID).Msg("Failed to persist backtest result to DB")
 					}
