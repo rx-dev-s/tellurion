@@ -38,7 +38,7 @@ const regimeKitModule = "github.com/ruoxizhnya/tellurion-kit"
 //
 // 兜底会漂移（kit 升级忘了改它），所以 `TestRegimeFilter` 会读 go.mod 交叉
 // 校验：版本漂移变成一条红测，而不是一条假的 provenance。
-const regimeKitVersionFallback = "v0.7.0"
+const regimeKitVersionFallback = "v0.9.0"
 
 // regimeMethod 是本次估计所用方法的固定标识（口径一改必须换标识）。
 const regimeMethod = "gaussian-hmm/baum-welch+bic"
