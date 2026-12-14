@@ -1549,6 +1549,7 @@ verified-by: 2026-12-14 `X-QA-AGENTIC-OPS` 登记 P0/P1 进展（P0 devkit 技�
   - **与 ③ 的偏差（已写进 PR 说明）**：① `postgres_exporter` 落 `qa` 而非 `observability`（DSN 只来自 `qa-app-secrets`，跨 namespace 不能引用 Secret，复制即第二份密钥真相）；② Tempo 用上游已 deprecated 的 `grafana/tempo` 单二进制并锁 1.24.x（`tempo-distributed` 在 8C/15Gi 上放不下，迁移条件写在文件头）；③ Alertmanager 只留 null receiver（飞书中继形态未裁决，见 ADR-054 §6 第 2 条）；④ 本批不放 Probe / ServiceMonitor（CRD 由同组 chart 安装，放太早会让 `qa-apps` 因缺 CRD 同步失败）。
   - **合并前必须做**：先合 TF（建 namespace）→ 再合 gitops（否则 `qa-platform` 首次同步因 namespace 缺失失败）→ 宿主上一次性 `kubectl apply -f argocd/repos.yaml -f argocd/qa-platform.yaml`；并确认 local-path 剩余 ≥15Gi（新增 PVC 合计）。
 - **P2 落仓裁决（代裁，施工时可迁移）**：`qa-ops` 网关落 `tellurion-devkit/cmd/qa-ops`。理由：它只服务 devkit 的作业指导与 V3 探针，且业务仓禁止承担「工具面」；若日后要独立发版或多人共用，再迁新仓（网关只暴露 HTTP，迁移成本低）。
+- **P2 🔶 代码已落、未部署**（devkit `f07830d`）：8 个白名单动词、启动期硬校验（回环 / token ≥32B / 副本 ≤3 / TTL ≤24h）、请求期拒绝码（命名空间 / env 禁词 / 镜像 registry / smoke 域名 / TTL）、审计 fail-closed（`ops.audit` required + Loki best-effort）、失败回退、TTL reaper；验证 = `go build`/`go vet`/`gofmt` 全绿 + 15 条单测 + 3 条破坏验证（`%TEMP%` 副本改坏必红、还原复绿）。**未验证**：连真集群实跑（kubectl/gh/terraform/PG 凭证都在宿主）。依赖变化：devkit 新增 `pgx/v5 v5.11.0`（审计与临时库直连 QA PG）。
 
 ## 五、W5 起栈追加验收（2026-11-12）
 
