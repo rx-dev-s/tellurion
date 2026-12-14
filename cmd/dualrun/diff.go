@@ -109,9 +109,9 @@ func cnt(name string, goV, ntV float64) metricRow {
 //   - 同键两侧都存在时 matched 按 **min(go, nt)** 计，多出的一侧进
 //     go_only / nt_only —— 此前按 Go 侧条数计 matched，且 NT 侧多出的重复
 //     被整条丢弃（对称缺口）；
-//   - 同键配对里费用（佣金+过户费+印花税，到分）矛盾时产出 `mismatch` 行
-//     —— 此前费用只进 Detail，门禁消费的 `Kind=="mismatch"` 在生产侧永远
-//     不产出，「佣金/印花税漂移仍判 matched」；
+//   - 同键配对里费用（佣金+过户费+印花税）超出「价源精度可解释范围」时产出
+//     `mismatch` 行 —— 此前费用只进 Detail，门禁消费的 `Kind=="mismatch"`
+//     在生产侧永远不产出，「佣金/印花税漂移仍判 matched」；
 //   - 同键重复的条数写进 Detail（count=N），报告能看出是几笔。
 //
 // mismatch 行仍计入 MatchedTrades：配对的两笔在两侧都真实存在，成交笔数
@@ -172,7 +172,7 @@ func (r *Report) reconcileTrades(goTrades, ntTrades []domain.Trade) {
 			var goFee, ntFee float64
 			for i := 0; i < matched; i++ {
 				gf, nf := tradeFee(g[i]), tradeFee(n[i])
-				if math.Abs(gf-nf) > tradeFeeTolerance {
+				if math.Abs(gf-nf) > feeTolerance(g[i]) {
 					feeClash = true
 					goFee, ntFee = gf, nf
 					break
@@ -200,8 +200,31 @@ func (r *Report) reconcileTrades(goTrades, ntTrades []domain.Trade) {
 	}
 }
 
-// tradeFeeTolerance 是费用比较的到分精度（半分钱）。
-const tradeFeeTolerance = 0.005
+// feeTolerance 返回一对同键成交在**已知口径差异**下允许的费用绝对差。
+//
+// 同键只保证「价格舍到分后相同」（mk），两侧实际成交价仍可相差最多半个
+// tick（0.005 元/股）：Go 消费 PG 的 4 位小数前复权价，NT catalog 是 0.01
+// 的 Decimal（归因①）。费用对成交价线性，这笔价差会按有效费率放大到费用
+// 端（大额单可达几分钱）；NT 侧费用还以 Money（分）回报，另有最多半分钱
+// 的量化误差。两者都不是费用口径差异，若只给固定半分钱公差，价源精度会
+// 伪装成机制性 mismatch（2026-12-15 CI 实测：go=201.33 vs nt=201.29、
+// go=5.66 vs nt=5.67）。
+//
+// 有效费率取 Go 侧「费用合计 / 成交额」：含最低佣金时它是上界（公差更宽而
+// 非更紧），且不必在本文件复制费率表——费率单一真相在 fees 包。
+func feeTolerance(t domain.Trade) float64 {
+	const (
+		priceHalfTick = 0.005 // 价格舍到分：同键两侧实际价差上界
+		moneyQuantum  = 0.005 // NT Money（分）量化误差上界
+		floatSlack    = 1e-9  // 避免恰好落在上界时被浮点误差判成超差
+	)
+	value := t.Quantity * t.Price
+	if value <= 0 {
+		return moneyQuantum + floatSlack
+	}
+	effRate := tradeFee(t) / value
+	return moneyQuantum + t.Quantity*priceHalfTick*effRate + floatSlack
+}
 
 // tradeFee 是成交的显性费用合计（NT fee model 返回全项 total，Go 侧按分量
 // 相加；两侧口径一致才可比）。
