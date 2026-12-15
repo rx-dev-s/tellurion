@@ -5,7 +5,7 @@
 # 覆盖三条腿，与 CI 的 Build & Test job 同口径：
 #   1) gofmt -l .   —— 非空即红（只列出文件，修不修由人决定）
 #   2) go vet ./...
-#   3) SKIP_DB_TESTS=1 go test ./... -count=1   —— **无库烟测**（快速幂等，库腿不验）
+#   3) SKIP_DB_TESTS=1 go test ./... -count=1 -timeout 20m   —— **无库烟测**（快速幂等，库腿不验）
 #
 # 关于第 3 条：这里刻意不带 DSN，因此只作「无库烟测」，库腿（TEST_DATABASE_DSN）
 # 不验证。权威全量（含库腿 + 覆盖率门）请跑 `make test` 或 `go run ./tools/ci/testrun`
@@ -80,7 +80,7 @@ if [ "$code" -ne 0 ]; then
 fi
 
 echo "==> 无库烟测（库腿未验证；权威全量请跑 make test 或 go run ./tools/ci/testrun）"
-SKIP_DB_TESTS=1 go test ./... -count=1
+SKIP_DB_TESTS=1 go test ./... -count=1 -timeout 20m
 code=$?
 if [ "$code" -ne 0 ]; then
   echo "!! go test 失败（exit $code）"

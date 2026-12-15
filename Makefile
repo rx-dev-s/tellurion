@@ -111,6 +111,8 @@ test:
 	# 建一次性库 tellurion_test_<ts>、注入 TEST_DATABASE_DSN、跑全量 go test（含
 	# DB 腿）与覆盖率门，结束 DROP 临时库。与 CI 的 applymigrations + go test 同
 	# 一份口径；Windows 无 make 时直跑 `go run ./tools/ci/testrun`。
+	# CI-TEST-TIMEOUT（2026-12-15）：`-timeout 20m` 由 testrun 的 testTimeout 携带，
+	# 与 ci.yml 的 Test 步同口径（只抬超时，不改测试）。
 	go run ./tools/ci/testrun
 	@echo "✅ Tests completed"
 
@@ -136,7 +138,7 @@ check:
 #      需要 -ldflags "-X main.Commit=<sha>"）。
 # 需要 psql 与一台隔离栈。无 make 时等价手跑：
 #     psql "$E2E_DATABASE_DSN" -v ON_ERROR_STOP=1 -f tools/ci/reset_e2e_anchors.sql
-#     E2E_REQUIRE_STACK=1 E2E_EXPECT_COMMIT=$(git rev-parse HEAD) go test ./e2e/... -count=1
+#     E2E_REQUIRE_STACK=1 E2E_EXPECT_COMMIT=$(git rev-parse HEAD) go test ./e2e/... -count=1 -timeout 20m
 E2E_EXPECT_COMMIT ?= $(shell git rev-parse HEAD)
 e2e:
 	@if [ -z "$$E2E_DATABASE_DSN" ]; then \
@@ -144,7 +146,7 @@ e2e:
 		exit 1; \
 	fi
 	psql "$$E2E_DATABASE_DSN" -v ON_ERROR_STOP=1 -f tools/ci/reset_e2e_anchors.sql
-	E2E_REQUIRE_STACK=1 E2E_EXPECT_COMMIT=$(E2E_EXPECT_COMMIT) go test ./e2e/... -count=1
+	E2E_REQUIRE_STACK=1 E2E_EXPECT_COMMIT=$(E2E_EXPECT_COMMIT) go test ./e2e/... -count=1 -timeout 20m
 	@echo "✅ e2e completed"
 
 # QT-18：过渡期（S0~S3）agent 编译期依赖 core 源码，而 W0/W1 的改动全是 breaking

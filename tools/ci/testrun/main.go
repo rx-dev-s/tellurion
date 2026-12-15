@@ -50,6 +50,11 @@ const (
 	coverageTotalMin       = "67"
 	coveragePkgBacktestMin = "tellurion/pkg/backtest=77"
 	coverageProfileRelPath = "coverage.out"
+
+	// testTimeout 与 ci.yml 的 Test 步同一口径（CI-TEST-TIMEOUT，2026-12-15）：
+	// -race 下 pkg/backtest 实测 418–524s，Go 默认每包 10m 会在抖动时误杀。
+	// 只抬超时，不改测试本身。改这里要同批改 ci.yml。
+	testTimeout = "20m"
 )
 
 func main() {
@@ -184,6 +189,7 @@ func runGoTest(testDSN string) int {
 		"test", "./...",
 		"-count=1",
 		"-race",
+		"-timeout", testTimeout,
 		"-coverprofile=" + coverageProfileRelPath,
 		// 注入真实 commit 作 engine_version（与 ci.yml 同一份口径，见 CORE-V2-P1A-REPLAY-BITWISE）。
 		"-ldflags=-X tellurion/pkg/backtest.versionOverride=" + sha,
@@ -195,8 +201,8 @@ func runGoTest(testDSN string) int {
 	cmd.Env = append(stripEnvKey(os.Environ(), testenv.DatabaseDSNEnv),
 		testenv.DatabaseDSNEnv+"="+testDSN)
 
-	fmt.Printf("testrun: go test ./... -count=1 -race（注入 %s → 临时库，versionOverride=%s）\n",
-		testenv.DatabaseDSNEnv, sha)
+	fmt.Printf("testrun: go test ./... -count=1 -race -timeout %s（注入 %s → 临时库，versionOverride=%s）\n",
+		testTimeout, testenv.DatabaseDSNEnv, sha)
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			return ee.ExitCode()
