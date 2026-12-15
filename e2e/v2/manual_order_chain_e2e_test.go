@@ -2,15 +2,17 @@ package v2
 
 // V-42.P4 的**会自己叫醒人的判据**：手工单在真实栈上被哪几道门判过。
 //
-// 2026-12-15 起的事实：硬边界门（V-33）与冷静期门（V-35.P1）恒真判 —— 后者读持久化
+// 2026-12-16 起的事实：硬边界门（V-33）与冷静期门（V-35.P1）恒真判 —— 后者读持久化
 // 状态行，库里没有 active 冷却记录 ⇒ `pass`（clear 是真裁决），读不到 ⇒ reject。
 // 新鲜度门（V-42.P4 / E-V42-7）的阈值已启用、as-of 生产者已落地（日线按
 // `market.DailyVisibleAt`）：取到带 as-of 的价即 pass/reject；持仓行无时戳则
-// `not_evaluated` 并点名「不可判」。因此 `evaluated ∈ {2,3}`，不由本条钉死为单一值。
-// 熔断门（V-36）仍**只裁决接管态**：clear 记 `not_evaluated`（阈值触发无权益观测
-// 生产者），active/不可读才 reject。换手门（V-35.P3）的账本读写面已接，但账户与
-// 日度比例是部署事实：默认未配 ⇒ `not_evaluated` 并点名「未配置」。流动性门（V-34）
-// 的 ADT 取数口已接，但参与率上限未登记 ⇒ 不在适用集、reason 点名「未登记」。
+// `not_evaluated` 并点名「不可判」。换手门（V-35.P3）的日度比例与流动性门（V-34）的
+// 参与率上限改由后端配置默认值提供（`risk.turnover.daily_fraction` /
+// `risk.liquidity.participation_cap`，见 config/analysis-service.yaml）：两者在默认
+// 部署下**声明适用** —— 换手读账本 ⇒ pass/reject；流动性有 ADT ⇒ pass/reject，
+// 取不到 ADT ⇒ `not_evaluated`（点名缺读数，不是「未登记」）。熔断门（V-36）仍
+// **只裁决接管态**：clear 记 `not_evaluated`（阈值触发无权益观测生产者），
+// active/不可读才 reject。因此 `evaluated ∈ [2,5]`，不由本条钉死为单一值。
 //
 // 这条用例的作用**不是**证明系统正确，而是钉住「今天到底几道门在判、判到什么程度」：
 //   - 有人再接通一道门（或摘掉熔断接线、或把接管态 clear 记成 pass）⇒ 本条立刻红，
@@ -77,8 +79,9 @@ func checkManualOrderChainAdjudicatedByBounds(resp orderChainProbe) error {
 	}
 	// 硬边界（V-33）与冷静期（V-35.P1）恒真判；新鲜度（V-42 / E-V42-7）自
 	// 2026-12-15 起阈值与 as-of 生产者都已接线，能否真判取决于本次取到的参考价
-	// 是否带 as-of —— 所以 evaluated ∈ {2,3}，但绝不允许低于 2（边界/冷静期
-	// 被摘掉即红）。六道门必须逐道出现，计数之和恒为 6。
+	// 是否带 as-of；换手/流动性自 2026-12-16 起由后端配置默认值声明适用。
+	// 所以 evaluated ∈ [2,5]，但绝不允许低于 2（边界/冷静期被摘掉即红）。
+	// 六道门必须逐道出现，计数之和恒为 6。
 	if resp.RiskChain.Evaluated < 2 {
 		return fmt.Errorf(
 			"真判的门数少了：evaluated=%d（至少应为 2 —— 硬边界 + 冷静期）。\n"+
@@ -86,9 +89,9 @@ func checkManualOrderChainAdjudicatedByBounds(resp orderChainProbe) error {
 				"请同步 P0 单 CORE-V2-W5-V42-MANUAL-ORDER-SOURCES、ADR 与 golden，不要放宽断言。",
 			resp.RiskChain.Evaluated)
 	}
-	if resp.RiskChain.Evaluated > 3 {
+	if resp.RiskChain.Evaluated > 5 {
 		return fmt.Errorf(
-			"真判的门数多了：evaluated=%d（当前装配上限为 3 —— 硬边界 + 冷静期 + 新鲜度）。\n"+
+			"真判的门数多了：evaluated=%d（当前装配上限为 5 —— 硬边界 + 冷静期 + 新鲜度 + 换手 + 流动性）。\n"+
 				"有人接上了新的闸门（或被摘掉一道）：请同步 P0 单 "+
 				"CORE-V2-W5-V42-MANUAL-ORDER-SOURCES、ADR 与 golden，再改本条判据。",
 			resp.RiskChain.Evaluated)
@@ -167,44 +170,65 @@ func checkManualOrderChainAdjudicatedByBounds(resp orderChainProbe) error {
 				"读面已经接了，那句话现在是假话；要么如实记「库里没有记录」，要么说清读不到。",
 			cooldown.Reason)
 	}
-	// 换手门（V-35.P3）：账本读面（`quant.turnover_day` + `SUM(notional)`）与惰性开账
-	// 已接线，但账户与日度比例是**部署事实**（不写代码默认值）。默认配置下没配 ⇒ 门
-	// 不声明适用，reason 必须点明「未配置」；退回「没有日度换手记账面」那句老话即红
-	// —— 账本已经接了，那句现在是假话。
+	// 换手门（V-35.P3）：日度比例由后端配置默认值提供（risk.turnover.daily_fraction），
+	// 账户取 risk.turnover.account_id 或订单实际报送账户 BROKER_ACCOUNT_ID，账本读面
+	// （`quant.turnover_*`）与惰性开账已接线 ⇒ 门**声明适用**，只会 pass / reject
+	// （账读不到/未开账/超限都拒）。退回 not_evaluated 只允许一种真话：账户身份未知
+	// （两个来源都空，门不接线）—— 此时 reason 必须点名账户，不得说「没有记账面」。
 	turnover := findGate(resp.RiskChain.Gates, "turnover")
 	if turnover == nil {
 		return errors.New("逐门明细里没有 turnover 行 —— 换手门被整道摘掉了（摘门不得静默）")
 	}
-	if turnover.Status != "not_evaluated" {
-		return fmt.Errorf(
-			"换手门的状态变了：%q。默认配置没有 risk.turnover.account_id / daily_fraction，只能是 not_evaluated；"+
-				"若真的接上了账本并判了 pass/reject，evaluated/verdict 会先变红 —— 请同步 P0 单与 ADR，不要放宽断言。reason=%s",
+	switch turnover.Status {
+	case "pass", "reject":
+		// 真判过，合法。
+	case "not_evaluated":
+		if !strings.Contains(turnover.Reason, "账户") {
+			return fmt.Errorf(
+				"换手门未评估但没有点名缺的是账户身份：%q\n"+
+					"默认配置已给出日度比例，账本读面也已接线；未评估只可能是账户来源为空。", turnover.Reason)
+		}
+	default:
+		return fmt.Errorf("换手门的状态 %q 不在三态词表内（pass/reject/not_evaluated）：reason=%s",
 			turnover.Status, turnover.Reason)
 	}
-	if !strings.Contains(turnover.Reason, "未配置") {
+	if strings.Contains(turnover.Reason, "没有日度换手记账面") || strings.Contains(turnover.Reason, "未配置") {
 		return fmt.Errorf(
-			"换手门的不适用原因没有点名真实原因：%q\n"+
-				"账本读写面与日历已接线，「没有日度换手记账面」已经不再成立；"+
-				"必须写清缺的是账户/日度比例（部署事实，不写代码默认值）。", turnover.Reason)
+			"换手门的不适用原因退回了老话：%q\n"+
+				"日度比例已有后端默认值、账本读写面与日历已接线，「未配置/没有记账面」都不再成立；"+
+				"请同步 P0 单与 ADR，不要放宽断言。", turnover.Reason)
 	}
-	// 流动性门（V-34）：ADT 取数口已接线，但适用性由治理面决定 ——
-	// `parameter_bounds.participation_cap` 未登记 ⇒ 门不在适用集，reason 必须
-	// 点名「未登记」；退回「补 ADT 取数口」那句老话即红（取数口已经接了）。
+	// 流动性门（V-34）：参与率上限由治理面或后端配置默认值
+	// （risk.liquidity.participation_cap）提供 ⇒ 门**声明适用**。三种真实结局：
+	// pass（ADT 与基准日都有）/ reject（超限）/ not_evaluated（ADT 取不到 ——
+	// 必须点名缺读数，不得退回「上限未登记」）。
 	liquidity := findGate(resp.RiskChain.Gates, "liquidity")
 	if liquidity == nil {
 		return errors.New("逐门明细里没有 liquidity 行 —— 流动性门被整道摘掉了（摘门不得静默）")
 	}
-	if liquidity.Status != "not_evaluated" {
-		return fmt.Errorf(
-			"流动性门的状态变了：%q。默认风险快照没有登记 participation_cap，门只能是 not_evaluated；"+
-				"若治理面登记了上限并真判了，请同步 P0 单与 ADR，不要放宽断言。reason=%s",
+	switch liquidity.Status {
+	case "pass":
+		if !strings.Contains(liquidity.Reason, "participation=") || !strings.Contains(liquidity.Reason, "asof=") {
+			return fmt.Errorf(
+				"流动性门记 pass 却说不清参与率/ADT/基准日：%q\n"+
+					"pass 必须点名三要素（ADR-046 补篇 §12.5）。", liquidity.Reason)
+		}
+	case "reject":
+		// 超限是合法结论。
+	case "not_evaluated":
+		if !strings.Contains(liquidity.Reason, "ADT") || !strings.Contains(liquidity.Reason, "不可判") {
+			return fmt.Errorf(
+				"流动性门未评估但没有点名缺 ADT 读数：%q\n"+
+					"参与率上限已有默认值，「上限未登记」不再是真实原因；必须写清缺的是 ADT/基准日。", liquidity.Reason)
+		}
+	default:
+		return fmt.Errorf("流动性门的状态 %q 不在三态词表内（pass/reject/not_evaluated）：reason=%s",
 			liquidity.Status, liquidity.Reason)
 	}
-	if !strings.Contains(liquidity.Reason, "未登记") && !strings.Contains(liquidity.Reason, "上限") {
+	if strings.Contains(liquidity.Reason, "未登记") {
 		return fmt.Errorf(
-			"流动性门的不适用原因没有点名真实原因：%q\n"+
-				"ADT 取数口已接线，「补 ADT 取数口」已经不再成立；必须写清缺的是参与率上限登记。",
-			liquidity.Reason)
+			"流动性门退回「参与率上限未登记」：%q\n"+
+				"后端配置已登记默认值（risk.liquidity.participation_cap），这句话现在是假话。", liquidity.Reason)
 	}
 	return nil
 }
@@ -224,7 +248,7 @@ func TestManualOrderChainAdjudicated_AssertionIsLive(t *testing.T) {
 	t.Parallel()
 
 	today := orderChainProbe{RiskChain: &riskChainProbe{
-		Preset: "manual_order", Verdict: "adjudicated", Evaluated: 3, NotEvaluated: 3,
+		Preset: "manual_order", Verdict: "adjudicated", Evaluated: 5, NotEvaluated: 1,
 		Gates: []gateProbe{
 			{Gate: "breaker", Status: "not_evaluated",
 				Reason: "接管态已核查为 clear（持久化真相 quant.risk_breaker_state）；阈值触发因无权益观测生产者为不可判"},
@@ -232,14 +256,14 @@ func TestManualOrderChainAdjudicated_AssertionIsLive(t *testing.T) {
 			{Gate: "cooldown", Status: "pass",
 				Reason: "冷静期状态读自持久化（scope=account:default）：库中没有 600000.SH 的冷却记录 —— 未在冷却"},
 			{Gate: "bounds", Status: "pass"},
-			{Gate: "turnover", Status: "not_evaluated",
-				Reason: "换手账未配置（risk.turnover.account_id / daily_fraction）—— 账本读写面已接线，缺的是账户与日度比例这两个部署事实"},
-			{Gate: "liquidity", Status: "not_evaluated",
-				Reason: "参与率上限未登记（parameter_bounds.participation_cap 缺键）—— 流动性门不在适用集；ADT 取数口已接线"},
+			{Gate: "turnover", Status: "pass",
+				Reason: "换手账读自持久化（账户 mock / 2026-12-16，开账权益 1000000.00 × 日度比例 0.2 = 上限 200000.00）：当日已用 0.00，剩余 200000.00；本单名义额 1000.00 未超限"},
+			{Gate: "liquidity", Status: "pass",
+				Reason: "participation=0.1@adt=1e+06@asof=2026-12-16"},
 		},
 	}}
 	require.NoError(t, checkManualOrderChainAdjudicatedByBounds(today),
-		"今天的真实形态（边界 + 冷静期 + 新鲜度真判、熔断只核查接管态、换手/流动性不适用）必须是绿的")
+		"今天的真实形态（边界 + 冷静期 + 新鲜度 + 换手 + 流动性真判、熔断只核查接管态）必须是绿的")
 
 	// 下面每个子用例都从「今天的真实形态」拷一份出来改坏一处。
 	mutate := func(edit func(*riskChainProbe)) orderChainProbe {
@@ -250,7 +274,7 @@ func TestManualOrderChainAdjudicated_AssertionIsLive(t *testing.T) {
 	}
 
 	t.Run("又接上一道真判的门 ⇒ 必须红（逼着改台账与 golden）", func(t *testing.T) {
-		more := mutate(func(c *riskChainProbe) { c.Evaluated = 4; c.NotEvaluated = 2 })
+		more := mutate(func(c *riskChainProbe) { c.Evaluated = 6; c.NotEvaluated = 0 })
 		err := checkManualOrderChainAdjudicatedByBounds(more)
 		require.Error(t, err)
 	})
@@ -331,11 +355,42 @@ func TestManualOrderChainAdjudicated_AssertionIsLive(t *testing.T) {
 		assert.Error(t, checkManualOrderChainAdjudicatedByBounds(back))
 	})
 
-	t.Run("换手门记成 pass ⇒ 必须红（账本没判过，不许冒充判过）", func(t *testing.T) {
-		lie := mutate(func(c *riskChainProbe) {
-			c.Gates[4] = gateProbe{Gate: "turnover", Status: "pass", Reason: "未超限"}
+	t.Run("换手门退回「未配置」⇒ 必须红（默认值已登记，那句话现在是假话）", func(t *testing.T) {
+		back := mutate(func(c *riskChainProbe) {
+			c.Gates[4] = gateProbe{Gate: "turnover", Status: "not_evaluated",
+				Reason: "换手账未配置（risk.turnover.account_id / daily_fraction）"}
 		})
-		assert.Error(t, checkManualOrderChainAdjudicatedByBounds(lie))
+		assert.Error(t, checkManualOrderChainAdjudicatedByBounds(back))
+	})
+
+	t.Run("换手门未评估且不点名账户 ⇒ 必须红（唯一合法的未评估原因是账户身份未知）", func(t *testing.T) {
+		back := mutate(func(c *riskChainProbe) {
+			c.Evaluated = 4
+			c.NotEvaluated = 2
+			c.Gates[4] = gateProbe{Gate: "turnover", Status: "not_evaluated",
+				Reason: "账本读不到"}
+		})
+		assert.Error(t, checkManualOrderChainAdjudicatedByBounds(back))
+	})
+
+	t.Run("流动性门退回「上限未登记」⇒ 必须红（后端默认值已登记）", func(t *testing.T) {
+		back := mutate(func(c *riskChainProbe) {
+			c.Evaluated = 4
+			c.NotEvaluated = 2
+			c.Gates[5] = gateProbe{Gate: "liquidity", Status: "not_evaluated",
+				Reason: "参与率上限未登记（parameter_bounds.participation_cap 缺键）"}
+		})
+		assert.Error(t, checkManualOrderChainAdjudicatedByBounds(back))
+	})
+
+	t.Run("流动性门未评估但不说缺 ADT ⇒ 必须红（不可判要说出缺什么）", func(t *testing.T) {
+		back := mutate(func(c *riskChainProbe) {
+			c.Evaluated = 4
+			c.NotEvaluated = 2
+			c.Gates[5] = gateProbe{Gate: "liquidity", Status: "not_evaluated",
+				Reason: "流动性门不可判"}
+		})
+		assert.Error(t, checkManualOrderChainAdjudicatedByBounds(back))
 	})
 
 	t.Run("逐门明细里没有 breaker 行 ⇒ 必须红（摘门不得静默）", func(t *testing.T) {
@@ -367,7 +422,8 @@ func TestManualOrderChainAdjudicated_AssertionIsLive(t *testing.T) {
 }
 
 // TestManualOrderChain_RealStack 在真实栈上下一张手工单，断言今天到底几道门真判：
-// 硬边界与冷静期（库里无冷却记录 ⇒ pass），熔断只核查接管态。
+// 硬边界与冷静期（库里无冷却记录 ⇒ pass）、换手（默认日度比例 + 账本 ⇒ pass/reject）、
+// 流动性（默认参与率上限 + ADT ⇒ pass/reject/not_evaluated），熔断只核查接管态。
 //
 // 环境规矩（与 `e2e/tests` 一致）：
 //   - 默认（未设 E2E_REQUIRE_STACK=1）：整条用例 skip，不构成证据；

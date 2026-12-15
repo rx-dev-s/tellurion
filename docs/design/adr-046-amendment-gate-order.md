@@ -304,6 +304,9 @@
 
 ### 12.4 手工单接入换手（2026-12-01 接线，V-35.P3）
 
+> 2026-12-16 更新：日度比例与账户来源改由后端配置默认值 + `BROKER_ACCOUNT_ID` 兜底，见 §12.6；
+> 本节「不写默认值」的叙述是 2026-12-01 的历史口径。
+
 **这道门要判什么**：这一张手工单能不能落在**今日剩余换手额度**里。当日已用的真相是库里的
 `SUM(turnover_budget_fills.notional)`（`quant.turnover_day` 冻结当日权益与日度比例），
 不是进程内存的计数器 —— 内存从 0 起算等于每次重启把当日额度凭空恢复。
@@ -372,6 +375,9 @@
 
 ### 12.5 流动性门的上限来源：`participation_cap`（2026-12-01，契约 `v0.22.0`）
 
+> 2026-12-16 更新：上限未登记时的「门不在适用集」改由后端配置默认值补位（治理面仍优先），
+> 见 §12.6。
+
 **问题**：`Bounds.ParticipationCap` 在手工单上没有合法来源 —— 契约 `parameter_bounds` 里
 没有参与率字段。`daily_turnover_cap` **不能顶替**：一个占自己的净值、一个占市场成交量，
 量纲不同，拿前者当后者就是凭空造上限。
@@ -412,6 +418,41 @@ pass 点名三要素 / 显式非法值装配失败）；契约腿 `risk/paramete
 读侧清单（谁读 `parameter_bounds`、各自 pin 现状）登记在 contracts `docs/API.md`
 「`parameter_bounds` 的读侧清单」，加字段前先看那张表。
 
+### 12.6 后端配置默认值：`daily_fraction` / `participation_cap`（2026-12-16）
+
+**裁决变更**：§12.4 原写「账户与日度比例是部署事实，不写代码默认值」，§12.5 原写
+「`participation_cap` 未登记 ⇒ 门不在适用集」。2026-12-16 主任指令把这两个手工单风险参数
+改为**后端配置默认值 + 改配置即生效**，UI 配置面后置为独立后续项 —— 目的是让换手门与
+流动性门在**默认配置**下可判，而不是开箱就停在「未配置/未登记」。原「不为凑绿造默认值」
+的约束改为：默认值必须是**显式配置项 + 注释写明依据/影响**，且不得把不可判洗成可判。
+
+**键与默认值**（`config/analysis-service.yaml`，Viper AutomaticEnv：`.` → `_`）：
+
+| 键 | 默认 | 口径 | 依据 |
+|---|---|---|---|
+| `risk.turnover.daily_fraction` | `0.2` | 日成交名义额 ≤ 当日权益 20%（(0,1]） | 约 5 个交易日走完全仓，低于手工研究账户的随手交易水平；超限即拒（strict 不裁剪） |
+| `risk.liquidity.participation_cap` | `0.1` | 单笔 ≤ 20 日中位 ADT 的 10%（(0,1]） | 与 NT 侧车 K14 的 `DEFAULT_D_MAX` = 0.10 同口径 |
+
+**优先级与三态**（不得混成一个）：
+
+- `participation_cap`：治理面 `parameter_bounds.participation_cap` 登记时**治理面优先**；
+  未登记时才用配置默认值，并在启动 WARN 点名 `source=backend_config_default`（默认值不是治理裁决）。
+- 键不存在 ⇒ 该参数为 0（本部署未登记）⇒ 对应门不声明适用，reason 点名「未配置/未登记」
+  —— 删键是「关掉这道门」，不是「无约束」。
+- 键存在但值非法（≤0 / >1 / NaN / Inf）⇒ **装配期失败**，不静默回落默认值。
+- 换手账户：`risk.turnover.account_id` 优先；未配置时取订单实际报送账户
+  `BROKER_ACCOUNT_ID`（不是编一个默认账户）；两者都空 ⇒ 门不接线并点名账户。
+
+**影响**：默认部署下换手门（账本 + 惰性开账）与流动性门（ADT 取数口）**声明适用**：
+换手只会 pass/reject（读不到账/未开账/超限都拒）；流动性有 ADT ⇒ pass/reject（超限按设计
+裁剪，裁后不足 1 股才拒），取不到 ADT ⇒ `not_evaluated` 点名缺读数。真实栈 `evaluated`
+因此可能是 2–5（取决于 as-of 与 ADT 取数），不再是固定的 2–3；`e2e/v2` 的逐门断言与
+`docs/TASKS.md` 同批更新。
+
+**仍未完成**：冷静期触发侧、熔断阈值触发与换手账的外部成交仍缺成交回报流，归
+`CORE-V2-W5-LIVE-FILL-FEED`。默认配置下换手 `pass` 只说明「本服务确认的成交没超限」，
+不等于换手机制覆盖了外部成交。
+
 ## 13. 修订记录
 
 - 2026-12-01 初版：两类闸门、单点、顺序版本化、适用集第三态、P0 前置单。
@@ -423,3 +464,4 @@ pass 点名三要素 / 显式非法值装配失败）；契约腿 `risk/paramete
 - 2026-12-01 冷静期接线：手工单接入冷静期（`OrderChainConfig.PersistentCooldown` + 启动 `Restore`），三态为 active ⇒ reject / unknown ⇒ reject / clear ⇒ pass（冷静期不依赖权益曲线，clear 是真裁决）；声明适用却没挂读面 ⇒ 装配错误。计数变为 `evaluated=2`、`not_evaluated=4`；顺序与 `gate-order-v1` 未变（见 §12.3）。已知缺口：触发侧落库无生产调用点，库为空时这道门稳定 pass。
 - 2026-12-01 换手接线：手工单接入换手（`OrderChainConfig.TurnoverLedger` + `TurnoverAccountID` + `TurnoverDailyFraction`），账本是当日已用的真相；未开账/读不到/drift ⇒ reject，明确开账且未超限 ⇒ pass，超限 ⇒ reject 并点名已用/上限；strict 不裁剪、不 `Consume`；声明适用却没挂读面 ⇒ 装配错误；账户与日度比例是部署事实、无代码默认值。默认配置未配 ⇒ 真实栈计数不变（`2/4`），只有 turnover 行 reason 从「没有记账面」改为「未配置」。顺序与 `gate-order-v1` 未变（见 §12.4）。已知缺口：成交侧 `RecordFill` 无生产调用点（`Used` 恒 0）；重启当天权益基不同会被账本拒（当日剩余时间不可下单），属运维决策项。
 - 2026-12-01 流动性上限来源（契约 `v0.22.0`）：`parameter_bounds` 增可选 `participation_cap`（`(0,1]`，nil = 未登记），core 读侧把它填进 `Bounds.ParticipationCap`。三种状态分清：未登记 ⇒ 门不在适用集（**不 503**、不阻塞）／已登记但无 ADT 读数 ⇒ `not_evaluated`（点名缺读数）／超限 ⇒ `reject`；503 只用于「preset 声明适用却没配置」。`pass` 必须点名 `participation/adt/asof`（新输入 `ADTAsOf`，缺它记 not_evaluated，裁剪仍执行）。顺序与 `gate-order-v1` 未变（见 §12.5）。
+- 2026-12-16 后端配置默认值：`risk.turnover.daily_fraction: 0.2` / `risk.liquidity.participation_cap: 0.1` 登记进 `config/analysis-service.yaml`（env 可覆盖），换手账户未显式配置时取 `BROKER_ACCOUNT_ID`；治理面登记优先，删键 = 门回到不适用，非法值拒绝启动。两个默认值让换手/流动性门在默认配置下可判，真实栈 `evaluated` 变为 2–5。外部成交回报缺口仍归 `CORE-V2-W5-LIVE-FILL-FEED`（见 §12.6）。
