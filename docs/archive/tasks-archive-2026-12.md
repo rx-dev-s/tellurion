@@ -5,12 +5,16 @@
 
 ---
 
-## 检索索引（2026-12-15 全量归档 · 70 条）
+## 检索索引（2026-12-15 全量归档 70 条 + 同日晚 D 类漂移核销 4 条 · 共 74 条）
 
 > 本节只索引 §三十二 的活跃台账全量归档；§三十 / §三十一 是施工记录与跨仓收口，各自标题下的表格已可检索。检索：`grep -n "<任务ID或commit>" docs/archive/tasks-archive-2026-12.md`。
 
 | ID | 标题 | 收口日期 | 原分区 | 原文 |
 |---|---|---|---|---|
+| CORE-AGENT-BACKTEST-INITIAL-CAPITAL-DRIFT | agent 的 explore 回测请求缺 `initial_capital`，AD-3 之后必然 400 | 2026-12-15 | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-AGENT-BACKTEST-INITIAL-CAPITAL-DRIFT) |
+| CORE-WALKFORWARD-LEAKAGE-ENTRY | 生产 WFA 入口：隔离带强制 + 服务端测试窗锁 + 报告自证（含跨仓消费者破坏性变更） | 2026-12-15 | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-WALKFORWARD-LEAKAGE-ENTRY) |
+| CORE-V2-V40-LOCKED-PARAMS-ENTRY | 回测入口强制 `locked_params`：未锁定拒跑 + 锁定但改过检出 | 2026-12-15 | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-V40-LOCKED-PARAMS-ENTRY) |
+| X-CI-RED-UNMASKED-BY-GOVULN | govulncheck 修好后暴露的下游 CI 红（跨仓登记） | 2026-12-15 | 四、跨仓批次（X-，本仓为协调伞） | [原文](#task-X-CI-RED-UNMASKED-BY-GOVULN) |
 | CORE-V3-TESTPLAN-COVERAGE | G2/G6–G11 用例补齐与计划 v0.2.0 | 2026-12-09 | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V3-TESTPLAN-COVERAGE) |
 | CORE-G0-02-TESTRUN-HARNESS | TP-G0-02 修复：make test 一条命令复现 CI 口径 | 2026-12-09 | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-G0-02-TESTRUN-HARNESS) |
 | CORE-V2-V17-ARRIVAL-CAPTURE | I-V17.P7 决策时点价捕获：到达价带来源与时戳，下单 wire 带 `arrival_price` | 2026-12-01 | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-V17-ARRIVAL-CAPTURE) |
@@ -1974,3 +1978,96 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 - `-race` 腿未在本机执行（无 cgo），以 CI 的 `go test ./... -race` 为准。
 - `pkg/backtest` 的 `provenanceOff` 字段与 `WithoutRunProvenance` 选项一并删除；该开关无调用者，删除不改变任何 run 的写入行为（原有路径恒为 false）。
 
+**归档分组 · 2026-12-15 D 类漂移核销（4 条，非上述全量归档批次）**
+
+<a id="task-CORE-AGENT-BACKTEST-INITIAL-CAPITAL-DRIFT"></a>
+
+### CORE-AGENT-BACKTEST-INITIAL-CAPITAL-DRIFT · agent 的 explore 回测请求缺 `initial_capital`，AD-3 之后必然 400 [P1] ✅ 2026-12-15（④ 已解锁）
+
+> 来源：`CORE-S1-UNATTENDED-AUTH-PATH` 第二批重验（重建镜像后实测）· 跨仓：修在 `tellurion-agent`
+
+- **① 判定**：契约漂移，不是鉴权也不是环境。core 侧 `contracts.BacktestRequest.Validate()` 与 [engine.go:671-679](file:///c:/Users/ruoxi/Workspace/tellurion/pkg/backtest/engine.go#L671-L679) 自 AD-3 起要求 `initial_capital` 为正有限值（未填与 0 都拒、不再兜 1e6）；agent 侧 `pkg/ai/client/backtest_client.go:178` 的 `BacktestRequest` 结构**没有这个字段** ⇒ 出网请求恒缺该键，第一次回测就 400。
+- **② 证据（2026-12-01，真鉴权隔离栈，镜像按当时 HEAD 重建）**：两轮 explore（服务身份一轮 / admin JWT 一轮）attempt 均 `failed`，错误原文「用户输入错误（client.RunBacktest）：回测请求（HTTP 400，code=bad_request） —— core 以 4xx 拒绝：initial_capital 必填…得到 0」，`ai.experiments` 两行同因；同上栈的负向/正向鉴权探针全绿，说明卡点是请求形状而非凭证。open 姿态同样会红。
+- **③ 要求（修复口径）**：① 本金来源必须**单一且可追** —— 取 agent 侧 `pkg/ai/yaml` 生成配置里已有的 `backtest.initial_capital`（现按意图默认 1e6），不另造常量、不在 explore handler 里替用户填；② 出网 body 必须带 `initial_capital`（`omitempty` 不得吃掉它）；③ 判据：单测钉住「出网 body 含 `initial_capital` 且 > 0」，破坏验证 = 去掉该字段 ⇒ 用例红；④ 真栈一轮 explore 的 attempt 到 `completed`（或研究级 `invalid`），且 `ai.experiments` 有终态。
+- **④ 约束与非目标**：不在 core 侧恢复 1e6 兜底（AD-3 的裁决就是删掉它）；不改 walk-forward 的必填口径；不用「驱动脚本手工补字段」代替修复。
+- **⑤ 边界**：修在 `tellurion-agent`（客户端与 runner）；core 只消费，本仓不动作。
+
+- **施工记录（2026-12-01，`tellurion-agent d7df2e3`）**：
+  - **口径实现**：`client.BacktestRequest` 增 `InitialCapital float64`（json tag `initial_capital`，**不带 `omitempty`**：缺键要看得见）。唯一来源 = 本次运行 YAML 的 `backtest.initial_capital`：pipeline 在 `runBacktest` 里唯一一次经 `client.WithInitialCapital` 下传（跨仓冻结的 `BacktestRunner` 签名装不下第四个参数，ctx 是本仓既有的运行期声明通道，同 `WithStockPool`/`WithDateRange`）；`cmd/ai` 与 `agents` / `strategy` 四处 DTO 构造点只搬运、不补默认值。YAML 没声明时下传 0，由闸门拒绝。
+  - **出网前闸门**：`RunBacktest` 对「≤0 / NaN / ±Inf」返回 `ErrInitialCapitalInvalid`（三要素：平台配置 / 点名 `initial_capital` / 指向 YAML 来源）且**一次请求都不发** —— 没有声明面的通路（`backtest.run` 工具直接调适配器、无 YAML）就是这样 fail-closed，不发明 1e6。
+  - **判据**：agent 仓 `go build ./... && go test ./...` 全绿；新用例 `pkg/ai/client/backtest_capital_test.go`（出网体必带且为正有限；0/负数/NaN/+Inf 必红且零请求；tag 不带 `omitempty`）、`cmd/ai/http_runner_test.go` 两条（250000 原样搬运 / 无声明 fail-closed）、`pkg/ai/pipeline/capital_declaration_test.go`（两次运行 250000 / 700000 各取各的；YAML 缺声明不得补 1e6）。
+  - **破坏验证（复红后逐字还原复绿）**：pipeline 来源改写死 `1_000_000` ⇒ 两条 pipeline 用例红；`http_runner` 改 `1_000_000.0` ⇒ 搬运用例红；去掉客户端闸门 + tag 加 `omitempty` ⇒ 负面腿与线上形状用例红。
+  - **真栈（`tellurion-realauth`，镜像按 `d7df2e3` 重建）**：`ai.experiments` 10 的「initial_capital 必填…得到 0」不再出现；出网体取证（客户端临时打印 marshal 后 body，抓完逐字还原并重建镜像）为 `…"end_date":"2026-11-13","initial_capital":1000000,"strategy_params":{…}`；同栈 core 探针「带锁（`next_open`/0.001/0.0003）不带本金 ⇒ 400 initial_capital」「同一锁 + `initial_capital=1000000` ⇒ 200 且跑到终态 `invalid`（现金 1e6 未动）」—— 确认 AD-3 未被放宽，且锁闸门先于本金闸门。
+  - **④ 未达成（不声称通过）**：三次 explore（run `94b605e1` / `b527e832` / `c70bec66`）attempt 全 `failed`、`stopped=exhausted`、admission `rejected`，错误已从 `initial_capital` 换成 `params_unlocked` —— 卡点是**下一道门**：探索链路没有任何 `locked_params` 声明面（core 闸门 `754cfd9` 之后，无人干预探索按设计一步都跑不下去）。已立 `tellurion-agent:AGENT-V2-V40-EXPLORE-LOCKED-PARAMS`（⏸ 待裁决锁的来源面 A/B/C，推荐 A：YAML 即产物声明面）。**未用驱动脚本手工补字段顶替修复**。
+  - **附带发现（本仓不改，另单）**：`docs/openapi.yaml` 的 `BacktestRequest.initial_capital` 仍写 `default: 1000000` 且不在 `required` 列表，与 AD-3「必填、删掉 1e6 兜底」的口径不一致 —— core 文档侧漂移。
+
+- **核销（2026-12-15，只回写台账、不改代码）**：④ 原阻塞项 `AGENT-V2-V40-EXPLORE-LOCKED-PARAMS` 已于 2026-12-01 ✅（agent 台账 `completed-2026-12-01`；提交链 `c2f9ca7` / `847171a` / `44b4abc`）。真栈 `tellurion-realauth` 一轮 explore（run `7ec1764e`）的 exp 15 终态 `completed`，`params.locked_params` = `next_open` / `0.001` / `0.0003` 且 `lock_fingerprint` / `strategy_version` 落库；对照 exp 14 为 `params_unlocked`（证据 `tellurion-agent:reports/v2/E-V40-1/real-stack.log`）。本条 ④ 判据「真栈一轮 explore 到 `completed`（或研究级 `invalid`）且 `ai.experiments` 有终态」由此满足；core 侧无改动。
+
+<a id="task-CORE-WALKFORWARD-LEAKAGE-ENTRY"></a>
+
+### CORE-WALKFORWARD-LEAKAGE-ENTRY · 生产 WFA 入口：隔离带强制 + 服务端测试窗锁 + 报告自证（含跨仓消费者破坏性变更）[P1] ✅ 2026-12-15（消费方两腿已在 main）
+
+> 来源：2026-12-01 对抗复核（临时仓 `tw-adv-v27` @ `40b8151`，`adv_purge_embargo_test.go` / `adv_oos_lock_test.go`）· 依赖：无
+
+- **① 目标**：`POST /api/walkforward` 与 `/api/batch` 的 walk-forward 一律带**真**隔离带；未锁定测试窗的 WFA 报告不得声称「OOS 有效」；批量侧 WFA 失败必须是**任务失败**。
+- **② 上下文（三处 fail-open）**：(a) `cmd/analysis/handlers_walkforward.go` 与 `pkg/backtest/batch/batch.go` 都不设 `PurgeEmbargo`/`TestWindowLock` ⇒ 所有真实 WFA 报告折间 gap 恒为 0；(b) `batch.runSingleTask` 把 `wfErr` 只写成一条 Debug（"Walk-forward skipped for this task"）后任务仍 completed ⇒ 泄漏触发的作废退化成「少一份报告」；(c) 锁可选且可重铸 —— `OOSLock.Digest` 是无密钥自算指纹，客户端把 `test_days` 改大后重铸一把自洽的锁，`Verify` 照样放行。
+- **③ 要求**：① 缺隔离带（缺字段 / 两项皆 0 / 负数）⇒ 400 且不产出报告，不代填魔数默认值；② 测试窗锁由服务端按同一份交易日历签发并进程内登记，**不接受客户端递交的锁**（带 `test_window_lock` 直接 400），同一身份（策略⊕股票池⊕起止日期）改参即拒；③ 每份报告带 `leakage_control` 自证块（生效隔离带 + 来源、锁 Digest/折数/签发时间、`oos_valid`/`oos_status`）；④ 批量 `run_walk_forward=true` 要求 `wf_purge_days + wf_embargo_days ≥ 1`，批量不签发锁 ⇒ 结果显式 `oos_valid=false`/`unlocked` + 警告；⑤ WFA 任一失败（含引擎未装配、股票池为空、日历取不到）⇒ 该任务 `failed`。
+- **④ 约束与非目标**：只动 `cmd/analysis`、`pkg/backtest/batch`、`docs/openapi.yaml` 与对应测试；不动 `pkg/ledger` / `pkg/risk` / `pkg/mining` / `internal/repoguard/**` / `pkg/backtest/walkforward`；不引入存储（`walk_forward_reports` 持久化已退役）；不改回测数值语义。
+- **⑤ 验收（可机械执行）**：`TestADV_BandCanNeverBeSkippedSilently`（隔离带缺失/为 0/为负 ⇒ 400 且零窗口请求）、`TestADV_LockOmission_CannotBypass`（摘掉锁的改参请求仍被拒且不再跑窗口）、`TestADV_LockForgery_ClientLockRejected`（库内自洽的伪造锁 ⇒ 入口 400）、`TestADV_BandAndLockAreAttested`（报告 Digest 与同日历同参数独立算出的锁一致）、`TestADV_BatchWalkForwardRequiresBand` / `...FailureFailsTask` / `...BandIsAppliedAndUnlocked` 常驻绿；破坏验证：去掉 handler 的 `purge_embargo` 守卫 ⇒ 隔离带用例复红，把批量 `wfErr` 改回 Debug ⇒ 任务失败用例复红（临时 worktree 内做，共享树只留终态）。
+- **⑥ 边界 / 跨仓消费方（破坏性变更）**：`POST /api/walkforward` 现在要求 `purge_embargo`、带 `test_window_lock` 直接 400；`/api/batch` 的 `run_walk_forward=true` 需要 `wf_purge_days`/`wf_embargo_days`。**待跟**：`tellurion-ui:UI-WALKFORWARD-LEAKAGE-ENTRY`（`web/src/pages/WalkForwardBatch.vue` 的 `handleWalkForward` 未带 `purge_embargo`；批量 tab 未带 `wf_purge_days`/`wf_embargo_days`）、`tellurion-agent:AGENT-WALKFORWARD-LEAKAGE-ENTRY`（`pkg/ai/tools/builtin/walkforward_tool.go` 未带 `purge_embargo`，部署后该工具会 400）。core 侧不改这两仓；锁记录的已知边界（进程内存、重启后首跑重签、身份键不含 `strategy_params`/数据版本）写进 openapi 与代码注释。
+
+- **施工记录（2026-12-01，`e4e13ac`）**：`cmd/analysis/walkforward_leakage.go` 新增自证块与服务端锁登记（`LeakageControl` / `oosLockRegistry`：按身份签发、复判、失败回滚）；`handlers_walkforward.go` 强制 `purge_embargo`（缺/0/负 ⇒ 400）、拒收客户端 `test_window_lock`、成功响应并入 `leakage_control`（先让报告自己的 `MarshalJSON` 处理 NaN/Inf，再挂自证块，不破坏 `null + undefined_metrics` 口径）；`pkg/backtest/batch` 增 `wf_purge_days`/`wf_embargo_days` 与 `Run` 守卫、WFA 失败判任务失败、结果带未锁定自证块。
+  - **判据（实跑）**：`go test ./pkg/backtest/batch/ ./cmd/analysis/ -count=1` → `ok 0.129s` / `ok 6.696s`（含 `TestADV_BandCanNeverBeSkippedSilently` / `TestADV_LockOmission_CannotBypass` / `TestADV_LockForgery_ClientLockRejected` / `TestADV_BandAndLockAreAttested` / `TestADV_BatchWalkForward*`）。
+  - **破坏验证（临时 worktree `tw-leak-verify` @ `e4e13ac`，用完即删，共享树只留终态）**：① 把 handler 的 `purge_embargo` 守卫拆掉 ⇒ `TestADV_BandCanNeverBeSkippedSilently` 复红（缺隔离带的请求从 400 变 500）；② 把 `runSingleTask` 的 `wfErr` 改回「只记 Debug、照常 completed」⇒ `TestADV_BatchWalkForwardFailureFailsTask` 与 `...ConfigMissingIsTaskFailure` 复红（`got "completed"`）。两处逐字节还原后复绿。
+  - **顺带发现（登记不实施，属 contracts 仓）**：`domain.WalkForwardParams` 没有 json tag，`encoding/json` 只做大小写不敏感匹配 ⇒ 原 handler 直接绑 `backtest.WalkForwardRequest` 时，openapi/前端/agent 发的 `walk_forward_params`（snake_case）**整段被静默丢弃**、按默认 250/60/60 跑。本单在 handler 侧新增线上形状 DTO（`walkForwardRequestPayload`）显式绑定，使「请求里写的窗口参数」真的生效；contracts 加 tag 属另一仓，未动。
+
+- **核销（2026-12-15，只回写台账、不改代码）**：⑥ 的两处「待跟」在各自 main 实测已落：`tellurion-ui` 的 `web/src/pages/WalkForwardBatch.vue` 单跑请求带 `purge_embargo: band`（2026-12-15 复核行 432），批量 tab 带 `wf_purge_days` / `wf_embargo_days`（行 531），UI 台账 `UI-V2-WALKFORWARD-LEAKAGE-CONTROL` ✅ 2026-12-01；`tellurion-agent` 的 `pkg/ai/tools/builtin/walkforward_tool.go` 对 `purge_days` / `embargo_days` 必填并在 `band.Gap()==0` 时拒跑（行 314 起），`pkg/ai/client/backtest_client.go` 的 `WalkForwardRequest.PurgeEmbargo` 以 `purge_embargo` 出网（行 733），部署后不再 400。core 侧无改动。
+
+<a id="task-CORE-V2-V40-LOCKED-PARAMS-ENTRY"></a>
+
+### CORE-V2-V40-LOCKED-PARAMS-ENTRY · 回测入口强制 `locked_params`：未锁定拒跑 + 锁定但改过检出 [P1] ✅ 2026-12-15（消费方两腿 ✅）
+
+> 档 5（v2 门禁）· 来源：`tellurion-docs:docs/design/v2-0-implementation-design.md` §W5 `I-V40.P2` / 判据 `E-V40-1`；高层设计 V-40.P2「锁定不可改：调用方只能提供允许变化的输入；试图覆盖锁定参数即失败」· 依赖：无（`I-V40.P1` 的 Skill 契约是锁的**来源**，不是本单前置 —— 本单只保证「声明值 == 实际值」）
+
+- **① 目标**：`POST /api/backtest`（同步 legacy 与异步 job 两条腿）在**执行/提交之前**强制参数锁定：没有 `locked_params` 的运行不得被当作可复现结果（拒跑，不产出任何产物）；声明了锁定但与实际运行参数不一致的，必须被检出并拒绝。
+- **② 上下文（门禁未建时的实测口径）**：入口此前对「这次 run 用什么测量口径跑」没有任何前置声明 —— `slippage_rate` / `commission_rate` 来自部署配置、`fill_timing` 来自请求或默认，结果面与 provenance 都没有可区分「同一口径下的两个样本」与「两个口径」的声明。施工中还实测到一个更要紧的缺陷：**滑点有两套默认值并存** —— 撮合（执行服务 fixed 模型）未配置时用 `fees.FixedSlippageRate`（0.1%），`backtest.Config` 的默认却是 `fees.DefaultSlippageRate`（0.01%），于是①同一个 run 里进场走执行服务付 0.1%、止损/止盈出场走 `Tracker.ExecuteTrade` 只付 0.01%；②配置里写 0.0001 既不等于「不配置」，也不等于文档声称的默认值 —— 配置项在骗人。已在同一收口批次里合并为单一口径（见下条施工记录）。
+- **③ 要求**：① 三个键全部必填（`fill_timing` / `slippage_rate` / `commission_rate`），半套锁定等于没锁；② 缺锁定 ⇒ `params_unlocked` + 400，**不执行、不落库、不提交编排**；③ 锁定值 ≠ 实际值 ⇒ `locked_params_drift` + 400，点名键、锁定值、实际值；④ 未知键 / 缺项 / 非已知成交口径 ⇒ `locked_params_invalid` + 400（fail-closed，不静默忽略）；⑤ 「实际值」单源取自引擎读口（`EffectiveCostCaliber` + `EffectiveFillTiming`），闸门不得自己另算一套。
+- **④ 约束与非目标**：只动 `cmd/analysis`、`pkg/backtest`（新增只读访问器）、`docs/openapi.yaml` 与对应测试、`e2e/tests` 的那条真栈用例；不动 `pkg/risk` / `pkg/ledger` / `internal/repoguard/**` / `pkg/backtest/walkforward`；**不改**冻结四契约（`locked_params` 是 API 层声明，不进 `BacktestRequest`、不进 `run_spec_hash`）；不改引擎算法与指标口径；不新增存储（provenance 列清单仍冻结在 QT-63）。
+- **⑤ 验收（可机械执行）**：`go test ./cmd/analysis/ -run TestLockedParams -v` 全绿（11 条：缺块拒跑 / 覆盖检出 / 配置旋钮≠实际口径 / 一致放行 / 未知键 / 缺项 / 空块 / 野成交口径 / 异步缺块不提交 / 异步改过不提交 / 异步一致提交）；两条腿都断言「零执行、零落库、零提交」。
+- **⑥ 边界 / 跨仓消费方（破坏性变更）**：core 的锁只保证「声明值 == 实际值」，**锁的来源可信性**（谁能签发锁定值）归 `tellurion-agent` 的 Skill 契约（`I-V40.P1`）。当前入口要求锁定块 ⇒ 任何还没带 `locked_params` 的消费方会 400。**待跟**：`tellurion-agent:AGENT-V2-V40-LOCKED-PARAMS`（`pkg/ai/tools/builtin` 的回测工具未带 `locked_params`，部署后会 400；同时是 Skill 契约的落点）、`tellurion-ui:UI-V2-V40-LOCKED-PARAMS`（`web/src/pages` 的回测提交未带 `locked_params`）。**2026-12-01 真栈实测补一条**：无人干预探索链路（`pipeline.runBacktest` → `HTTPBacktestRunner`）同样没有锁声明面，本金补齐后每次回测仍 400 `params_unlocked`，见 `tellurion-agent:AGENT-V2-V40-EXPLORE-LOCKED-PARAMS`（⏸ 待裁决锁的来源面）。**挂起（本仓后续单）**：见 `CORE-V2-V40-LOCKED-PARAMS-RECORD`。
+
+- **施工记录（2026-12-01，`754cfd9`）**：
+  - `cmd/analysis/backtest_locked_params.go`（新）：闸门本体。三个 wire code 分开（`params_unlocked` / `locked_params_invalid` / `locked_params_drift`），`DisallowUnknownFields` + 三键必填 + 成交口径枚举校验；费率比对容差 1e-12（只为吸收末位浮点差，远小于任何有经济含义的档位）。
+  - `pkg/backtest/cost_caliber.go`（新）：`Engine.EffectiveCostCaliber()` —— 实际口径的唯一读口，滑点复用 `effectiveExecutionCost`（与 provenance 的 `run_spec_hash` 同源）、佣金取 `WithDefaults` 后的 `config.CommissionRate`；零值引擎（`&backtest.Engine{}`）不 panic，如实回落 `config`（0/0）。
+  - `cmd/analysis/handlers_backtest.go`：`backtestRequestEnvelope` / `asyncBacktestRequest` 各加 `locked_params`（API 层字段，同 `market` 的理由不进冻结契约）；同步腿在 `runner.RunBacktest` 与放宽写超时**之前**过闸门，异步腿在 `tasks.Submit` **之前**过闸门；通过后记一条 Info（成交口径 + 两项费率）作为审计留痕的起点。`api_index.go` 描述同步更新。
+  - `docs/openapi.yaml`：`BacktestRequest` / `CreateJobRequest` 增 `locked_params`（指向新 `components/schemas/LockedParams`），`POST /api/backtest` 的 `400` 写明三种 code 的语义与「两条腿同一道闸门」。
+  - **判据（实跑）**：`go test ./cmd/analysis/ -run TestLockedParams -count=1 -v` → 11/11 通过；`go test ./cmd/analysis/ -count=1` → `ok 6.622s`；`go build ./... && go vet ./...` 全绿。
+  - **本仓全量（实跑）**：`go test ./... -count=1` → 除 `tellurion/e2e/tests` 外全绿；该包含两条**需要活栈**的用例（`TestOHLCVAPI_DataRetrieval` 报 `start_date and end_date required`、`TestExecutionService_OrderPersistence` 报 `OHLCV not found`），失败原因是本机没有已同步数据的 e2e 栈，与本单无关（同包含 `TestBacktestAPI_EndToEnd`，本单已给它补上锁定块，待活栈复跑）。
+  - **破坏验证（临时 worktree `tw-v40-verify` @ `754cfd9`，用完即删，共享树只留终态）**：① 让 `enforceLockedParams` 直接 `return nil`（闸门未建）⇒ 9 条拒跑/检出用例复红（`MissingBlock` / `Override` / `ConfiguredRate` / `UnknownKey` / `Partial` / `Empty` / `UnknownFillTiming` / `AsyncUnlocked` / `AsyncDrift`），3 条放行型用例仍绿（符合预期）；② 把 `EffectiveCostCaliber` 的滑点源从 `effectiveExecutionCost()` 改成 `e.config.SlippageRate`（比对了但比错了）⇒ `ConfiguredRateIsNotEffectiveRate` 与两条放行用例复红。两处逐字节还原后复绿。
+  - **顺带发现（登记不实施，属其他仓/其他单）**：异步信封仍接收 `commission_rate` / `slippage_rate` 却**不写进 run_spec**（`buildAsyncRunSpec` 不转发），所以这两个字段在异步腿上一直是装饰；本条不改它的语义，只把「声明值 == 实际值」钉死 —— 异步腿的锁定口径因此按部署实际值比对。
+  - **同批收掉的缺陷（`滑点两套默认值`）**：`pkg/backtest/constants.go` 的 `DefaultSlippageRate` 改为别名 `fees.FixedSlippageRate`（0.1%，= 撮合口径），`engine.go` 的 `NewEngine` / `NewEngineWithOptions` 都把 config 的生效值显式交给执行服务（删掉 REV-19 的 `explicitSlippageRate` 与「传 0 让执行服务回落」）。效果：未配置 ⇒ 两条成交路径都 0.1%（生产进场数值不变）；显式配 0.0001 ⇒ 两条路径都 0.01%（此前 tracker 那条是否跟随纯属巧合）。**行为变更只有一处**：止损/止盈出场与无执行服务兜底路径从 0.01% 提到 0.1%（更保守），已写进 `docs/SPEC.md`「滑点口径」。
+    - 用例：新 `pkg/backtest/slippage_caliber_test.go` 钉「未配置时 配置默认值 == 执行服务值 == 闸门读口值 == fees.FixedSlippageRate」、「显式 0.0001 两条路径同值」、两个构造器同默认；`constants_drift_test.go` 把该常量的别名目标改为 `fees.FixedSlippageRate` 并加 `NotEqual(fees.DefaultSlippageRate, ...)`；原 `engine_rev19_slippage_test.go` 被上述用例取代后删除（REV-19 的装配语义仍在，只是不再需要「抓默认值覆盖前的原始值」这套绕法）。
+    - **破坏验证**：① 把 `DefaultSlippageRate` 改回 `fees.DefaultSlippageRate` ⇒ `TestSlippageCaliber_*` 与 constants 漂移守卫复红；② 删掉 `NewEngine` 里 `SlippageRate: config.SlippageRate` 那一行（回到「传 0 回落」）⇒ 两条 `TestSlippageCaliber_*` 复红。逐字节还原后复绿（在隔离 worktree `tw-v40-caliber` 做，共享树只留终态）。
+  - **顺带发现的残留（已升级为缺陷 + 外发单，见下两条）**：`fees.DefaultSlippageRate`（0.01%）仍留在 contracts，且仍是 `fees.DefaultAShareFees` 的默认 —— 「回测 0.1%、模拟盘 0.01%」的对比失真，登记为 `CORE-V2-V40-SLIPPAGE-DEFAULT-SPLIT`，外发给 `CONTRACTS-V2-V40-SLIPPAGE-DEFAULT-SINGLE-TRUTH`。
+
+- **核销（2026-12-15，只回写台账、不改代码）**：⑥ 点名的消费方两腿均已收口 —— agent `V-40.P2 回测参数锁 agent 腿` ✅ 2026-12-01（`BacktestTool` 声明三键并组装 `locked_params` 随请求下发；`skill.Host` 对未声明锁的技能在执行前以 `ErrSkillUnlocked` 拒绝）与 `AGENT-V2-V40-EXPLORE-LOCKED-PARAMS` ✅ 2026-12-01（探索链路 YAML 声明面 + 创建期 drift 闸门，真栈 exp 15 `completed`）；UI `UI-V2-LOCKED-PARAMS-ENTRY` ✅ 2026-12-01（同步 / 异步 / 快速回测三处请求带 `locked_params`，缺锁本地拦下并点名三键）。core 闸门 `754cfd9` 未改，本仓无后续动作；`CORE-V2-V40-LOCKED-PARAMS-RECORD` 的 (a) 仍按原冻结重开条件挂起，不受本条影响。
+
+<a id="task-X-CI-RED-UNMASKED-BY-GOVULN"></a>
+
+### X-CI-RED-UNMASKED-BY-GOVULN · govulncheck 修好后暴露的下游 CI 红（跨仓登记）✅ 2026-12-15
+
+> 跨仓伞 · 来源：`X-QA-AGENTIC-OPS` 的工具链批次（Go 1.26.11→1.26.12 + x/net v0.64.0）把各仓 CI 的 **govulncheck** 红修绿；此前被它挡在**前面的步骤**、从未真跑的 staticcheck / 测试 / 对齐门首次执行，暴露一批**既有**红。它们不是本批次引入的代码缺陷，但必须登记在案、逐仓认领另修（不得当噪声）。
+
+- **core（本批次已修三处，仅剩对齐门）**：
+  - `fix(risk)` kit 版本兜底常量 `regimeKitVersionFallback` `v0.7.0→v0.9.0`（`TestRegimeFilter` 读 go.mod 交叉校验，kit 升 pin 后回退路径即红）——已修 `cf695d6`。
+  - `ci` 的 `TEST_DATABASE_DSN` / `POSTGRES_DB` / 对齐 fixture `psql -d` 全改 `tellurion_test`（`pkg/testenv` 的 fail-loud 守卫要求库名含 `_test`，原 CI 指向 `tellurion`，全部库侧用例被拒）——已修 `317e1a3`。
+  - `docs(tasks)` 去掉 TASKS.md 头部 UTF-8 BOM（`check_doc_links.py` 因 BOM 认不出 frontmatter）——已修 `ffb52d0`，本地 checker 三条全绿。
+  - **实测进展（run `49285785330`）**：`Build & Test` 已**转绿**（kit 版本常量 + `TEST_DATABASE_DSN` 改 `tellurion_test` 两处生效，全部库侧用例 + 覆盖率门通过）；`agent-compat` / `NT sidecar tests` / `Docker image build` 绿。`ci` 的 DB 改名有个 follow-up（`dba51b7`）：首版整份 replace 误伤 align-gate（dualrun 无 DSN、默认连 `tellurion`），已改回——单元 Test 用 `tellurion_test`，align-gate 保持 `tellurion`。
+  - **已修（2026-12-15）**：`Dual-run alignment gate` 的 `trades/mismatch` 是**配对断言过严**，不是 sidecar 费用口径——两侧费用公式同源，差额全部由既知价源精度（PG 4 位小数 vs catalog 0.01 tick，按 qty × 半 tick × 有效费率放大）与 NT `Money` 到分量化构成（实测 `5.664994 vs 5.67`、`201.333 vs 201.29`）。`cmd/dualrun/diff.go` 把固定半分钱公差改为按笔计算的 `feeTolerance`（半 tick 价差 × 有效费率 + 半分量化的上界），真费用漂移（如缺过户费）仍判 mismatch；`diff_test.go` 增正/反两条用例。本地真栈 bh/quarterly 双腿 `-gate` 均 exit 0。`win_rate` 本就不设阈（K15 归因④），不参与门禁。**`Doc link check` 已修**（`071bd7c`）：`check_deploy_consistency.py` 的注入点从 `Makefile` 换成 `tools/ci/testrun/main.go`（该 `-X` 早已按 Makefile 注释移入 testrun；检查器滞后导致恒报），独立 worktree 破坏验证通过（键在→绿；从 testrun 删键→红并点名 testrun）。
+- **broker（已修）**：`Staticcheck` 曾报 `internal/repoguard/cleanup_scope_test.go:31 field reason is unused (U1000)`；broker 豁免表为空、`reason` 无人读，删字段即消警（`cbf4cd0`），守卫逻辑不变。
+- **analytics（已修）**：`Staticcheck` 曾报 `internal/analysis/labelspec.go:59 var coreVersionedRefPattern` 与 `internal/analysis/stress/garch_test.go:34 func garchTruth.params` 两个 U1000；均无引用（校验实际用 `versionedRefPattern`），删死代码即消警（`ecaaf9a`）。
+- **agent**：`Test(-race)` 的 `TestAdoptionLedger_EndToEnd`（断言「快照含 holdout 与 pending 行」）+ `Cross-repo guards` 的 `tools/core_snapshot -core ./core -check` 快照新鲜度检查。未修。
+- **orchestration**：`Test` 的 `TestPromotionReviewEndpoint`（既有登记 `ORCH-TEST-PROMOTION-REVIEW-RED`）连带把覆盖率门拉红。未修。
+- **重开条件**：broker/analytics 已删未用符号且 CI 实测转绿（`cbf4cd0` / `ecaaf9a`）；`docs` job 的 Makefile/checker 滞后已修（`071bd7c`）；**core** align-gate 已修（`cmd/dualrun` 按笔费用公差，2026-12-15）；**agent** 修 `TestAdoptionLedger_EndToEnd` 与 core→agent 快照；**orchestration** 修 promotion review 端点。
+
+- **核销（2026-12-15，只回写台账）**：登记时列的下游四处均已转绿（core align-gate / docs job、broker、analytics 见上）；本轮复核原先「未修」的两腿也已收口 —— `tellurion-agent` `d8b6160`（2026-12-15 merge PR #15）的 `Build / vet / test`、`Cross-repo guards（快照新鲜 + skip 即红）`、`build-and-deploy` 全部 `success`；`tellurion-orchestration` `f8761d9`（2026-12-15 merge #6）的 `Build & Test` 与 `build-and-deploy` 均 `success`，同仓 `ORCH-TEST-PROMOTION-REVIEW-RED` 亦 ✅ 2026-12-15。重开条件逐条满足。
