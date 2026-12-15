@@ -98,6 +98,9 @@ var analysisRoutePolicy = authz.Policy{
 	// 让 X0 读面在策略表里有明文表态，并由守卫测试钉住「读端点不得混进
 	// 任何变更档位」。
 	ReadOnlyGET: []string{
+		// 回测报告读面：analytics 的指标读面（POST /api/analysis/metrics）经服务
+		// 令牌回读 run.backtest_results 报告，与下面的读面同档（已认证即可）。
+		"GET /api/backtest/:id/report",
 		// QT-72 · X0：三 hash + result_status 的对外读面（只读
 		// quant.run_provenance ⋈ run.backtest_results，不写任何表）。
 		"GET /api/backtest/:id/provenance",

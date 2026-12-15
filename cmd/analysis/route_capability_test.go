@@ -70,6 +70,7 @@ func capabilityTestRouter(t *testing.T, sink CapabilityAuditSink) *gin.Engine {
 
 	ok := func(c *gin.Context) { c.String(http.StatusOK, "ok") }
 	r.POST("/api/backtest", ok)
+	r.GET("/api/backtest/:id/report", ok)
 	r.GET("/api/backtest/:id/provenance", ok)
 	r.GET("/api/unregistered-route", ok) // 故意制造「能力表里没有」的路由
 	return r
@@ -239,6 +240,18 @@ func TestCapability(t *testing.T) {
 	t.Run("真人调用不受能力闸影响（角色策略执法）", func(t *testing.T) {
 		r := capabilityTestRouter(t, nil)
 		w := doCapability(t, r, capabilityProbe{role: auth.RoleTrader, path: "/api/unregistered-route"})
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	})
+
+	t.Run("analytics 服务令牌带 run:read 读回测报告放行", func(t *testing.T) {
+		// QA 验收：analytics metrics 经服务令牌回读 core 报告；缺这条登记会
+		// 撞 no_capability_for_route（403），analytics 整个指标面 503。
+		r := capabilityTestRouter(t, nil)
+		w := doCapability(t, r, capabilityProbe{
+			claimsRole: auth.RoleService,
+			claimsCaps: []string{string(kitauth.CapRunRead)},
+			path:       "/api/backtest/r1/report",
+		})
 		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	})
 
