@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -170,6 +171,37 @@ func (b BlacklistPolicy) Validate() error {
 			b.SourcePolicy, BlacklistSourcePolicyFailClosed)
 	}
 	return nil
+}
+
+// ResolveVerifiedBlacklist 解析名单内容，并核对它与快照参数是**同一份**。
+//
+// 两个消费点（订单闸门 `CheckOrder` 与回测 PIT 的生产装配）走这**同一个**函数：
+// 各写一份校验时，任一侧漏掉 hash 比对，都会让「名单内容被换掉」只在另一条路径
+// 上被发现 —— 而黑名单的错误方向恰恰是「该拒的没拒」。
+//
+// 失败一律返回 error（调用方必须翻译成拒绝 / 装配失败），不做「查不到就当空名单」。
+func ResolveVerifiedBlacklist(ctx context.Context, reader BlacklistReader, policy BlacklistPolicy) (BlacklistList, error) {
+	if reader == nil {
+		return BlacklistList{}, errors.New("governance_blacklist rule is active but no list reader is configured — fail-closed")
+	}
+	list, err := reader.ResolveBlacklist(ctx, policy.ListVersionHash)
+	if err != nil {
+		return BlacklistList{}, fmt.Errorf("resolve list %s (%s) failed: %w",
+			policy.ListID, policy.ListVersionHash, err)
+	}
+	if list.ListID != policy.ListID {
+		return BlacklistList{}, fmt.Errorf("resolved list id %q != snapshot list_id %q — fail-closed",
+			list.ListID, policy.ListID)
+	}
+	derived, err := list.Hash()
+	if err != nil {
+		return BlacklistList{}, fmt.Errorf("list %s content is invalid: %w", policy.ListID, err)
+	}
+	if derived != policy.ListVersionHash {
+		return BlacklistList{}, fmt.Errorf("list %s content hash mismatch (snapshot %s, derived %s) — fail-closed",
+			policy.ListID, policy.ListVersionHash, derived)
+	}
+	return list, nil
 }
 
 // parseBlacklistPolicy 严格解析 `governance_blacklist` 的 params。

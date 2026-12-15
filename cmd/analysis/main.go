@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -186,6 +187,18 @@ func main() {
 			return nil, err
 		}
 		eng.SetRiskManager(riskManager)
+		// E-V31-3：窗口引擎与主引擎走**同一个**装配接缝（CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE）。
+		// 漏掉这一条，walk-forward 的每个窗口都会退回「没有名单」—— 而主引擎看起来已经接好，
+		// 更难发现（与上市日历种子同一个坑）。来源不可用 ⇒ 视图 nil + 缺口日志。
+		windowPITWired, pitErr := eng.AttachBlacklistPIT(context.Background(),
+			risk.ResolveGovernanceSource(), ak.Wiring.RiskPolicy)
+		if pitErr != nil {
+			return nil, fmt.Errorf("window engine: 回测黑名单 PIT 装配失败 (E-V31-3): %w", pitErr)
+		}
+		if windowPITWired {
+			logger.Info().Str("list_id", eng.BlacklistPIT().ListID()).
+				Msg("治理黑名单 PIT 已接入 walk-forward 窗口引擎 (E-V31-3)")
+		}
 		// V3 M4 T4：与主引擎同一个模型推理宿主实例（nil = 未启用 ⇒ 不接线）。
 		// 漏掉这一条，walk-forward 每个窗口的 run 起点都不会判模型路径。
 		if ak.Wiring.Model != nil {

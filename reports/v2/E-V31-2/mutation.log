@@ -95,3 +95,36 @@ ok  	tellurion/pkg/trading	0.010s
 **已知边界（如实）**：`BlacklistReader` 的**生产实现不存在** —— risk 不提供名单内容端点、
 core 不读 `risk.*` 表；快照带该族而未注入 reader 时构造期拒绝开跑（fail-closed）。
 装配面判定见 `docs/TASKS.md` 的 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 未做项 1。
+
+## 装配接缝腿（2026-12-16，生产装配 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE`）
+
+上面几条证的是「裁决判得对」与「生产调用点走到了裁决」；这一条证的是**装配本身**：
+名单内容来源可用 / 不可用时，闸门装配项与就绪态分别是什么。
+
+- 判据命令：`go test ./pkg/risk -run TestGovernanceSource -v`
+- 装配入口（唯一）：`risk.ResolveGovernanceSource()` → `GovernanceSource.RiskGateOptions()`
+  → `risk.NewStandardRiskEngine(policy, portfolio, nil, opts...)`；就绪态
+  `GovernanceSource.Readiness(policy)`，由 `cmd/analysis/kernel_wiring.go` 在启动日志里成列写出
+  （`governance_blacklist_order_gate` / `governance_blacklist_backtest_gate` / `overnight_degrade`）。
+- 今天的事实：来源恒为不可用（risk 无按 `list_version_hash` 的名单内容端点；
+  `docs/api-schema.md` 只有复核四端点且 `blacklist/*` 不对 `service` 角色开放；core 不读
+  `risk.*` 表）⇒ 就绪态 `not_configured`，快照带 `governance_blacklist` 时构造期失败
+  （fail-closed，服务拒绝启动）。
+- 改动面（终态 sha256）：
+  ```
+  pkg/risk/governance.go       998cb3380cf80408383aa08a193a77107c98235e00794b78c9ca4c877a39517b
+  pkg/risk/governance_test.go  255b9f6cde1d00ae382f2b4d276a30a1f51d0572e6b6403e45a0bae9425b487b
+  pkg/risk/blacklist.go        6f47c052df83bd0b2cfc62414a93d7ede0bd78022938d08dc626959bba4024b7
+  pkg/risk/checkorder.go       1e078b9048b88888a74df881347438a55a5839e7ac932ca4e8e3e087bf45c5fa
+  ```
+
+### M1 / `RiskGateOptions` 恒返回 nil（等于「来源可用也不注入」）
+
+```
+--- FAIL: TestGovernanceSource_WiredRejectsBlacklistedBuy
+    governance_test.go:108: "[]" should have 1 item(s), but has 0 —— 来源可用时必须注入唯一一个 reader 装配项
+FAIL	tellurion/pkg/risk
+```
+
+还原 `pkg/risk/governance.go` 后 sha256 回到 `998cb338…39517b`，`go test ./pkg/risk -run TestGovernanceSource` 复绿。
+

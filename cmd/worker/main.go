@@ -30,6 +30,7 @@ import (
 	"tellurion/pkg/bootstrap"
 	"tellurion/pkg/marketdata"
 	"tellurion/pkg/persistence"
+	"tellurion/pkg/risk"
 	"tellurion/pkg/storage"
 
 	// 策略注册表：worker 必须与 analysis 注册同一批内置策略，否则
@@ -94,6 +95,21 @@ func run() error {
 		return err
 	}
 	engine.SetRiskManager(bootstrap.BuildRiskManager(policy.Config, logger))
+	// E-V31-3 的装配面（CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE）：异步车道与 analysis
+	// 走**同一个**名单来源接缝。名单来源今天不可用 ⇒ 视图 nil（该门 not_evaluated，
+	// 行为与接线前逐位一致）；可用时按快照 as_of 装视图，可用但解析失败即拒绝启动。
+	// 为什么放在 BuildBacktestEngine 之外：限额真相源在 `LoadRiskPolicy`，名单与限额
+	// 必须来自同一份快照 —— 在 builder 里再取一次就是第二条真相。
+	if wired, pitErr := engine.AttachBlacklistPIT(context.Background(),
+		risk.ResolveGovernanceSource(), policy); pitErr != nil {
+		return fmt.Errorf("attach governance blacklist PIT (E-V31-3): %w", pitErr)
+	} else if wired {
+		logger.Info().Str("list_id", engine.BlacklistPIT().ListID()).
+			Msg("治理黑名单 PIT 已接入 worker 回测引擎 (E-V31-3)")
+	} else if policy.Blacklist != nil {
+		logger.Error().Str("gap", risk.GovernanceBlacklistSourceGap).
+			Msg("快照带 governance_blacklist 但名单来源不可用 —— worker 回测开仓闸门 not_evaluated（不是放行）")
+	}
 
 	registry := contracts.NewEngineRegistry()
 	registry.Register(contracts.DefaultKernel, engine)

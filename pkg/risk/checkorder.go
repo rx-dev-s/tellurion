@@ -346,26 +346,12 @@ func (r *StandardRiskEngine) CheckOrder(ctx context.Context, intent OrderIntent)
 // 全部失败腿都返回带 `blacklist:` 前缀的原因（最终落成 `*RejectionError.Rule`），
 // 不允许把「查不到 / 对不上」翻译成「没名单所以放行」。
 func (r *StandardRiskEngine) blacklistReason(ctx context.Context, intent OrderIntent) string {
-	if r.blacklist == nil {
-		return "blacklist: governance_blacklist rule is active but no list reader is configured — fail-closed"
-	}
 	policy := r.policy.Blacklist
-	list, err := r.blacklist.ResolveBlacklist(ctx, policy.ListVersionHash)
+	// 内容寻址与身份校验只有一份实现（`ResolveVerifiedBlacklist`）：回测 PIT 的
+	// 生产装配用同一函数，两条路径不会在「list_id / hash 对不上」上分叉。
+	list, err := ResolveVerifiedBlacklist(ctx, r.blacklist, *policy)
 	if err != nil {
-		return fmt.Sprintf("blacklist: resolve list %s (%s) failed: %v",
-			policy.ListID, policy.ListVersionHash, err)
-	}
-	if list.ListID != policy.ListID {
-		return fmt.Sprintf("blacklist: resolved list id %q != snapshot list_id %q — fail-closed",
-			list.ListID, policy.ListID)
-	}
-	derived, err := list.Hash()
-	if err != nil {
-		return fmt.Sprintf("blacklist: list %s content is invalid: %v", policy.ListID, err)
-	}
-	if derived != policy.ListVersionHash {
-		return fmt.Sprintf("blacklist: list %s content hash mismatch (snapshot %s, derived %s) — fail-closed",
-			policy.ListID, policy.ListVersionHash, derived)
+		return "blacklist: " + err.Error()
 	}
 	entry, blocked := list.BlockingEntry(intent.Symbol, intent.Ts)
 	if !blocked {

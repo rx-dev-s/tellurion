@@ -58,4 +58,33 @@ go test ./pkg/risk -run TestOvernightDegrade -v
 PASS
 ok  	tellurion/pkg/risk
 exit 0
+
+## 挂点缺席腿（2026-12-16，`CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE`）
+
+上面两刀证的是「降级算得对」；这一条证的是**core 没有替它接一个假挂点**：
+`ApplyOvernightDegrade` 的调用方是盘前作业（`I-V32.P3`，`tellurion-orchestration`），
+core 没有盘前/日初作业入口，`RiskManager` 也没有运行期改配置入口。
+
+- 判据命令：`go test ./internal/repoguard -run TestOvernightDegradeHasNoProductionCaller -v`
+- 判据：生产代码（非 `_test.go`、非 repoguard 自身）里 `ApplyOvernightDegrade(` 的出现处
+  只能是定义文件 `pkg/risk/overnight.go`；正向对照 = 该定义必须仍在（否则守卫空转）。
+- 改动面（终态 sha256）：
+  ```
+  internal/repoguard/governance_overnight_unwired_test.go  8843756fb1357f180e434c689fc0707f1426aae0d4db873bf24b633a3539a05a
+  ```
+
+### M4 / 在 `pkg/risk/governance.go` 造一个「启动时调一次」的调用点
+
+```
+--- FAIL: TestOvernightDegradeHasNoProductionCaller
+    隔夜缺数据降级出现了生产调用点：[pkg/risk/governance.go]
+FAIL	tellurion/internal/repoguard
+```
+
+还原后 `sha256sum -c` 逐字节一致（`8843756f…3539a05a`），复绿：
+
+```
+ok  	tellurion/internal/repoguard	0.115s
+```
+
 ```
