@@ -92,7 +92,7 @@ var engineFieldWhitelist = []string{
 	// 装配
 	"mu", "config", "provider", "logger",
 	"stateStore", "riskManager", "dataAdapter", "store", "adjStore",
-	"provWriter", "provenanceOff", "liveBridge", "executionBridge", "rng",
+	"provWriter", "liveBridge", "executionBridge", "rng",
 	// QT-66：规则快照 hash 取数口是装配期只读依赖（run 提交时读一次，
 	// 不写；生命期与 store / router 同型）。
 	"riskRulesProvider",
@@ -137,7 +137,7 @@ var engineFieldWhitelist = []string{
 	// breakerTakeoverStore 同型。
 	"turnoverLedger", "turnoverCfg",
 	// V3 M4 T4（CORE-V3-M4-BASELINE-FALLBACK）：模型推理端口是**装配期一次性**注入的
-	// 只读依赖（WithModelDecider），run 内只在 run 起点判一次「模型路径可用不可用」，
+	// 只读依赖（SetModelDecider），run 内只在 run 起点判一次「模型路径可用不可用」，
 	// 不写任何 run 状态、也不持「上一次输出」（那正是 D-5 禁止的静默降级）。
 	// 与 riskRulesProvider / monitorDetector 同型，故不进 engineSeedFields。
 	"modelDecider",

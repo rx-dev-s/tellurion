@@ -1,5 +1,5 @@
-// Package observability provides Prometheus metrics and request_id /
-// trace propagation middleware for the Quant Lab services.
+// Package observability provides Prometheus metrics and an observed outbound
+// HTTP transport for the Quant Lab services.
 //
 // Sprint 6 P0-3 (ADR-017 §1): the four core metrics exposed at
 // /metrics are:
@@ -8,10 +8,6 @@
 //  2. http_client_requests_total{service,status}       — Counter
 //  3. llm_tokens_total{provider,model}                 — Counter
 //  4. cache_hit_ratio{kind}                            — Gauge
-//
-// Plus a request_id (X-Request-ID header) that is generated for
-// inbound requests and propagated to outbound HTTP calls so log
-// lines can be correlated end-to-end across services.
 //
 // K16 ② · 侧车 round-trip 观测（NautilusTrader 双内核）：另注册两条
 // NT 侧车专用指标 —— nt_sidecar_calls_total{outcome}（成败计数，失败率 =
@@ -34,12 +30,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 )
-
-// RequestIDHeader is the canonical header used to propagate the
-// per-request correlation token. It is intentionally distinct from
-// the W3C `traceparent` header so that we can layer OTel on top
-// later without breaking existing tooling that scrapes X-Request-ID.
-const RequestIDHeader = "X-Request-ID"
 
 // Metrics is the central handle to the four core metrics described
 // in ADR-017 §1. Construct it once at process startup via NewMetrics

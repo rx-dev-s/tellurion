@@ -15,7 +15,7 @@ package backtest
 //   - 必需参数（config, provider）vs 可选参数（riskManager, executionPort）
 //     在签名层面分离
 //   - 测试构造更简洁：
-//       NewEngineWithOptions(cfg, prov, WithRiskManager(mockRM), WithLiveTrader(fakeT))
+//       NewEngineWithOptions(cfg, prov, WithRiskManager(mockRM))
 //   - 未来扩展无需修改 Engine struct（直接新加一个 With* 选项）
 //
 // Backward Compat (per ADR-020 §2)：
@@ -25,14 +25,11 @@ package backtest
 //   - pkg/strategy.SetFactorCache 同步保留
 //
 // 与桥接组件的关系：
-//   - WithLiveTrader / WithExecutionService 直接调用 bridge.Set
 //   - WithRiskManager 写入 e.riskManager（in-process 风控不走 bridge）
-//   - WithDataAdapter 写入 e.dataAdapter（multi-source 适配）
 //   - WithStore 写入 e.store（factor DB 预热）
 
 import (
 	"github.com/rs/zerolog"
-	"tellurion/pkg/marketdata"
 	"tellurion/pkg/risk"
 	"tellurion/pkg/sandbox/wasm"
 	"tellurion/pkg/strategy"
@@ -52,18 +49,6 @@ func WithRiskManager(rm *risk.RiskManager) EngineOption {
 		e.mu.Lock()
 		e.riskManager = rm
 		e.mu.Unlock()
-	}
-}
-
-// WithDataAdapter 注入多数据源适配器。传 nil 退回原始 provider。
-func WithDataAdapter(adapter *marketdata.DataAdapter) EngineOption {
-	return func(e *Engine) {
-		e.mu.Lock()
-		e.dataAdapter = adapter
-		e.mu.Unlock()
-		if adapter != nil {
-			e.logger.Info().Str("source", adapter.Primary()).Msg("DataAdapter attached via WithDataAdapter")
-		}
 	}
 }
 
@@ -102,19 +87,6 @@ func WithRunProvenanceWriter(w RunProvenanceWriter) EngineOption {
 	}
 }
 
-// WithoutRunProvenance 关闭 provenance 写入。
-//
-// 只给「挂了一个只读库 / 纯内存演示」的装配用：默认语义是「有 store 就写」，
-// 而那些装配连接池没有写权限、也没有 run_provenance 表。生产路径不要用它 ——
-// 没有留痕的 run 查不到自己的输入。
-func WithoutRunProvenance() EngineOption {
-	return func(e *Engine) {
-		e.mu.Lock()
-		e.provenanceOff = true
-		e.mu.Unlock()
-	}
-}
-
 // WithRiskRulesProvider 注入 risk 规则快照 hash 的取数口（QT-66）。
 // 传 nil 表示「未接线」：此后每个要写 provenance 的 run 都会失败，不再落空值；
 // 非 nil 时每次 run 提交取一次 hash，取不到同样即 run 失败。
@@ -130,32 +102,6 @@ func WithRiskRulesProvider(p RiskRulesProvider) EngineOption {
 func WithDatasetVersionResolver(r DatasetVersionResolver) EngineOption {
 	return func(e *Engine) {
 		e.SetDatasetVersionResolver(r)
-	}
-}
-
-// WithLiveTrader 注入执行通道（QT-51：execution.ExecutionPort）。
-//
-// 实盘 / paper 的 trading.LiveTrader 需由装配层先适配成 ExecutionPort
-// （见 cmd/analysis/wiring 的 AttachLiveTrader）；回测包不再 import pkg/trading。
-// 等价于 SetLiveTrader。
-func WithLiveTrader(port ExecutionPort) EngineOption {
-	return func(e *Engine) {
-		e.liveBridge.Set(port)
-	}
-}
-
-// WithExecutionService 注入 ExecutionService。等价于 SetExecutionService。
-func WithExecutionService(svc ExecutionService) EngineOption {
-	return func(e *Engine) {
-		e.executionBridge.Set(svc)
-	}
-}
-
-// WithParallelWorkers 设置并发拉取 worker 数。<= 0 表示串行（1 worker）。
-// 必须在 RunBacktest 之前调用。
-func WithParallelWorkers(n int) EngineOption {
-	return func(e *Engine) {
-		e.parallelWorkers = n
 	}
 }
 
@@ -180,30 +126,6 @@ func WithSignalProvider(p strategy.SignalProvider) EngineOption {
 	}
 }
 
-// WithModelDecider 注入可选模型推理端口（V3 M4 T4）。
-//
-// 传 nil（默认）= 建模未接：引擎行为与接线前逐字节一致，日循环不产生任何推理调用。
-// 传非 nil 时，run 起点判一次「模型路径可用不可用」：
-//   - 回退（模型不可用 / 推理失败 / 超差）⇒ 记 Warn 后照常跑确定性基线；
-//   - 拒绝 / 版本锚不可交付 ⇒ 本次 run 失败，不产出结果（不伪造成功）。
-//
-// 端口故意窄到一个 `Decide`：引擎不该知道宿主怎么装配、策略怎么校验、基线怎么算。
-func WithModelDecider(d ModelDecider) EngineOption {
-	return func(e *Engine) {
-		e.SetModelDecider(d)
-	}
-}
-
-// WithRouter 注入规范层透明路由（D1 产物）—— D6 日内分钟快照预加载的
-// 唯一取数通道（回测启动前经 Router.Bars 取 1m；运行时禁止策略直查
-// provider，红线）。传 nil = 不预热，IntradayAware 策略用到日内特征
-// 时明确失败。等价于 SetRouter。
-func WithRouter(r *marketdata.Router) EngineOption {
-	return func(e *Engine) {
-		e.SetRouter(r)
-	}
-}
-
 // WithStateStore 注入自定义 StateStore（P1-18, ADR-020）。
 //
 // 默认 Engine 使用 LRUStateStore（capacity=1000）。以下场景可注入：
@@ -223,23 +145,6 @@ func WithStateStore(store StateStore) EngineOption {
 		e.stateStore = store
 		e.mu.Unlock()
 		e.logger.Info().Msg("Custom StateStore attached via WithStateStore")
-	}
-}
-
-// WithStateStoreCapacity 便捷选项：用给定容量构建 LRUStateStore。
-// 等价于 WithStateStore(NewLRUStateStore(capacity))。
-// capacity <= 0 时回退为 NoopStateStore（无界）。
-func WithStateStoreCapacity(capacity int) EngineOption {
-	return func(e *Engine) {
-		if capacity <= 0 {
-			e.mu.Lock()
-			e.stateStore = NewNoopStateStore()
-			e.mu.Unlock()
-			return
-		}
-		e.mu.Lock()
-		e.stateStore = NewLRUStateStore(capacity)
-		e.mu.Unlock()
 	}
 }
 
@@ -277,17 +182,6 @@ func WithWASMShardBudget(b wasm.ShardBudget) EngineOption {
 	return func(e *Engine) {
 		e.mu.Lock()
 		e.wasmShardBudget = b
-		e.mu.Unlock()
-	}
-}
-
-// WithWASMShardObserver 注入 symbol scope 分片指标的观察面（QT-25 ③）。
-// 接口与 RunObserver 同口径：pkg/backtest 只定义窄接口，不 import
-// pkg/observability；*observability.Metrics 隐式实现。
-func WithWASMShardObserver(ob WASMShardObserver) EngineOption {
-	return func(e *Engine) {
-		e.mu.Lock()
-		e.wasmShardObserver = ob
 		e.mu.Unlock()
 	}
 }

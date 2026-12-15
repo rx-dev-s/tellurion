@@ -50,9 +50,9 @@ type ModelDecider interface {
 	Decide(ctx context.Context, in coremodel.Input) (coremodel.Decision, error)
 }
 
-// SetModelDecider 注入可选模型推理端口（V3 M4 T4），等价于 `WithModelDecider`。
+// SetModelDecider 注入可选模型推理端口（V3 M4 T4）。
 //
-// 两个入口指向同一处赋值：`WithModelDecider` 给 `NewEngineWithOptions` 的调用方，
+// 唯一装配入口：`SetModelDecider`（装配层在构造引擎后调用）。
 // 本方法给「引擎先构造、后接线」的生产装配（strategy-runtime 模块 Init、
 // walk-forward 窗口工厂、`bootstrap.BuildBacktestEngine`）。传 nil = 未接。
 func (e *Engine) SetModelDecider(d ModelDecider) {

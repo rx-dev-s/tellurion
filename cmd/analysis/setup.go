@@ -54,17 +54,6 @@ func initStore(v *viper.Viper, logger zerolog.Logger) *storage.PostgresStore {
 	return bootstrap.InitStore(v, logger)
 }
 
-// InsecureExposureLoopbackPublished 别名保留（取值唯一权威在 bootstrap）。
-const InsecureExposureLoopbackPublished = bootstrap.InsecureExposureLoopbackPublished
-
-func authExposureOK(exposure string) bool { return bootstrap.AuthExposureOK(exposure) }
-
-func decideAuthStartup(secret string, allowInsecure bool, bindHost string, insecureExposure string) bootstrap.AuthStartup {
-	return bootstrap.DecideAuthStartup(secret, allowInsecure, bindHost, insecureExposure)
-}
-
-func isLoopbackHost(host string) bool { return bootstrap.IsLoopbackHost(host) }
-
 func initAuth(v *viper.Viper, store *storage.PostgresStore, logger zerolog.Logger) *auth.Service {
 	return bootstrap.InitAuth(v, store, logger)
 }

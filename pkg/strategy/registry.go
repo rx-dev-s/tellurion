@@ -4,7 +4,6 @@ package strategy
 import (
 	"errors"
 	"fmt"
-	"plugin"
 	"sync"
 
 	"github.com/rs/zerolog"
@@ -228,12 +227,8 @@ type StrategyInfo struct {
 // DefaultRegistry is the global strategy registry instance.
 var DefaultRegistry = NewRegistry()
 
-// Logger for the default registry
-var defaultLogger zerolog.Logger
-
 // Init initializes the default registry with a logger.
 func Init(logger zerolog.Logger) {
-	defaultLogger = logger.With().Str("component", "strategy_registry").Logger()
 	DefaultRegistry = NewRegistry()
 }
 
@@ -277,38 +272,6 @@ func GlobalListWithInfo() []StrategyInfo {
 	return DefaultRegistry.ListWithInfo()
 }
 
-// LoadPlugins loads strategies from dynamically linked plugin files.
-// This enables adding new strategies without rebuilding the main binary.
-//
-// 插件导出的是一个实例（`Strategy` 符号），所以它按共享方式注册：
-// NewInstance 取不到它，回测执行路径会明确失败而不是悄悄共用一份跨 run 的
-// 状态。要让插件也能 per-run，插件得导出构造函数——那属 abi v2 / QT-26 的
-// 接线范围，不在本单里假装支持。
-func LoadPlugins(pluginPaths []string) error {
-	for _, path := range pluginPaths {
-		plug, err := plugin.Open(path)
-		if err != nil {
-			return fmt.Errorf("failed to open plugin %s: %w", path, err)
-		}
-
-		symStrategy, err := plug.Lookup("Strategy")
-		if err != nil {
-			return fmt.Errorf("plugin %s does not export Strategy symbol: %w", path, err)
-		}
-
-		strategy, ok := symStrategy.(Strategy)
-		if !ok {
-			return fmt.Errorf("plugin %s Strategy symbol does not implement Strategy interface", path)
-		}
-
-		if err := GlobalRegister(strategy); err != nil {
-			return fmt.Errorf("failed to register plugin strategy %s: %w", path, err)
-		}
-	}
-
-	return nil
-}
-
 // AutoRegister registers all built-in strategies.
 // This is called at startup to register hardcoded strategies.
 func AutoRegister() error {
@@ -329,121 +292,6 @@ func RegisterByReflection(strategies []Strategy) error {
 // NewPlugin creates a plugin symbol for dynamic loading.
 func NewPlugin(s Strategy) Strategy {
 	return s
-}
-
-// ─── Backward Compatibility with domain.Strategy ──────────────────────────────────
-
-// Deprecated: domain.Strategy is removed in ODR-013 P1-25. The old registry
-// is no longer used; retained as a thin wrapper only so the file compiles
-// during the transition. It will be deleted in a follow-up commit.
-//
-// All callers should migrate to the canonical strategy.Strategy interface
-// (which is what `Registry` below uses).
-type oldRegistry struct {
-	factories map[string]StrategyFactory
-	instances map[string]Strategy
-	mu        sync.RWMutex
-	logger    zerolog.Logger
-}
-
-func newOldRegistry(logger zerolog.Logger) *oldRegistry {
-	return &oldRegistry{
-		factories: make(map[string]StrategyFactory),
-		instances: make(map[string]Strategy),
-		logger:    logger.With().Str("component", "strategy_registry_legacy").Logger(),
-	}
-}
-
-// DefaultOldRegistry is the global registry for the deprecated API.
-// It is intentionally uninitialised — old callers will get a clear error.
-var DefaultOldRegistry *oldRegistry
-
-// OldInit is a no-op retained for library consumers of the deprecated API.
-// Its original reason for existing — satisfying the cmd/strategy main entry
-// point — is gone with that service (REV-16, ADR-012 closed). The old strategy
-// registration API (Register/GetStrategy) returns errors instead of mutating
-// state, so calling this only logs a deprecation warning.
-func OldInit(logger zerolog.Logger) {
-	logger.Warn().Msg("strategy.OldInit is deprecated (ODR-013 P1-25) and is a no-op")
-}
-
-// Register is the deprecated old-API strategy registration. It always
-// returns an error directing the caller to use the new Registry.
-func Register(name string, factory StrategyFactory) error {
-	return fmt.Errorf("strategy.Register(%q) is removed in ODR-013 P1-25; "+
-		"use strategy.GlobalRegister with pkg/strategy.Strategy instead", name)
-}
-
-// GetStrategy is the deprecated lookup. It always returns an error.
-func GetStrategy(name string) (Strategy, error) {
-	return nil, fmt.Errorf("strategy.GetStrategy(%q) is removed in ODR-013 P1-25; "+
-		"use strategy.GlobalGet with pkg/strategy.Strategy instead", name)
-}
-
-// ListStrategies is the deprecated list. It returns an empty slice.
-func ListStrategies() []string {
-	return nil
-}
-
-// ReloadStrategy is the deprecated reload. It always returns an error.
-func ReloadStrategy(name string) error {
-	return fmt.Errorf("strategy.ReloadStrategy(%q) is removed in ODR-013 P1-25; "+
-		"use strategy.GlobalRegister with the new pkg/strategy.Strategy instead", name)
-}
-
-// ConfigureStrategy applies parameter overrides to a registered strategy.
-// The strategy must implement the Configurable sub-interface (P1-24,
-// ADR-020 §4). Strategies that omit Configurable get a clear error.
-//
-// New code should call `strategy.AsConfigurable(s).Configure(params)`
-// directly rather than going through this registry helper — the
-// registry path is retained for backward compatibility with callers
-// that look up strategies by name.
-//
-// 工厂注册（RegisterFactory）的条目在这里**明确拒绝**（QT-11）：本函数改的是
-// 注册表里那一份，而 run 用的是 NewInstance 造的新实例，改了等于没改。
-// run 级参数投递是 QT-20 的口径，不在这里假装生效。
-func ConfigureStrategy(name string, params map[string]any) error {
-	shared, err := DefaultRegistry.IsShared(name)
-	if err != nil {
-		return fmt.Errorf("strategy not found: %s", name)
-	}
-	if !shared {
-		return fmt.Errorf("strategy %s is registered with a factory: ConfigureStrategy would only mutate the "+
-			"registration prototype, not the per-run instances NewInstance produces (run-level params are QT-20)", name)
-	}
-	s, err := DefaultRegistry.Get(name)
-	if err != nil {
-		return fmt.Errorf("strategy not found: %s", name)
-	}
-	c := AsConfigurable(s)
-	if c == nil {
-		return fmt.Errorf("strategy %s does not implement strategy.Configurable", name)
-	}
-	if err := c.Configure(params); err != nil {
-		return fmt.Errorf("failed to configure strategy %s: %w", name, err)
-	}
-	if defaultLogger.GetLevel() != zerolog.Disabled {
-		defaultLogger.Info().Str("strategy", name).Interface("params", params).Msg("Strategy reconfigured")
-	}
-	return nil
-}
-
-// ReloadAll is the deprecated bulk reload. It always returns an error.
-func ReloadAll() error {
-	return fmt.Errorf("strategy.ReloadAll is removed in ODR-013 P1-25; " +
-		"use the new strategy.Registry directly")
-}
-
-// ReloadAllStrategies is an alias for ReloadAll (for backward compatibility).
-func ReloadAllStrategies() error {
-	return ReloadAll()
-}
-
-// GetStrategyInfo is the deprecated info lookup. It always returns an error.
-func GetStrategyInfo(name string) (*StrategyInfo, error) {
-	return nil, fmt.Errorf("strategy.GetStrategyInfo(%q) is removed in ODR-013 P1-25; "+
-		"use the new strategy.Registry.ListWithInfo() instead", name)
 }
 
 func init() {

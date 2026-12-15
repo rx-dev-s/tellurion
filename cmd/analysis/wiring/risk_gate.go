@@ -128,8 +128,9 @@ var _ risk.PortfolioReader = (*LivePortfolioReader)(nil)
 
 // latestQuoteProvider 是「自带时戳的实时快照」这条取数口。
 //
-// 它**不进** `marketdata.Provider` 接口：只有 `*marketdata.RealtimeProvider` 实现它，而分析栈
-// 今天装的是 `DataAdapter`（无 quote）。用窄接口 + 类型断言取值，缺这条口子时如实退到 K 线档，
+// 它**不进** `marketdata.Provider` 接口：core 今天没有任何 Provider 实现它
+// （原 `*marketdata.RealtimeProvider` 已随死代码清理删除），分析栈装的是
+// `DataAdapter`（无 quote）。用窄接口 + 类型断言取值，缺这条口子时如实退到 K 线档，
 // 不为了「让新鲜度可判」给 `Provider` 加一个没人实现的方法。
 type latestQuoteProvider interface {
 	GetLatestQuote(symbol string) (marketdata.Quote, error)

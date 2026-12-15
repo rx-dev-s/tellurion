@@ -388,7 +388,7 @@ func (p *LocalSignalProvider) Signals(ctx context.Context, scope Scope, asOf tim
 		return nil, classifyExecutionError(contracts.ErrContractBreach,
 			apperrors.Wrap(err, apperrors.ErrCodeNotFound,
 				fmt.Sprintf("strategy %q not registered (strategy-service signal fallback removed per OBS-11/ADR-012); available: %v",
-					scope.Strategy, ListStrategies()), "getSignals"))
+					scope.Strategy, GlobalList()), "getSignals"))
 	}
 
 	if fa, ok := strat.(FactorAware); ok && p.factorReader != nil {

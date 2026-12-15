@@ -11,7 +11,7 @@ package repoguard
 //     `plugin.Open`（`pkg/strategy/registry.go` 的人工热插拔，ADR-001 保留），所以
 //     这条判据必须钉在 `pkg/model` 这一棵树上，而不是全仓禁词。
 //  2. **推理端口必须接在 run 起点**。端口声明了却没人调用，等于「零件在、没通电」：
-//     `WithModelDecider` 会把宿主装进引擎，但如果 `runBacktestInternal` 不再调用
+//     `SetModelDecider` 会把宿主装进引擎，但如果 `runBacktestInternal` 不再调用
 //     `decideModelAtRunStart`，模型路径就永远判不到，回退语义也永远不会发生。
 //
 // 判据只吃 AST 与源文本：注释里出现 `plugin.Open`（本仓大量设计说明里都有）不算命中。
@@ -97,7 +97,7 @@ func TestModelDeciderIsWiredAtRunStart(t *testing.T) {
 	engineSrc, err := os.ReadFile(filepath.Join(root, filepath.FromSlash("pkg/backtest/engine.go")))
 	require.NoError(t, err)
 	assert.Contains(t, string(engineSrc), "rc.decideModelAtRunStart(",
-		"run 起点丢了模型路径判定 —— WithModelDecider 装了宿主却永远不会被调用（零件在、没通电）")
+		"run 起点丢了模型路径判定 —— SetModelDecider 装了宿主却永远不会被调用（零件在、没通电）")
 
 	portSrc, err := os.ReadFile(filepath.Join(root, filepath.FromSlash("pkg/backtest/model_decider.go")))
 	require.NoError(t, err)
@@ -105,9 +105,6 @@ func TestModelDeciderIsWiredAtRunStart(t *testing.T) {
 		"推理端口必须声明在 pkg/backtest/model_decider.go（引擎侧的窄口，只有 Decide 一个方法）")
 	assert.Contains(t, string(portSrc), "apperrors.ErrCodeInternal",
 		"模型路径不可交付必须让 run 失败（拒绝 / 版本锚缺失不得被吞成「跑完了」）")
-
-	optionsSrc, err := os.ReadFile(filepath.Join(root, filepath.FromSlash("pkg/backtest/options.go")))
-	require.NoError(t, err)
-	assert.Contains(t, string(optionsSrc), "func WithModelDecider(",
-		"推理端口的装配入口 WithModelDecider 不见了 —— 装配层将无法接线")
+	assert.Contains(t, string(portSrc), "func (e *Engine) SetModelDecider(",
+		"推理端口的装配入口 SetModelDecider 不见了 —— 装配层将无法接线")
 }
