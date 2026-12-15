@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -245,6 +247,51 @@ func TestRun_LimitsReachTheChild(t *testing.T) {
 	require.Len(t, lines, 2, "expected nofile and cpu, got %q", stdout.String())
 	assert.Equal(t, "777", lines[0], "RLIMIT_NOFILE must be in force in the child")
 	assert.Equal(t, "7", lines[1], "RLIMIT_CPU must be in force in the child")
+}
+
+// TestRun_FileSizeLimitIsEnforcedOnWrite is the core leg of E-V39-3 /
+// I-V39.P4: "限制读写"的写侧必须真的生效，而不只是把 `ulimit -f` 写进脚本。
+//
+// The existing TestLimitScript_AppliesEveryRequestedLimit only proves the
+// wrapper EMITS the ulimit; this proves the kernel actually caps the child.
+// The child is told to write 8x the cap, so:
+//
+//   - with RLIMIT_FSIZE in force the write fails part-way and the file on
+//     disk never exceeds the cap;
+//   - if the FileSize branch in rlimit_posix.go is removed, the same child
+//     writes all 64 KiB and exits 0, turning both assertions red.
+//
+// The read half (RLIMIT_NOFILE) and the process half (RLIMIT_NPROC) are
+// pinned by TestRun_LimitsReachTheChild and
+// TestRun_NumProcsIsEitherEnforcedOrReportedUnsupported respectively. The
+// machine-readable capability declaration is deliberately NOT duplicated in
+// this repo — its single truth is tellurion-kit's
+// sandbox/runner.SandboxCapabilities().
+func TestRun_FileSizeLimitIsEnforcedOnWrite(t *testing.T) {
+	t.Parallel()
+
+	if _, err := exec.LookPath("dd"); err != nil {
+		t.Skip("dd is not installed, so the real-write half of RLIMIT_FSIZE cannot be exercised here")
+	}
+
+	const (
+		fileSizeCap = 8 << 10  // 8 KiB
+		writeBytes  = 64 << 10 // 8x the cap, so an uncapped child is unmistakable
+	)
+	dir := t.TempDir()
+
+	r := New()
+	_, stderr, err := r.Run(context.Background(), "sh",
+		[]string{"-c", fmt.Sprintf("dd if=/dev/zero of=out.bin bs=1024 count=%d 2>/dev/null", writeBytes/1024)},
+		Options{Dir: dir, Limits: &Limits{FileSize: fileSizeCap}})
+	require.Error(t, err,
+		"a write past RLIMIT_FSIZE must fail the child; stderr: %s", stderr.String())
+
+	out := filepath.Join(dir, "out.bin")
+	info, statErr := os.Stat(out)
+	require.NoError(t, statErr, "the child must have created out.bin before hitting the cap")
+	assert.LessOrEqual(t, info.Size(), int64(fileSizeCap),
+		"RLIMIT_FSIZE must cap the bytes on disk; without it the child writes %d bytes", writeBytes)
 }
 
 // TestRun_LimitsDoNotTouchTheParent is the regression guard for AUD-11.
