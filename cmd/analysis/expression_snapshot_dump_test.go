@@ -23,12 +23,17 @@ package main
 // ─── 用法（core 仓；改完注册表或 agent 新增候选后重跑）───────────────
 //
 //	SNAPSHOT_IN=<agent 仓 testdata/core_expression_snapshot.json> \
-//	SNAPSHOT_OUT=<同上路径> CORE_COMMIT=$(git rev-parse HEAD) \
+//	SNAPSHOT_OUT=<同上路径> \
 //	go test ./cmd/analysis -run '^TestDumpAgentExpressionSnapshot$' -count=1 -v
 //
 // `SNAPSHOT_IN` 只用于取「要对拍哪些表达式」（`gate_probes[].expression`）；
 // 新增候选时先在 `gate_probes` 里补一行表达式文本（结论留空），再由本工具
 // 现算判定。判定不读输入文件里的任何结论，避免「拿旧结论冒充新判定」。
+//
+// 输出**逐字节可复现**：provenance 只装确定性字段（不含 commit / 时间戳），
+// 同一份 core 源码 + 同一份 `SNAPSHOT_IN` 必得同一份字节。agent CI 的
+// `cross-repo-guards` job 正是靠这一点做 `diff` 新鲜度校验（core 的算子目录
+// 或闸门判定变了而没人刷新快照 ⇒ 那里红）。
 //
 // 未设 `SNAPSHOT_OUT` 时本用例 SKIP —— 它不是回归判据，是快照生成器。
 
@@ -48,14 +53,15 @@ import (
 )
 
 // coreSnapshotProvenance 是快照的来源坐标（与 agent 侧同名结构逐字段对应）。
+//
+// 只装**确定性**字段：commit / 抓取时间这类每次都会变的值不进快照，否则
+// 文件无法逐字节复现，agent CI 的 `diff` 新鲜度校验就会永远红。
 type coreSnapshotProvenance struct {
 	Source            string `json:"source"`
 	Capture           string `json:"capture"`
-	CoreCommit        string `json:"core_commit"`
 	RegistryVersion   string `json:"registry_version"`
 	RegistryHash      string `json:"registry_hash"`
 	OperatorSetDigest string `json:"operator_set_digest"`
-	CapturedAt        string `json:"captured_at"`
 }
 
 // coreSnapshotProbe 是一条闸门判定探针。Valid 由本仓 handler 现算。
@@ -157,11 +163,9 @@ func TestDumpAgentExpressionSnapshot(t *testing.T) {
 		Provenance: coreSnapshotProvenance{
 			Source:            "tellurion (core) cmd/analysis: GET /api/expression/catalog + POST /api/expression/validate",
 			Capture:           "core 真实 handler（httptest 进程内，availability probe 未装 ⇒ unknown）",
-			CoreCommit:        os.Getenv("CORE_COMMIT"),
 			RegistryVersion:   expression.RegistryVersion,
 			RegistryHash:      expression.RegistryHash(),
 			OperatorSetDigest: operatorSetDigest(expression.AvailableOperators()),
-			CapturedAt:        os.Getenv("CAPTURED_AT"),
 		},
 		Operators:  body.Operators,
 		GateProbes: probes,
