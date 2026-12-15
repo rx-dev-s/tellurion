@@ -2506,3 +2506,155 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 - **定时任务触发复核（2026-12-15T19:48Z）**：`Backup Terraform State` 的 `schedule` 已触发成功（run `49628029089`，19:30:27Z，产物 `homelab.tfstate.20261215T193033Z.gz` 1959B + sha256）；`Backup QA PostgreSQL` 的 `schedule` 截至 19:48Z 仍无运行（cron `43 */6 * * *`，GitHub 调度有延迟；手工跑通 + 恢复演练已 PASS，待下个窗口复核）。
 
 **收口（2026-12-16）**：①–⑦ 全部实测通过（各项证据见上）；① 按验收备选路径「换凭证后连跑 3 次绿」通过（3 次 `workflow_dispatch` 全绿，另 push 触发 run `49631771816` success）。残留（不阻塞本单验收、另立单）：个人账号 PAT 仍有到期风险，到期提醒 / Deploy Key / GitHub App 替换未做；`Backup QA PostgreSQL` 的 `schedule` 首触发待下个 cron 窗口复核（手工备份与恢复演练已 PASS）。
+
+---
+
+## 2026-12-16 台账归档搬入（V40 幂等落库单 + X-QA-AGENTIC-OPS 伞）
+
+> 来源：2026-12-16 台账归档（docs-governance）。本批只改台账，零业务代码、零 DDL；以下两条已收口 ✅
+> 原文自 `docs/TASKS.md` 逐字搬运，未改写、未重算证据；标题上方补 `<a id="<ID>">` 锚供索引跳转。
+
+| ID | 标题 | 收口日期 | commit | 证据 |
+|---|---|---|---|---|
+| `CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST` | 同步腿幂等键落库（`quant.idempotency_keys`，与建 run 同事务） | 2026-12-16 | PR #40 `83484c6`；CI run `49617216588` | [原文](#CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST) |
+| `X-QA-AGENTIC-OPS` | QA 环境智能体运维（观测层 / 只读 MCP / 白名单写网关 / OTel 埋点） | 2026-12-16 | 主面收口；证据见正文「施工进展」 | [原文](#X-QA-AGENTIC-OPS) |
+
+<a id="CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST"></a>
+
+### CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST · 同步腿幂等键落库（`quant.idempotency_keys`，与建 run 同事务）[P2] ✅ 2026-12-16 实现（真库 / 并发已验证：CI run 49617216588；PR #40 `83484c6`）
+
+> 档 5（v2 门禁）· 来源：`docs/SPEC.md`「幂等入口」一节（`CORE-V2-V40-BACKTEST-IDEMPOTENCY`，2026-12-01）的
+> 「存储与能力边界」与其中「什么时候必须换成库表唯一键」三条切换判据；实现入口
+> `cmd/analysis/backtest_idempotency.go`。跨仓指针：`tellurion-orchestration:docs/TASKS.md` 的
+> 「core 同步腿的幂等落库」一条改指本条。
+
+- **① 目标**：同步腿（`POST /api/backtest` 的 legacy 同步信封）带 `Idempotency-Key` 时，幂等结论落
+  `quant.idempotency_keys`，且与建 run（`run.backtest_results` 写行）在**同一事务**提交；core 重启后
+  同键同口径仍返回原 run，不再重跑。
+- **② 现状（2026-12-16 实测）**：只有**进程内存表**（`cmd/analysis/backtest_idempotency.go`，24h TTL，
+  在飞记录不淘汰）。适用边界 = 单实例 core + 进程存活期；**重启丢记录、多副本各自一份**，两种情况下
+  同键会再跑一次。异步腿的跨重启判重由编排的 `run.backtest_jobs.idempotency_key` 唯一索引承担，不在本条。
+- **③ 要求**：① DDL `quant.idempotency_keys(key PK, mode, caliber_fingerprint, run_id, response, created_at)`
+  追加在 `pkg/storage/postgres.go` 迁移序列**末尾**（`allMigrationStatements()`；`migrationStatements()` 的编号已收口在 066）；
+  ② 写键与写结果行同一事务，任一失败整体回滚 —— 不得出现「有键无 run」或「有 run 无键」；
+  ③ 重启后同键同口径命中 ⇒ 返回原 run（`Idempotent-Replay: true`）；同键不同口径 ⇒ 409 `idempotency_conflict`；
+  ④ 并发首写由库唯一键收敛：只有一个 run 落库，另一方返回赢家的结论，不双开 run 行；
+  ⑤ 未装配库（store 为空）时退回今天的进程内存行为，不新增 503。
+- **④ 约束与非目标**：不把异步腿判重搬进 core（仍归编排）；不改同步响应冻结契约（重放标记只走响应头）；
+  不改键规范化口径（指纹沿用 `caliberOf` / `fingerprintOf`）；不做 TTL 清理作业（保留 `created_at` 供后续）。
+- **⑤ 验收**：同键重放 / 并发首写 / 事务回滚无「有键无 run」/ 重启命中四组判据；无 DB 的用例按仓内约定
+  SKIP 并点名缺 DSN；`go build ./...`、`go vet ./...`、`internal/repoguard` 绿。
+- **⑥ 边界**：`pkg/storage/{postgres.go,idempotency_keys.go}`、`cmd/analysis/backtest_idempotency.go` 及其用例；
+  编排侧零代码改动（只改其台账指针）。
+
+> **施工记录（2026-12-16，实现 ✅ / 真库与并发已验证 ✅）**
+> 1. **DDL**：`pkg/storage/idempotency_keys.go` 的 `IdempotencyKeysSchemaDDL`（schema + 表 + `created_at` 索引），
+>    作为 **Migration 089** 追加在 `allMigrationStatements()` 末尾；`TestNewestMigrationIsLast` 的期望值同批改到这里。
+> 2. **写入口**：`SaveBacktestResultOnce` 在一个事务里先 `INSERT … ON CONFLICT (key) DO NOTHING` 写键，
+>    再走结果面**同一份**守卫与 INSERT（`saveBacktestResultWith`，池 / 事务共用），失败整体回滚；
+>    并发首写落败方读回赢家的键（`won=false`），不写第二行结果。`GetIdempotencyKey` 键不存在返回 `(nil,nil)`。
+> 3. **handler 装配**：`registerBacktestRoutes` 增加可选持久化端口（可变参数，既有调用点零改动）；
+>    `cmd/analysis/main.go` 在 `deps.Store` 可用时注入 `*storage.PostgresStore` 适配器。同步腿流程：
+>    查库命中同口径 ⇒ 原字节回放 + `Idempotent-Replay: true`；口径不同 ⇒ 409；未命中 ⇒ 执行后
+>    同一事务写键与结果；落败 ⇒ 回放赢家；**落库失败 ⇒ 500（不拿 200 冒充已幂等）**；未装配库 ⇒ 退回内存表。
+> 4. **判据（本机 2026-12-16 实跑，`SKIP_DB_TESTS=1`）**：
+>    - 同键重放 / 重启命中 / 口径冲突 / 并发落败回放 / 落库失败非 200：
+>      `go test ./cmd/analysis -run TestIdempotency -count=1` 全绿（新增 4 条 + 既有 12 条）。
+>    - DDL 与迁移序列同源 / 表形状：`go test ./pkg/storage -run TestIdempotencyKeys -count=1` 绿。
+>    - 真库三组（同键重放 / 并发首写只落一条结果行 / 事务回滚无「有键无 run」）：
+>      `TestIdempotencyKeyReplayReturnsOriginalRun` / `TestIdempotencyKeyConcurrentFirstWriteDoesNotDoubleOpen` /
+>      `TestIdempotencyKeyTransactionRollsBackWithoutRun` —— 本机（2026-12-16）因 `TEST_DATABASE_DSN` 未设置按仓内约定显式 Skip 并点名；
+>      **CI run 49617216588 的 `Integration tag tests` 步已逐条 `--- PASS`**，Migration 089 已应用（迁移后的隔离库），
+>      主 `Test` 步 0 条 `--- SKIP`。
+>    - `go build ./...` / `go vet ./...` / `gofmt -l .` 绿；`go test ./internal/repoguard ./pkg/storage ./pkg/backtest/job` 绿。
+>      `cmd/analysis` 全量有一条**既有环境红** `TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv`
+>      （沙箱出口代理回 403、期望 503），与本次改动无关，未计入通过。
+> 5. **已验证（CI run 49617216588，`Integration tag tests` 逐条 `--- PASS`；主 `Test` 步 0 条 `--- SKIP`）**：
+>    真库腿（`TEST_DATABASE_DSN` + Migration 089 已应用的隔离库）三组全过，`-race` 在主 `Test` 步执行且全绿。
+>    跨重启语义由库表持久化用例覆盖（同键重放命中库中原 run，不重跑），「双副本同键只落一行」由并发首写用例覆盖。
+>    PR #40 merge `83484c6`。
+
+<a id="X-QA-AGENTIC-OPS"></a>
+
+### X-QA-AGENTIC-OPS · QA 环境智能体运维（观测层 / 只读 MCP / 白名单写网关 / OTel 埋点）[P1] ✅ 2026-12-16（主面收口；残余另立单）
+
+> 跨仓伞（ADR-054）· 来源：2026-12-14 主任确认的四项口径（K3s 只承载 QA、社区 MCP 只读 + 薄网关、只读 + 白名单审计直写、12 仓 OTel 埋点）· 与 `X-QA-HOMELAB-FOLLOWUPS` 同环境但不同关注点：后者管 PAT / 备份 / admin token / 业务级验收，本单管「AI 怎么监控、调度、调整」。
+
+- **① 目标**：让会话能在 QA 环境（`192.168.0.102` 单节点 K3s + ArgoCD + GitOps）完成「监控 → 诊断 → 调整 → 验证」闭环，且每个写动作都可审计、可回滚；不把裸 kubectl / ArgoCD 写权限交给会话。
+- **② 上下文（2026-12-14 只读取证）**：
+  - 运行面已在：`rx-dev-s/k8s-gitops` 的 `apps/`（11 个工作负载 + `postgres` StatefulSet）由 `argocd/qa-apps.yaml` 递归同步到 `qa`，`prune + selfHeal` 全开、`CreateNamespace=false`；`rx-dev-s/homelab-terraform` 建 namespace / quota / secret，`local` backend 在 `/home/ruoxi/tf-state`，CI 在 self-hosted runner 上 **push main 即 apply**。
+  - 容量与入口：宿主 8C/15Gi；`qa` 配额 requests 4C/8Gi、limits 14C/20Gi；Traefik 占 80/443，入口为 `*.192.168.0.102.nip.io`；镜像来自 `127.0.0.1:5000`；PG 是 `postgres-0` + local-path 30Gi。
+  - 缺口：观测层为零（无 Prometheus / Grafana / Loki / Tempo / Alertmanager）；工具层为零；无写网关；ADR-017 记录 OTel 未实施。
+  - 冻结参照：ADR-054（本单裁决）；`CORE-K8S-EXIT`（core 仓 `deploy/k8s/` 活跃层必须保持零清单）；`X-QA-HOMELAB-FOLLOWUPS`（PAT / 备份 / admin token 已有单，本单不重复）。
+  - 工具现状：`grafana/mcp-grafana`（官方开源）、`containers/kubernetes-mcp-server`（RBAC / read-only toolset）、`argoproj-labs/mcp-for-argocd`（注意 CVE-2026-82456：HTTP 绑全网卡且不校验调用方，只允许 stdio 或 loopback + token）、Traefik MCP（只读）。
+- **③ 要求**：
+  - **P0 地图（devkit）**：新增 `skills/qa-env-map/SKILL.md`，只写四层归属（Terraform = 基础设施 / k8s-gitops = 期望状态 / ArgoCD = 实际状态 / 12 仓 = 代码与镜像）、不变量（`CreateNamespace=false`、TF push=apply、selfHeal 回滚手工改动、quota 数字、`risk` 必填、`maxSurge=0`、token 由 `mint_qa_tokens.py` 派生、tfstate 含明文）与禁止项；**不复制两个仓的清单正文**，只写 `repo:path` 指针。
+  - **P1 观测层（两个 infra 仓）**：Terraform 新增 `observability` namespace + 独立 quota；k8s-gitops 新增 `qa-platform` Application（kube-prometheus-stack、Loki + Alloy、Tempo、blackbox-exporter、postgres_exporter、Alertmanager → 飞书 webhook 中继）；Prometheus / Loki / Tempo 保留 7 天、trace 采样 10–20%。
+  - **P2 写网关（落仓待裁决：devkit `cmd/` 或新仓）**：8 个白名单动词 `gitops_patch / gitops_revert / restart_pods / run_smoke / silence_alert / create_env / destroy_env / infra_plan`；期望状态只经 git commit，kubectl 只做瞬态动作，回滚用 git revert；策略校验（`qa-*` namespace、副本上下界、TTL 上限、拒绝 prod）、审计 fail-closed（`ops.audit` + Loki + commit SHA）、失败自动回退；网关绑 loopback，会话经 SSH 隧道访问，写凭证只在网关进程。
+  - **P3 OTel（kit + 12 仓）**：`tellurion-kit` 新增 `otel` 包（init、gin 中间件、http transport、W3C `traceparent` 与既有 `X-Request-ID` 关联、采样配置），各仓 `main` 接线；回测引擎与下单链路补业务 span。
+  - **P4 临时环境与合成监控**：`create_env / destroy_env` 复用同一 PG 建独立 database；devkit 的 V3 探针做成 CronJob 推指标；blackbox 打 `/healthz`、`/readyz` 与一次回测 smoke。
+- **④ 约束与非目标（不做什么）**：
+  - 不把 core `deploy/k8s/` 恢复成活跃清单（`CORE-K8S-EXIT` 不变），清单只在 `k8s-gitops`；
+  - 不让 AI 直写 `homelab-terraform`（push=apply），只能只读或提 PR；
+  - 不把 kubeconfig / ArgoCD token / tfstate / secret 值带进会话；MCP 不绑 LAN 地址；
+  - 不新增第二套 registry / 第二份清单真相 / 第二本审计账；不引入付费服务；不上 Chaos Mesh / 服务网格 / Argo Rollouts；不碰生产；
+  - 不重复 `X-QA-HOMELAB-FOLLOWUPS` 的 PAT / 备份 / admin token 项。
+- **⑤ 验收（可机械执行）**：
+  - P0：AI 能回答五问——某服务属于哪个 app、镜像 tag、最近同步状态、剩余配额、最近 20 条事件；
+  - P1：Grafana 能查到 core `/metrics`、Traefik RED、Pod 日志；一条测试告警送达飞书；
+  - P2：破坏验证四类必须拒绝（越界 namespace / 超副本上下界 / TTL 超限 / 审计写失败）；重启失败自动回退；每次写动作返回 commit SHA 与审计记录；
+  - P3：一次 UI → analysis → data 请求在 Tempo 是完整一条 trace，错误 span 带 `request_id`；
+  - P4：一条命令起环境、TTL 自动回收、探针红进入 Grafana 告警。
+- **⑥ 边界**：本单是跨仓伞；devkit 技能、两个 infra 仓清单、kit + 12 仓埋点、网关实现分别落各自仓 commit。QA 业务功能缺陷、跨仓契约变更不在本单。
+
+**施工进展（2026-12-14）**
+
+- **P0 ✅**（devkit `fc5afd6`）：`skills/qa-env-map/SKILL.md` + `references/mcp-wiring.md` 落盘——四层归属、11 条不变量、禁止项、四个只读 MCP 的接线与 SSH 隧道口径。只写 `repo:path` 指针，未复制任何清单正文。
+- **P1 ✅ 两个 PR 已合并（2026-12-14），宿主引导待人工**（按 ADR-054 D4「期望状态只经 git」，两个 infra 仓一律 PR、不直推 main）：
+  - `rx-dev-s/homelab-terraform#1`：新增 `observability.tf`（namespace + 独立 quota，requests 1C/2Gi / limits 3C/4Gi），`terraform fmt -check -recursive` 本地 1.9.8 实跑 exit 0。**已合并**，`Apply Infrastructure` run `49263176934` conclusion=**success**（`observability` namespace 已建）。
+  - `rx-dev-s/k8s-gitops#1`：新增 `argocd/qa-platform.yaml`（app-of-apps → `platform/`，`prune + selfHeal`、`CreateNamespace=false`）、`argocd/repos.yaml`（两个 Helm 仓库登记）、`platform/` 五份子 Application（kube-prometheus-stack / loki / alloy / tempo / blackbox-exporter）与 `apps/postgres-exporter/workload.yaml`。验证：5 个 chart 逐个 `helm template --include-crds` 真渲染通过（`65.*` / `6.55.0` / `0.*` / `1.24.4` / `8.*`）、8 份 YAML pyyaml 解析通过、exporter 清单 `kubectl --dry-run=client` 通过、镜像 tag 在 Docker Hub 存在。**已合并**（`mergedAt=2026-12-14T10:17:37Z`）。
+  - **与 ③ 的偏差（已写进 PR 说明）**：① `postgres_exporter` 落 `qa` 而非 `observability`（DSN 只来自 `qa-app-secrets`，跨 namespace 不能引用 Secret，复制即第二份密钥真相）；② Tempo 用上游已 deprecated 的 `grafana/tempo` 单二进制并锁 1.24.x（`tempo-distributed` 在 8C/15Gi 上放不下，迁移条件写在文件头）；③ Alertmanager 只留 null receiver（飞书中继形态未裁决，见 ADR-054 §6 第 2 条）；④ 本批不放 Probe / ServiceMonitor（CRD 由同组 chart 安装，放太早会让 `qa-apps` 因缺 CRD 同步失败）。
+  - **宿主 bootstrap 已完成（2026-12-14，SSH 代执行）**：`kubectl apply -f argocd/repos.yaml -f argocd/qa-platform.yaml` 实测返回 `configmap/argocd-cm configured`、`application.argoproj.io/qa-platform created`；随后 `qa-platform` 派生五个子 Application（kube-prometheus-stack / loki / alloy / tempo / blackbox-exporter），`kubectl -n argocd get app` 全部 `Synced / Healthy`。
+  - **旧监控栈已退役（同批）**：`helm uninstall monitor`（旧 kube-prometheus-stack 94.7.1）+ `helm uninstall loki`（loki-stack），删除 `monitoring` 命名空间及其 PVC，避免与 `observability` 里新栈双跑抢端口/重复抓取。
+  - **quota / LimitRange 两轮实测修正（已回写 TF + 现网 patch 双写，TF run 会收敛）**：`observability` quota 从 requests 1C/2Gi·limits 3C/4Gi 抬到 **requests 2C/4Gi·limits 6C/8Gi**（依据实测峰值 791m/1477Mi + Prometheus 250m/576Mi，旧值让 KPS 起不来）；新增 `kubernetes_limit_range.observability_defaults`（default 200m/256Mi、defaultRequest 50m/64Mi）兜住无 resources 的边车（kps admission-create Job、loki-sc-rules、alloy config-reloader 否则被 quota 拒）。
+  - **两处现网数据修复（已随 PR 回写 git）**：① data-service 的 `TUSHARE_TOKEN` 改 `optional: true`（QA 无厂商凭证，否则 `CreateContainerConfigError`）；② 探针目标路径 `/health` → `/healthz`（data 的 `/health` 别名早已摘除，`k8s-gitops#5`）。
+- **P2 落仓裁决（代裁，施工时可迁移）**：`qa-ops` 网关落 `tellurion-devkit/cmd/qa-ops`。理由：它只服务 devkit 的作业指导与 V3 探针，且业务仓禁止承担「工具面」；若日后要独立发版或多人共用，再迁新仓（网关只暴露 HTTP，迁移成本低）。
+- **P2 ✅ 代码已落、宿主二进制已部署、启动期 fail-closed 与请求期真栈验收均已实测**（devkit `f07830d`；审计 UPSERT 修复 `3209008`）：8 个白名单动词、启动期硬校验（回环 / token ≥32B / 副本 ≤3 / TTL ≤24h / 目录 / DSN）、请求期拒绝码（命名空间 / env 禁词 / 镜像 registry / smoke 域名 / TTL）、审计 fail-closed（`ops.audit` required + Loki best-effort）、失败回退、TTL reaper；验证 = `go build`/`go vet`/`gofmt` 全绿 + 15 条单测 + 3 条破坏验证（`%TEMP%` 副本改坏必红、还原复绿）。
+  - **宿主二进制已部署（2026-12-14，Windows 交叉编译 `GOOS=linux GOARCH=amd64 CGO=0`）**：`~/qa-bin/qa-ops`（16MB）。宿主无 `go`，故在开发机交叉编译后 scp——这条路子后续沿用即可，不必在宿主装 Go。
+  - **启动期 fail-closed 已实测（不需要任何凭证，校验发生在连 PG 之前）**：逐一喂坏配置，6 条全部 `exit=1` 且报错精确——A 非回环绑定（`0.0.0.0:8199` → 「必须绑回环地址」）、B token 过短（5 字节 → 「至少 32 字节」）、C 缺 AdminDSN、D 缺本地仓目录、E 副本上限 5（`max 必须 ≤ 3`）、F TTL 48h（`必须在 (0,24h]`）；G 全配置合法 → 越过 Validate 卡在连 PG（`connection refused`），证明整份校验链通过。
+  - **请求期真栈验收已通过（2026-12-14，QA 集群，devkit `3209008`）**：4 类拒绝全 403（`forbidden_namespace` / `replicas_out_of_range` / `ttl_out_of_range` / `forbidden_target`）；3 条正常路径全 200——`restart_pods`（滚动 `successfully rolled out`）、`run_smoke`（`GET /healthz → 200`）、`create_env`（建库 `env_qa_acc1` + TTL）、`destroy_env`（删库 + 清 `tellurion.dev/env` 负载）；`ops.audit` 四条 `status=ok`；停 PG 转发后动作 503 `audit_unavailable`（fail-closed 生效）。PG DSN 由宿主 `$(kubectl get secret qa-app-secrets ... | base64 -d)` 注入 env 文件、**不经 agent 上下文**。
+  - **验收中暴露并修复的真实缺陷（`3209008`）**：`Perform` 用同一 `audit_id` 先写 `started` 再写 `finished`，但 `PgAdmin.AppendAudit` 是裸 INSERT → 收尾撞 `audit_pkey`（`duplicate key`），3 条正常路径即便动作 `status=ok` 也被判 503。改 `ON CONFLICT (audit_id) DO UPDATE`（与 `RecordLease` 同款），保留开始时间 `at`。修复前 3 正常路径 503、修复后全 200——这是真栈验收才能抓到的洞（内存审计器不落 PK，单测恒绿）。
+  - **未纳入本次运行期验收（宿主缺工具，另立）**：`gitops_patch` / `gitops_revert` 的开 PR 腿（宿主无 `gh`，且需 git 推送凭证）、`infra_plan`（宿主无 `terraform`）、`silence_alert`（本项目已裁决不接 Alertmanager，见 ADR-054 §6）；这些动词的**拒绝路径**已由 4 类拒绝覆盖、**成功路径**靠单测。
+  - 依赖变化：devkit 新增 `pgx/v5 v5.11.0`（审计与临时库直连 QA PG）。
+- **P3 ✅ 共享能力已发版、8 个 Go 服务仓已接线**（一仓一 commit）：
+  - kit `68f387f` 新增 `otel` 包——`Init`/`NewProvider`（OTLP HTTP、`ParentBased(TraceIDRatioBased)`、resource 只写 service.name/version）、`ConfigFromEnv`（标准 `OTEL_*`）、gin 与 stdlib 两版 server span 中间件（入站 traceparent 优先、`X-Request-ID` → `http.request_id`、`trace_id` 回写 `X-Trace-ID`）、出站 `Transport`；6 条用例 + 3 条破坏验证（去掉 inject / 去掉 request_id 属性 / 跳过 propagator 安装，各自变红后还原复绿）；三条门禁绿（`api-surface` 340 行、`check_scope` 14 包、`check_release_matrix` 一致）。
+  - **发版**：`v0.9.0` 打在 `cc5f9da`（含 `README.md` 矩阵 v0.9 行与 CHANGELOG `## [v0.9.0] - 2026-12-14`），已 push；`check_release_matrix` 复跑绿（矩阵 9 / CHANGELOG 13 / tag 13）。
+  - **接线账**（每仓：`go get kit@v0.9.0` + tidy → server span 中间件挂最外层 → 启动期 `Init` + defer shutdown → 专用判据「响应头 `X-Trace-ID` == 入站 traceparent 的 trace_id」→ 一仓一 commit → 独立 worktree 破坏验证）：
+    | 仓 | 服务名 | 装配点 | 出站 traceparent | commit |
+    |---|---|---|---|---|
+    | core（本仓） | `analysis-service` | `cmd/analysis/setup.go` 的 `buildRouter`（gin） | `bootstrap.HTTPClient` 套 `otel.Transport` | `813a9dd` |
+    | agent | `ai-service` | `cmd/ai` 的 `buildRouter`（gin，Recovery 之后、CORS 之前） | `outboundHTTPClient` 套 `otel.Transport`（Base 仍是 observability 的 HTTPTransport） | 见该仓 `git log` |
+    | data | `data-service` | `internal/httpapi` 的 `Routes()`（stdlib） | **不注入**：出站全是外部 vendor，内部链路 ID 不发第三方 | 同上 |
+    | risk | `risk-service` | `internal/httpapi` 的 `Handler()` | — | 同上 |
+    | strategy | `strategy-service` | `internal/httpapi` 的 `Handler()` | — | 同上 |
+    | broker | `broker-service` | `cmd/brokergateway` 的 `newHandler`/`newRouter` | — | 同上 |
+    | orchestration | `orchestration-service` | `cmd/orchestrationservice` 的 `newMux` | — | 同上 |
+    | analytics | `analytics-service` | `cmd/analyticsservice` 的 `newMux` | — | 同上 |
+  - **判据形态的坑（已避开）**：broker 第一版测试自己包了 `otel.Handler(...)` 再喂 `newRouter`，改成「从 `newHandler` 里摘掉追踪」时不红 —— 测的是测试自己的包装，不是生产链路。改成 `newHandler(mock, writeToken)` 作为唯一装配入口后，破坏验证才真红。
+  - **业务 span（core 先行）**：`backtest.run`（属性：策略 / 内核 / 标的数 / 区间；成功补 `run_id`+`status`，失败置 Error）与 `execution.order.submit`（属性：symbol / side / type / quantity / decision_id；风控或整链拒绝、报送失败均置 Error，成功补 `order.id`+`order.status`）。入口统一在 `pkg/observability/trace.go`（`StartSpan` / `EndSpan`），业务代码不直接依赖 otel API。判据 `cmd/analysis/tracing_business_span_test.go`（真 provider + 内存 exporter，断言属性与状态，不是「能编过就算」）。
+  - **观察点**：异步 worker（`cmd/worker`）的回测执行尚未埋业务 span（worker 是独立进程，span 需从编排任务携带 traceparent，另立单）；面板画出来之前不预先埋大量自定义 span，避免先造一份没人验证的名字表。
+  - **部署面（`k8s-gitops#3`，merge `e80b317`；端点修正 `k8s-gitops#6`，merge `47a76a3`）**：八个 Deployment 注入 `OTEL_SERVICE_NAME` / `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_INSECURE=true` / `OTEL_TRACES_SAMPLER_ARG=0.15`。缺这一段，kit 的 `Init` 是 no-op（只传播不导出）——镜像里接了线、集群里照样没 trace，这是最容易「以为做完了」的坑。
+  - **端点必须带 `/v1/traces`（2026-12-14 集群内实测修正）**：kit v0.9.0 用 `otlptracehttp.WithEndpointURL`，该选项把 URL 当**完整 URL**——路径为空时落到根 `/`，Tempo 返回 `404 page not found`，span 全被丢弃（analysis 日志实测 `traces export: failed to send to http://tempo...:4318/: 404 Not Found`）。`ConfigFromEnv` 读的是标准 `OTEL_EXPORTER_OTLP_ENDPOINT`（规范里是 base URL），却直传 `WithEndpointURL` ⇒ 全部消费方都会 404。八个 workload 统一补 `/v1/traces`（兼容 kit 现有实现）；**kit 侧默认路径修复已随 `v0.9.1` 发版**（`otel.NewProvider`：URL 路径为空时补 `DefaultTracesPath`），base URL 与显式路径两形态均成立。
+  - **trace 实据（2026-12-14 集群内验证）**：Tempo `/api/search?tags=service.name=analysis-service` 返回 7 条根 span（`GET /api/health` / `GET /metrics`），`inspectedTraces=19`；analysis 日志 `traces export` 报错清零。
+  - **UI 浏览器侧 traceparent 已接（`tellurion-ui` PR #3）**：Web SDK + collector CORS 暴露落地，浏览器侧 trace 纳入同一传播链，不再列为「未接」。
+  - **未接**：`contracts` / `kit`（库，不是服务）、`docs` / `devkit`（无 HTTP 服务）。
+- **P4 ✅ 落地（探针 + 仪表盘 + V3 语义探针，均集群内实测）**：`create_env` / `destroy_env`（同 PG 一库一 database + TTL + reaper）与 `run_smoke` 已在 `f07830d` 内；`k8s-gitops` 追加 `platform/probes.yaml`（analysis `/api/health`、data `/healthz`、ai `/healthz` 三条黑盒探针，走集群内 Service 以区分「服务挂」与「入口挂」）。
+  同分支 `fb3b0c9` 补上「指标有人抓」这一段：`platform/servicemonitor-analysis.yaml`（抓 `analysis-service-svc:8085/metrics`，只选带 `metrics.tellurion.dev/scrape=true` 的 Service —— 同名别名 Service 也匹配 `app=analysis-service`，两个都抓会让同一批指标出现两套 instance 序列）+ Grafana 数据源 Loki(:3100)/Tempo(:3200) 固定 uid 与 `tracesToLogsV2`。`/metrics` 在 core `pkg/auth` 的 publicPaths 里，不需要 token。
+  **仪表盘已落**（`k8s-gitops#2`，merge `2e799a2`）：`platform/dashboards/qa-overview.yaml`（ConfigMap + `grafana_dashboard: "1"`，sidecar 自动装载；放 `observability` 而不是 `qa`，因为 sidecar 只保证 watch 自己所在 namespace）。15 个 panel：黑盒探针 / qa 抓取目标 / 宿主根盘 / 容器重启与 Pod 状态 / CPU 与内存（对 quota 4C·8Gi / 14C·20Gi）/ core 出站请求速率 / 回测 p95 与活跃 run / PG 存活与连接数 / qa 日志（Loki）/ 一张「怎么找一条 trace」的文本面板（`X-Trace-ID` + 三条 TraceQL + 已接线业务 span 属性）。**每个 expr 的指标名都可追溯不猜**；校验 = pyyaml + 内嵌 JSON 解析 + `kubectl apply --dry-run=client`。面板曲线要等观测栈真跑起来复核（文件头写了复核步骤）。
+  **V3 语义探针已落**（`k8s-gitops#3`，merge `e80b317`）：`platform/v3-probe-cronjob.yaml` —— CronJob 每 10 分钟用 `curlimages/curl:8.11.1` + ConfigMap 脚本查 analysis `/api/health`、data `/health`、ai `/healthz`，**不只要求 200，还要求响应头有 `X-Trace-ID`**（200 但无该头 = 跑的还是接线前镜像或 `OTEL_*` 没注入，脚本非零退出让 Job failed）。放 `observability` 不占 qa 配额；uid 100、只读根文件系统、`/tmp` emptyDir、drop ALL。镜像 tag 已核实存在；8 份 workload + CronJob 全部 `kubectl apply --dry-run=client` 通过。
+  **探针服务名修正 + 实测验收（2026-12-14）**：`platform/probes.yaml` 三个 Probe 的 `prober.url` 原写 `blackbox-exporter.observability.svc`，但 chart 实际生成的 Service 名是 `blackbox-exporter-prometheus-blackbox-exporter`，Prometheus 每次抓取 `DNS no such host`，`probe_success` 永远空（`k8s-gitops#6`，merge `47a76a3`）。修正 + ArgoCD hard refresh 后集群内实测：`probe_success{job=~"qa-.*"}` = **1**（`qa-analysis-health` / `qa-data-health` / `qa-ai-healthz` 三条全 1），`up{job=~"qa-.*"}` 同步为 1；Grafana `/api/health` = `ok`（v11.3.0，Service 端口 80 而非 3000）；仪表盘 ConfigMap `qa-observability-dashboards` 在 `observability` 且带 `grafana_dashboard=1`（sidecar 自动装载）。Loki `/ready`=200，标签已含 `namespace/pod/service_name`。
+  **已补完**：③ UI 浏览器侧 traceparent（Web SDK + collector CORS 暴露）由 `tellurion-ui` PR #3 落地；④ kit `otel.NewProvider` 的 base-URL 默认路径修复已随 `v0.9.1` 发版（此前以 workload 显式 `/v1/traces` 兼容）。
+  **未做（各有明确阻塞 / 已裁决不做）**：① Alertmanager → 飞书中继——**已裁决不做**（主任 2026-12-14 定：先只用 Grafana 告警，不接飞书机器人；ADR-054 §6 第 2 条据此收敛）；② 异步 worker（`cmd/worker`）的回测业务 span——worker 是独立进程，traceparent 需随编排任务携带，另立单。
+- **宿主工具链与三动词运行期验收补完（2026-12-16，对应上文「未纳入本次运行期验收」）**：QA 宿主实装 `gh 2.80.0`（`~/qa-bin/gh`，`gh auth login --with-token` + `setup-git`）并复用既有 `terraform v1.9.8`；`qa-ops` 重编部署（旧版备份 `qa-ops.prev`），`~/qa-ops.env` 的 `QA_OPS_ADMIN_DSN` 从 `127.0.0.1:15432` 改为 `10.43.53.157:5432`、`start-qa-ops.sh` 动态导出 `TF_VAR_*` 后启动。三动词全 `status=ok` / HTTP 200：`infra_plan`（`create=0 update=0 delete=0 replace=0 no-op=6`）、`gitops_patch`（开 `k8s-gitops#11`，仅改 `apps/analytics/workload.yaml` image 一行）、`gitops_revert`（开 `k8s-gitops#12`，精确 revert `1ac3039` 对 `apps/strategy/workload.yaml` 的单行）；工具只开 PR 不改集群（集群镜像仍为 `c4663c7` / `33f7a03`），`ops.audit` 有 started/finished 记录；`silence_alert` 按裁决不接、跳过。证据 `/home/ruoxi/qa-evidence/2026-12-16/02-agentic-ops-runtime.log`。
+
+**收口（2026-12-16）**：P0–P4 主面已落，宿主工具链（`gh 2.80.0` + `terraform v1.9.8`）与 `gitops_patch` / `gitops_revert` / `infra_plan` 三个动词运行期验收补完（验收 PR `k8s-gitops#11/#12` 按「只产出 PR、不改集群」关闭未合并）。残余按上文「未做」另立单：异步 worker 业务 span；UI 浏览器侧 traceparent（`tellurion-ui` PR #3）与 kit `otel.NewProvider` base-URL 修复（`v0.9.1`）已落地；`silence_alert` 与飞书中继按裁决不做。
