@@ -45,7 +45,6 @@ func TestT1(t *testing.T) {
 	// 3b. 旧昨日仓不得被当日仓丢弃（RollOver 退役的直接原因）。
 	carried, bought := 150.0, 500.0
 	carried += bought
-	bought = 0
 	if got := SellableQty(carried); got != 650 {
 		t.Fatalf("旧昨日仓 + 当日仓 = 650 应全部可卖，得到 %v", got)
 	}
