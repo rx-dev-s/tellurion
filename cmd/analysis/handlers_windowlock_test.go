@@ -36,7 +36,7 @@ func windowLockRouter() *gin.Engine {
 	wfEng := walkforward.NewWalkForwardEngine(
 		func() (contracts.EngineRunner, error) { return &wfStubRunner{}, nil }, zerolog.Nop())
 	r := gin.New()
-	registerWalkForwardRoutes(r, wfEng, calendar, zerolog.Nop())
+	registerWalkForwardRoutes(r, wfEng, calendar, nil, zerolog.Nop())
 	return r
 }
 

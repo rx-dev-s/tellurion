@@ -98,7 +98,7 @@ func newLeakageRouter(t *testing.T, days []time.Time) *leakageRouter {
 	wfEng.SetTradingDaysSource(calendar)
 
 	r := gin.New()
-	registerWalkForwardRoutes(r, wfEng, calendar, zerolog.Nop())
+	registerWalkForwardRoutes(r, wfEng, calendar, nil, zerolog.Nop())
 	return &leakageRouter{router: r, runner: runner}
 }
 
@@ -502,7 +502,7 @@ func TestWriteWalkForwardReport_MergeKeepsNonFiniteSemantics(t *testing.T) {
 		lock: &walkforward.OOSLock{Digest: "deadbeef", Folds: make([]walkforward.LockedFold, 3)},
 	})
 
-	require.NoError(t, writeWalkForwardReport(c, report, &control))
+	require.NoError(t, writeWalkForwardReport(c, report, &control, nil))
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var got map[string]any
