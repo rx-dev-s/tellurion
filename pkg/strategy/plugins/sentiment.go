@@ -187,7 +187,7 @@ func (s *sentimentStrategy) GenerateSignals(ctx context.Context, bars map[string
 // up to +0.15.
 func contrarianStrength(score, buyThreshold, sellThreshold, minConf, confidence float64, isBuy bool) float64 {
 	var excess float64
-	rangeSize := 1.0
+	var rangeSize float64
 	if isBuy {
 		// distance from threshold toward -1.0
 		excess = buyThreshold - score

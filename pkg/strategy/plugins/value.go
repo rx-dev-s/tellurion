@@ -83,10 +83,6 @@ func (s *valueStrategy) GenerateSignals(ctx context.Context, bars map[string][]d
 	if topN <= 0 {
 		topN = 5
 	}
-	peMax := s.params.PEMax
-	if peMax <= 0 {
-		peMax = 30.0
-	}
 
 	type stockValue struct {
 		symbol string
