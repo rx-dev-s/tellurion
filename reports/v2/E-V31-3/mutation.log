@@ -56,3 +56,51 @@ PASS
 ok  	tellurion/pkg/backtest
 exit 0
 ```
+
+## 接线腿（2026-12-15，`CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE`）
+
+上面的两刀证的是「PIT 视图判得对」；下面这刀证的是「视图真的接进了订单路径」——
+前者在、后者缺时，`NewBlacklistPIT` 就是一段没有生产调用方的代码。
+
+- 判据命令：`go test ./pkg/backtest -run 'TestBlacklistPITEngineGate|TestBlacklistAdmitOpen_FailClosedAndSellNotGated' -v`
+- 验证环境：独立 worktree `git worktree add --detach /tmp/wt-v31 HEAD`（改动复制进副本，共享工作树只留终态）。
+- 改动面（终态 sha256）：
+  ```
+  pkg/backtest/engine.go         6a70C3DA6F6A1889CED7AB7BE1F2B010887A299340F0F20748635C328584ED8B
+  pkg/backtest/engine_daily.go   190048A97B6B8B950590E5FBB633D2FB1F05EE8011778C759D3ECB05141C93A6
+  pkg/backtest/blacklist_pit.go  064AA60605948ADEEB2EEDF26BF4EF21D86B24724F92CFAB38C074263BA663DB
+  ```
+
+### M3 / 摘掉开仓闸门两处调用（`processSignalsAndExecuteTrades` + `processSignalsFallback`）
+
+`if !e.blacklistAdmitOpen(signal.Symbol, date, logger) { continue }`（两处）→ 删除
+
+```
+--- FAIL: TestBlacklistPITEngineGate/命中名单的买单不成交；同一信号在未接线时成交
+    blacklist_pit_wiring_test.go: 名单里的标的在生效窗口内不得成交（开仓被拦）
+FAIL	tellurion/pkg/backtest
+```
+
+对照组（同一探针、未接线）仍绿 —— 空的成交流不能归因到别的门。
+
+### M4 / 摘掉 run 起点知识边界守卫
+
+`runBacktestInternal` 里 `if view := e.BlacklistPIT(); view != nil && tradingDays[0].Before(view.AsOf()) { … }` → 删除
+
+```
+--- FAIL: TestBlacklistPITEngineGate/名单_as_of_晚于首个回放日_⇒_run_起点失败（事后名单不得回灌）
+    blacklist_pit_wiring_test.go: 事后名单回灌必须让 run 失败，而不是按它拦截
+FAIL	tellurion/pkg/backtest
+```
+
+### 还原复绿
+
+`cp` 回终态三个文件后：
+
+```
+ok  	tellurion/pkg/backtest	0.035s
+```
+
+**已知边界（如实）**：视图的**生产构造点仍不存在** —— `pkg/bootstrap.BuildBacktestEngine` 拿不到名单内容
+（risk 无名单内容端点、core 不读 `risk.*` 表）。接入点与判据已就位，装配面判定见
+`docs/TASKS.md` 的 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 未做项 2。
