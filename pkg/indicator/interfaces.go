@@ -110,8 +110,11 @@ type OperatorSpec struct {
 
 // ─── Contract stubs（K1+ 实现替换，勿在此写实现逻辑） ───────────────
 
-// BaseIndicator 是 L2 确定性有状态算子的契约 stub（如 ts_ewma / ts_rma
-// / ts_kalman；它们走本包的确定性实现，不上 WASM）。
+// BaseIndicator 是 L2 确定性有状态算子的契约 stub（如 ts_ewma / ts_rma /
+// ts_kalman；它们走本包的确定性实现，不上 WASM）。
+//
+// 未接线桩分类（2026-12-15，CORE-DEAD-CODE-CLEANUP-2026-12 第 5 件）：**保留**。
+// 有明确接线计划（K1 指标计算接入表达式 / 引擎算子面）；当前 core 内无生产调用者。
 type BaseIndicator struct{}
 
 // Name 返回算子名（与 OperatorSpec.Name 一致）。

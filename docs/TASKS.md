@@ -26,24 +26,6 @@ verified-by: 2026-12-15 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 立单并补接�
 
 > 本节 = 本轮（2026-11-11）台账重整时登记的遗留边界。已收口单的正文与施工记录一律在归档里：2026-10 及以前的 74 张 → [`tasks-archive-2026-11.md`](archive/tasks-archive-2026-11.md)；2026-12-15 全量归档的 69 条（横跨 §一 / §四 / §六 / §七 / §八 / §九）→ [`tasks-archive-2026-12.md`](archive/tasks-archive-2026-12.md) §三十二。本文件不再镜像正文，只在原位留一行 ✅ 指针。
 
-### CORE-DEAD-CODE-CLEANUP-2026-12 · 只读评审后的五件死代码清理 [P2] 🔶 2026-12-15
-
-> 来源：2026-12-15 产品+开发只读评审结论——core 是模块化单体、不拆；约 6.7k 生产行无导入，其中真死代码约 1.2k。
-> 裁决：按五件清理，均**不碰** `pkg/backtest` 热路径、不碰 contracts、不碰其他仓；一件一个原子提交 + PR + merge。
-
-- **① 目标**：删除/退役「无调用且无计划」的死壳；保留的未接线包补齐到期日 / owner / 接线条件；修唯一层次倒置；清 panic 桩与未接线桩。
-- **② 上下文**：评审证据为 grep 级调用面（生产 + 测试）；`internal/repoguard/package_wiring_test.go` 的 `unwiredPackages` 是「保留但未接线」的唯一白名单；`pkg/sandbox/runner` 白名单理由「消费者在 agent 仓、经 module 依赖」与 AGENTS §0 硬规则 1（module path 单段、任何仓无法 require）矛盾。
-- **③ 要求（五件）**：① 零风险死壳：`cmd/analysis/setup.go` 三个 auth shim、`pkg/observability/middleware.go` 七个 request-id 符号、`pkg/marketdata/realtime_provider.go`、`pkg/strategy/registry.go` 兼容区与 `plugin.Open`/`LoadPlugins`、`pkg/backtest/options.go` 九个零调用 `WithXxx`；② retire `pkg/sandbox/runner` + `pkg/sandbox/staticcheck`（先从 `unwiredPackages` 摘除）；③ 删 `pkg/testutil`、`pkg/id`；保留 `pkg/api`、`pkg/alert/systemalert` 并给白名单加到期字段；`pkg/sync` 立 `tellurion-data` 迁移单（blocked）；④ `GateOrderHash`/`RequireGateOrder` 下沉 `pkg/domain`，扩 `execution_plane_imports_test.go` 扫描到 `pkg/storage`/`pkg/persistence`；⑤ `StandardRiskEngine` 三个 panic 方法改组合、去掉 `domain.RiskManager` 断言，`PGProvider` 等未接线桩逐条分类（只删无调用且无计划者）。
-- **④ 约束与非目标**：不删任何有生产/测试调用的符号（有测试依赖先改测试替身）；不改行为；不动 contracts 与其他仓；不借机重构 `pkg/backtest` 热路径；本机 `CGO_ENABLED=0`，`-race` 以 CI 为准并如实注明。
-- **⑤ 验收**：每件给 grep 证据；`go build ./...`、`go vet ./...`、`gofmt -l .`、相关包测试、`internal/repoguard` 全绿；每件独立 commit + PR + merge；失败的项如实标红、不硬删不伪造。
-- **⑥ 边界**：只改本仓 `cmd/analysis`、`pkg/{backtest,marketdata,observability,strategy,sandbox,testutil,id,storage,persistence,risk,domain}`、`internal/repoguard`、`docs/TASKS.md`（+ 归档）；超出即另立单。
-- **施工记录（逐件回写）**：
-  1. ✅ 2026-12-15 零风险死壳：`setup.go` 三个 shim 与未用别名、`observability` 七个 request-id 符号（保留 `HTTPTransport` 只留指标）、`realtime_provider.go`、`strategy` 兼容区 + `LoadPlugins`（`ListStrategies` 调用点改 `GlobalList`，删两条只测兼容区的用例）、9 个零调用 `WithXxx`（`provenanceOff` 随之删除，repoguard 白名单同步）。证据：grep 零调用、`go build/vet`、`gofmt`、`pkg/{backtest,strategy,marketdata,observability}` + `internal/repoguard` 全绿；`cmd/analysis` 仅既有环境红 `TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv`（main 同红）。
-  2. ✅ 2026-12-15 `pkg/sandbox/runner` + `pkg/sandbox/staticcheck` retire：grep 生产/测试零导入（仅注释与白名单）；删包、从 `unwiredPackages` 摘除并写入 `retiredPackages`（module path 单段 ⇒ agent 仓物理上无法依赖 core），同步 `docs/SPEC.md` / `docs/design/qt-decoupling/target-module-topology.md` / `pkg/mining/sandbox.go` 的失效引用。证据：`go build/vet`、`gofmt`、`internal/repoguard` 全绿。
-  3. ✅ 2026-12-15 停用包到期：删 `pkg/testutil` 根包（`pkg/testutil/scan` 保留，护栏底座）与 `pkg/id`（进 `retiredPackages` 防复活）；`unwiredPackages` 改为结构化条目（`Reason`/`Owner`/`ExpiresOn`/`WiringCondition`），`pkg/api` / `systemalert` / `state` / `sync` 带 `2027-06-30` 到期与接线条件，`strategy/examples` / `testutil/scan` 标「不接线」；新增 `TestUnwiredPackagesAreOwnedAndTimeBoxed` 强制「到期未接则删」。`pkg/sync` 另立 ⛔ `CORE-SYNC-MIGRATE-TO-DATA`（本任务不删、不迁代码）。证据：`go build/vet`、`gofmt`、`internal/repoguard` 全绿。
-  4. ✅ 2026-12-15 层次倒置：闸门顺序身份（版本/顺序/渲染/摘要/校验/哨兵）与冷静期持久化端口/行形状下沉 `pkg/domain`；`pkg/risk` 保留同名别名，既有调用点零改动；`pkg/persistence/types.go` 与 `pkg/storage/cooldown.go` 改依赖 domain；新增 `TestStoragePersistenceDoNotImportRisk`（扫两个根的生产 `.go`，禁止 `tellurion/pkg/risk`，测试文件不在此判据内）。证据：`go build/vet/gofmt`；`pkg/{risk,persistence,storage,backtest}` 与 `internal/repoguard` 全绿；改坏验证在独立 worktree 里把 risk import 加回 `pkg/persistence`，守卫变红后已还原。
-  5. ⬜ 待做：`StandardRiskEngine` panic 桩改组合 + 未接线桩分类。
-
 ### CORE-SYNC-MIGRATE-TO-DATA · pkg/sync 迁移/退役到数据服务（依赖 tellurion-data）[P2] ⛔ 2026-12-15 登记
 
 > 由 `CORE-DEAD-CODE-CLEANUP-2026-12` 第 3 件派生：本单只登记，**不删、不迁代码**。

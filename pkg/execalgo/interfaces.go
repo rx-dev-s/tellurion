@@ -87,6 +87,9 @@ type ExecAlgorithm interface {
 
 // BaseExecAlgorithm 是 K4 执行算法实现的契约 stub（TWAP / VWAP +
 // 市场冲击模型，D5）。
+//
+// 未接线桩分类（2026-12-15，CORE-DEAD-CODE-CLEANUP-2026-12 第 5 件）：**保留**。
+// 有明确接线计划（K4 执行算法模块，D5）；当前 core 内无生产调用者。
 type BaseExecAlgorithm struct{}
 
 // Name 返回算法名（注册表键）。
