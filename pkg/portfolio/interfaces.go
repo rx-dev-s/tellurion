@@ -83,6 +83,9 @@ type Portfolio interface {
 // ─── Contract stubs（K1 实现替换，勿在此写实现逻辑） ────────────────
 
 // StandardPortfolio 是 K1 组合实现的契约 stub。
+//
+// 未接线桩分类（2026-12-15，CORE-DEAD-CODE-CLEANUP-2026-12 第 5 件）：**保留**。
+// 有明确接线计划（K1 组合管理接入运行域，V-01/V-10）；当前 core 内无生产调用者。
 type StandardPortfolio struct{}
 
 // ApplyFill 成交后更新持仓与现金（幂等）。

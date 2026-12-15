@@ -161,6 +161,10 @@ func (e *StandardExecEngine) Cancel(_ context.Context, orderID string) error {
 }
 
 // Reconcile 跑一次对账（K1 未填：需要 BrokerQuerier / LocalSnapshotter 拼装）。
+//
+// 未接线桩分类（2026-12-15，CORE-DEAD-CODE-CLEANUP-2026-12 第 5 件）：**保留**。
+// 接线条件 = 对账装配（见 StandardReconciler）；当前无生产调用方，删掉会让
+// ExecEngine 契约少一个方法，属契约变更而不是死代码清理。
 func (e *StandardExecEngine) Reconcile(ctx context.Context, asOf time.Time) (*ReconReport, error) {
 	panic("contract stub: not implemented")
 }
@@ -193,6 +197,9 @@ func orderFromIntent(intent OrderIntent) domain.Order {
 // StandardReconciler 是 K1 对账实现的契约 stub（底层拼装
 // pkg/trading/reconciliation 的 BrokerQuerier + LocalSnapshotter + 纯函数
 // Reconcile）。
+//
+// 未接线桩分类（2026-12-15，CORE-DEAD-CODE-CLEANUP-2026-12 第 5 件）：**保留**。
+// 接线计划明确（K1 对账装配），只是尚未接；删除它等于删掉对账的落点。
 type StandardReconciler struct{}
 
 // Reconcile 按 asOf 跑一次对账并产出报告。

@@ -29,6 +29,8 @@ import (
 	"time"
 
 	cdom "github.com/ruoxizhnya/tellurion-contracts/domain"
+
+	"tellurion/pkg/domain"
 )
 
 // ErrCodeRiskRejected 是「订单被同步裁决拒绝」的专用错误码。
@@ -171,17 +173,26 @@ type TradabilityReader interface {
 
 // StandardRiskEngine 是 CheckOrder 的进程内实现（K1 风控挂点）。
 //
-// 其余三个方法仍是 K0 契约 stub：它们属于 portfolio / regime / 止损面，
-// 不在 P1a④ 的最小裁决集内，替换它们要另立单。
+// 其余三个方法（CalculatePosition / DetectRegime / CheckStopLoss）由组合的
+// `domain.RiskManager` 转发：本类型不再用 panic 桩假装实现，也不以
+// `domain.RiskManager` 自居。未注入时三方法返回明确错误（未接线就要说未接线）。
 type StandardRiskEngine struct {
 	policy      Policy
 	portfolio   PortfolioReader
 	tradability TradabilityReader
 	blacklist   BlacklistReader
+	riskManager domain.RiskManager
 }
 
 // Option 是裁决引擎的可选装配项（新增可选事实源时不改既有构造签名）。
 type Option func(*StandardRiskEngine)
+
+// WithRiskManager 组合真实的风控实现，供 CalculatePosition / DetectRegime /
+// CheckStopLoss 转发。装配层把 `*RiskManager` 传进来即可；不传时这三个方法
+// 返回「未接线」错误，而不是 panic 或伪造结果。
+func WithRiskManager(rm domain.RiskManager) Option {
+	return func(e *StandardRiskEngine) { e.riskManager = rm }
+}
 
 // WithBlacklistReader 注入治理黑名单读取器（按 list_version_hash 内容寻址）。
 //

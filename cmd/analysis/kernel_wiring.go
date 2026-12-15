@@ -264,6 +264,9 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 		riskMod.Policy,
 		portfolioReader,
 		nil, // 停牌事实源：core 今天没有该数据面（见 wiring/risk_gate.go 头部）
+		// 组合真实 RiskManager：CalculatePosition / DetectRegime / CheckStopLoss
+		// 转发给它；不注入时三方法返回「未接线」错误（不再 panic）。
+		risk.WithRiskManager(riskMod.RiskManager),
 	)
 	if gateErr != nil {
 		return nil, fmt.Errorf("kernel: 同步裁决闸门构造失败: %w", gateErr)

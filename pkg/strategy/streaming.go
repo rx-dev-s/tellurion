@@ -81,6 +81,10 @@ type BarHandler interface {
 // ─── Contract stubs（K2 实现替换，勿在此写实现逻辑） ────────────────
 
 // StreamingStrategy 是 K2 流式策略基座的契约 stub。
+//
+// 未接线桩分类（2026-12-15，CORE-DEAD-CODE-CLEANUP-2026-12 第 5 件）：**保留**。
+// 它有明确接线计划（K2 流式执行接线），且 `onbar_no_lookahead_test.go` 把它当作
+// 合规 BarHandler 实现来钉「逐 bar 不偷看未来」；当前 core 内无生产调用者。
 type StreamingStrategy struct{}
 
 // OnBar 逐 bar 回调（&mut self，持内部状态）。

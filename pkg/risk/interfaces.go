@@ -11,12 +11,14 @@
 // 冻结现有 domain.RiskManager 三方法（签名逐字对齐 pkg/domain/types.go
 // 的 RiskManager，本包 *RiskManager 已实现之，见下方编译期检查）。
 //
-// K0 切片 2：stub 方法体固定 panic("contract stub: not implemented")，
-// K1 实现直接替换 stub。
+// 2026-12-15（CORE-DEAD-CODE-CLEANUP-2026-12 第 5 件）：这三个方法在
+// `*StandardRiskEngine` 上不再用 panic 桩假装实现，改为组合转发给注入的
+// `domain.RiskManager`；未注入时返回明确错误。CPU 裁决只走 CheckOrder。
 package risk
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	cdom "github.com/ruoxizhnya/tellurion-contracts/domain"
@@ -103,24 +105,44 @@ type RiskEngine interface {
 	CheckOrder(ctx context.Context, intent OrderIntent) (Verdict, error)
 }
 
-// ─── Contract stubs（K1 实现替换，勿在此写实现逻辑） ────────────────
+// ─── 组合实现（不再用 panic 桩假装实现） ────────────────────────────
 
 // StandardRiskEngine 是 K1 风控实现（类型定义在 checkorder.go：它要持有
 // Policy 与装配期注入的持仓读取依赖，空结构体放不下）。
+//
+// 三个 domain.RiskManager 方法不再由本类型自己实现（更不是 panic 桩）：
+// 它们转发给构造期组合进来的 `domain.RiskManager`（`WithRiskManager`）。
+// 没有注入时返回明确错误 —— 未接线的能力必须报「没接线」，而不是
+// 在调用点 panic 或伪造一个结果。本类型只承诺 `RiskEngine` 的 CheckOrder
+// 挂点，不再以 `domain.RiskManager` 自居。
 
-// CalculatePosition 计算仓位大小（冻结自 domain.RiskManager）。
+// errRiskManagerNotWired 是三个转发方法在未组合时的统一错误。
+func errRiskManagerNotWired(method string) error {
+	return fmt.Errorf("risk: StandardRiskEngine.%s 未接线 —— 构造期需通过 risk.WithRiskManager 组合 domain.RiskManager", method)
+}
+
+// CalculatePosition 计算仓位大小（转发给组合的 domain.RiskManager）。
 func (r *StandardRiskEngine) CalculatePosition(ctx context.Context, signal domain.Signal, portfolio *domain.Portfolio, regime *cdom.MarketRegime, currentPrice float64, ohlcv []domain.OHLCV) (domain.PositionSize, error) {
-	panic("contract stub: not implemented")
+	if r.riskManager == nil {
+		return domain.PositionSize{}, errRiskManagerNotWired("CalculatePosition")
+	}
+	return r.riskManager.CalculatePosition(ctx, signal, portfolio, regime, currentPrice, ohlcv)
 }
 
-// DetectRegime 判定市场状态（冻结自 domain.RiskManager）。
+// DetectRegime 判定市场状态（转发给组合的 domain.RiskManager）。
 func (r *StandardRiskEngine) DetectRegime(ctx context.Context, ohlcv []domain.OHLCV) (*cdom.MarketRegime, error) {
-	panic("contract stub: not implemented")
+	if r.riskManager == nil {
+		return nil, errRiskManagerNotWired("DetectRegime")
+	}
+	return r.riskManager.DetectRegime(ctx, ohlcv)
 }
 
-// CheckStopLoss 检查止损 / 止盈触发（冻结自 domain.RiskManager）。
+// CheckStopLoss 检查止损 / 止盈触发（转发给组合的 domain.RiskManager）。
 func (r *StandardRiskEngine) CheckStopLoss(ctx context.Context, positions []domain.Position, prices map[string]float64, regime *cdom.MarketRegime) ([]domain.StopLossEvent, error) {
-	panic("contract stub: not implemented")
+	if r.riskManager == nil {
+		return nil, errRiskManagerNotWired("CheckStopLoss")
+	}
+	return r.riskManager.CheckStopLoss(ctx, positions, prices, regime)
 }
 
 // CheckOrder 订单报送前的风控挂点：放行 / 拒绝。
@@ -134,7 +156,9 @@ func (r *StandardRiskEngine) CheckStopLoss(ctx context.Context, positions []doma
 // 第一行：既有 *RiskManager（manager.go）必须继续满足冻结的
 // domain.RiskManager——从它删方法，本包 go build 失败。
 //
-// 第二、三行：stub 漂移出接口时 go build 失败（切片 1 既有样板）。
+// 第二行：StandardRiskEngine 必须继续满足 RiskEngine（CheckOrder 挂点），
+// 三个 domain.RiskManager 方法由组合转发提供。**不再**断言
+// `domain.RiskManager = (*StandardRiskEngine)(nil)`：它不是那份实现的宿主。
 //
 // 方法表达式守卫（其后各行）：从 RiskEngine 删除任一方法，
 // RiskEngine.<Method> 即未定义，本包 go build 直接编译失败——这是
@@ -142,8 +166,7 @@ func (r *StandardRiskEngine) CheckStopLoss(ctx context.Context, positions []doma
 var (
 	_ domain.RiskManager = (*RiskManager)(nil)
 
-	_ RiskEngine         = (*StandardRiskEngine)(nil)
-	_ domain.RiskManager = (*StandardRiskEngine)(nil)
+	_ RiskEngine = (*StandardRiskEngine)(nil)
 
 	_ func(RiskEngine, context.Context, domain.Signal, *domain.Portfolio, *cdom.MarketRegime, float64, []domain.OHLCV) (domain.PositionSize, error) = RiskEngine.CalculatePosition
 	_ func(RiskEngine, context.Context, []domain.OHLCV) (*cdom.MarketRegime, error)                                                                 = RiskEngine.DetectRegime
