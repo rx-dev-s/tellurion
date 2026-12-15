@@ -330,10 +330,11 @@
 - `OrderChainConfig.TurnoverLedger`（`risk.TurnoverLedger`，由 `cmd/analysis/wiring` 适配
   `turnover.Source.EnsureOpen` 惰性开账）+ `TurnoverAccountID` + `TurnoverDailyFraction`；
   后两者缺一即装配错误（换手是账户级口径，日度比例是开账时要冻结的制度参数）。
-- 账户与日度比例是**部署事实**（`risk.turnover.account_id` / `risk.turnover.daily_fraction`），
+- 账户与日度比例的**初始值**来自部署配置（`risk.turnover.account_id` / `risk.turnover.daily_fraction`），
   **不写代码默认值**：未配置 ⇒ 门不声明适用，原因点名「未配置」；配了就必须两者齐全，
   且要有 PG（账本）与交易日历取数口，缺任一项 ⇒ 服务拒绝启动（声明适用却没读面/日历 =
-  装配错误，不许降级成「不适用」）。
+  装配错误，不许降级成「不适用」）。**2026-12-16 起（ADR-055）**：日度比例可在运行期被覆盖
+  （库内最新一行），配置值降为**种子**；账户仍是部署事实，运行期不可改。
 - 请求期按**决策时刻**定交易日（链内不读钟，ADR-044 D3）；同日必须用**开账时冻结的权益**
   去读账（换一份权益会被账本判成改写当日额度，`ErrDayAlreadyOpened`）；新交易日或本进程
   还没开过账才用请求权益。
@@ -432,6 +433,12 @@ pass 点名三要素 / 显式非法值装配失败）；契约腿 `risk/paramete
 |---|---|---|---|
 | `risk.turnover.daily_fraction` | `0.2` | 日成交名义额 ≤ 当日权益 20%（(0,1]） | 约 5 个交易日走完全仓，低于手工研究账户的随手交易水平；超限即拒（strict 不裁剪） |
 | `risk.liquidity.participation_cap` | `0.1` | 单笔 ≤ 20 日中位 ADT 的 10%（(0,1]） | 与 NT 侧车 K14 的 `DEFAULT_D_MAX` = 0.10 同口径 |
+
+**2026-12-16 后续（[ADR-055](adr-055-manual-order-risk-params.md)）**：这两个值的**真相已移到
+`quant.risk_param_changes`**（只增，每个键最新一行 = 运行时覆盖，同表即审计），本节默认值降为
+**种子**；优先级 = 治理面 `parameter_bounds.participation_cap`（仅参与率）> 运行时覆盖 >
+本节种子 > 未登记；热生效时机、写面鉴权、失败语义与审计以 ADR-055 为准。本节「后端配置默认值」
+的判据与默认值依据不变。
 
 **优先级与三态**（不得混成一个）：
 
