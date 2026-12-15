@@ -100,6 +100,12 @@ type AnalysisWiring struct {
 	// 拿到**同一个实例** —— 只给主引擎注入，批量那条路的 run 起点就没有模型
 	// 路径判定（又一处「零件在、没通电」）。
 	Model *coremodel.Host
+
+	// GovernanceSource 是治理黑名单的名单内容来源（E-V31-2 订单闸门 /
+	// E-V31-3 回测 PIT 共用）。由 `assembleKernel` 经
+	// `wiring.ResolveGovernanceSourceFromConfig` 解析**一次**：窗口引擎与主引擎
+	// 拿同一个实例，避免两条路各解析一份配置（一条接上、另一条没接）。
+	GovernanceSource risk.GovernanceSource
 }
 
 // AnalysisKernel 聚合 Boot 成功后的内核与产物检索结果。
@@ -191,6 +197,17 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 		return nil, fmt.Errorf("kernel: %w", modelErr)
 	}
 
+	// CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE（E-V31-2 / E-V31-3 的装配面）：名单内容
+	// 来源由 `pkg/risk` 的**单一**接缝解析，且只解析一次 —— strategy-runtime（主引擎
+	// PIT）与裁决闸门拿同一个实例。读取面是 tellurion-risk 的
+	// `POST /api/risk/blacklist/resolve`（service-only），装配层把
+	// `risk_service.resolve_*` 解析成 reader + origin：
+	//   - 不可用（未启用 / 缺 URL / 构造失败）⇒ 不注入 reader；若快照带
+	//     governance_blacklist，构造期就失败（fail-closed，服务拒绝启动；
+	//     见 NewStandardRiskEngine）；
+	//   - 缺口写进启动日志与 readiness，而不是让这道门沉默地不存在。
+	govSource := wiring.ResolveGovernanceSourceFromConfig(v)
+
 	// strategy-runtime（第 7 位）：引擎构造 + 全部 Set* 注入在模块 Init 内
 	// 完成（依赖前序产物，缺失即 fail-fast，见 modules_analysis.go）。
 	strategyMod := wiring.NewStrategyRuntimeModule(v, logger, &wiring.StrategyRuntimeDeps{
@@ -205,6 +222,8 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 		DataServiceURL: dataServiceBase,
 		// V3 M4 T4：模型推理宿主（nil = 未启用）。
 		Model: modelHost,
+		// E-V31-3：名单来源与裁决闸门共用（同一个 reader）。
+		GovernanceSource: govSource,
 	})
 
 	// 三个 Noop 槽位（4/8/9）—— 理由见 cmd/analysis/wiring/modules_analysis.go 头部
@@ -260,13 +279,7 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 	//
 	// 构造失败 = 启动失败：裁决闸门拿不到限额或持仓依赖时，唯一诚实的选项是
 	// 不提供服务，而不是让订单在无闸门状态下发出去。
-	// CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE（E-V31-2 的装配面）：名单内容来源由
-	// `pkg/risk` 的**单一**接缝解析。今天 risk 没有按 `list_version_hash` 的名单
-	// 内容端点、core 又不读 risk.* 表 ⇒ 来源不可用：
-	//   - 不注入 reader ⇒ 若快照带 governance_blacklist，构造期就失败（fail-closed，
-	//     服务拒绝启动；见 NewStandardRiskEngine）；
-	//   - 缺口写进启动日志与 readiness，而不是让这道门沉默地不存在。
-	govSource := risk.ResolveGovernanceSource()
+	// 名单来源在 strategy-runtime 之前已解析（同一个 govSource），这里只消费它。
 	gateOpts := append([]risk.Option{risk.WithRiskManager(riskMod.RiskManager)}, govSource.RiskGateOptions()...)
 	riskGate, gateErr := risk.NewStandardRiskEngine(
 		riskMod.Policy,
@@ -313,6 +326,9 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 		ExecutionPort:   execPort,
 		PITAuditSink:    pitAuditSink,
 		Model:           modelHost,
+		// GovernanceSource 是 E-V31-2 / E-V31-3 的**同一个**名单来源：
+		// 裁决闸门与 walk-forward 窗口引擎都从这里取，禁止各自再解析一份配置。
+		GovernanceSource: govSource,
 	}
 
 	logger.Info().

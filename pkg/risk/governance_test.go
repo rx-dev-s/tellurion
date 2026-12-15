@@ -38,8 +38,8 @@ func governanceTestList(t *testing.T) (BlacklistList, string) {
 func TestGovernanceSource_UnavailableKeepsFailClosed(t *testing.T) {
 	t.Parallel()
 
-	src := ResolveGovernanceSource()
-	require.False(t, src.Available(), "今天 risk 没有名单内容端点，来源必须解析为不可用")
+	src := ResolveGovernanceSource(nil, "")
+	require.False(t, src.Available(), "reader 为 nil 时来源必须解析为不可用（不伪造来源）")
 	assert.NotEmpty(t, src.Gap, "不可用必须带缺口说明 —— 空原因会被读成「配个开关就好」")
 	assert.Empty(t, src.RiskGateOptions(), "来源不可用时不得注入任何 reader 装配项")
 

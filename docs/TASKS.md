@@ -94,7 +94,7 @@ verified-by: 2026-12-16 `TASKS-SUSPEND-MERGE` 台账处置（只改文档）：`
   - **data 腿（并入自 `tellurion-data:docs/TASKS.md` 的 `CORE-V2-GATES-UNWIRED`，2026-12-16）**：入库质量门 `EvaluateQuality`、一致性审计 `AuditConsistency`，均 not_evaluated（接不上，见上「处理结果」）；由本母单跟踪其补齐输入账本 / 期望集与写面接线。
   - **strategy 腿（并入自 `tellurion-strategy:docs/TASKS.md` 的 `STRATEGY-V2-W5-V43-STAGE-GATE`，2026-12-16）**：`EvaluateV2Gate` 未接线（两条可达路径均 `undecidable`，接进 `Service.Promote` 会锁死 V1 晋升），且缺 `I-V42.P1~P3` 判定口径与 `V2ParameterPackRef` 生产者；由本母单跟踪。
 
-### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] 🔶 2026-12-16
+### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] 🔶 2026-12-16（E-V31-2/E-V31-3 已接线可判；E-V32-3 待 orchestration 盘前挂点）
 
 > 来源：`tellurion-risk:docs/TASKS.md` §3.1（2026-12-01 挂起表）的重开条件「core 立单实现
 > `I-V31.P4` / `I-V31.P5` / `I-V32.P5`」；设计矩阵 `v2-0-implementation-design.md` §3 第 681 / 682 / 697 行
@@ -135,12 +135,17 @@ verified-by: 2026-12-16 `TASKS-SUSPEND-MERGE` 台账处置（只改文档）：`
 - **⑥ 边界**：`pkg/backtest/{engine.go,engine_daily.go,blacklist_pit.go}` 及其用例、
   `pkg/trading/exec_submit_blacklist_test.go`、本文件与两份 mutation.log；risk 侧名单/参数与 contracts 形状**不在**本单。
 - **未做项与判定（如实）**：
-  1. **`E-V31-2` 装配面 `not_evaluated`**：`BlacklistReader` 的生产实现需要「按 `list_version_hash` 取名单内容」的来源，
-     而 risk 今天没有该端点、core 又不读 `risk.*` 表。今天的行为是**fail-closed**：快照带 `governance_blacklist`
-     而未注入 reader ⇒ `NewStandardRiskEngine` 构造失败 ⇒ 服务拒绝启动（不是静默放行）。重开 = risk 提供名单内容
-     端点（或裁决允许 core 只读 `risk.blacklist_entries`），装配层据此构造 `WithBlacklistReader`。
-  2. **`E-V31-3` 装配面 `not_evaluated`**：`pkg/bootstrap.BuildBacktestEngine` 同样拿不到名单内容，`SetBlacklistPIT`
-     今天没有生产调用点；接入点与判据已就位（摘掉调用即红）。重开条件同上，另可评估「回测请求携带名单版本」。
+  1. **`E-V31-2` 装配面 —— 已接线（2026-12-16）**：~~`not_evaluated`~~。risk 仓已交付
+     `POST /api/risk/blacklist/resolve`（service-only，2026-12-16，risk PR #5），core 新增
+     `risk.HTTPBlacklistReader`（`pkg/risk/blacklist_http.go`）与
+     `wiring.ResolveGovernanceSourceFromConfig`，订单闸门由 `govSource.RiskGateOptions()` 注入真实
+     reader。来源不可用（未启用 / 缺 URL / 构造失败）时行为不变：快照带 `governance_blacklist`
+     而未注入 reader ⇒ `NewStandardRiskEngine` 构造失败（fail-closed，不是静默放行）。
+  2. **`E-V31-3` 装配面 —— 已接线（同上）**：~~`not_evaluated`~~。三个生产引擎构造点
+     （analysis 主引擎 / walk-forward 窗口 / worker）都从 `AnalysisWiring.GovernanceSource` /
+     `StrategyRuntimeDeps.GovernanceSource` / `wiring.ResolveGovernanceSourceFromConfig` 取
+     **同一个**来源；HTTP 读取器 + PIT 装配由 `TestAttachBlacklistPIT` 的 httptest 腿自证，
+     决策时点早于 `as_of` 仍判不了即拒（不回灌事后名单）。
   3. **`E-V32-3` 判据面 `not_evaluated`（core 无挂点）**：`ApplyOvernightDegrade` 的调用方是**盘前作业**
      （`I-V32.P3`，orchestration）；core 没有盘前/日初作业入口，`RiskManager` 也没有运行期改配置入口。
      硬加一个「日初调用」会是新特性 + 新的并发语义，超出本单；降级乘数与非「放行」结构已由
@@ -175,12 +180,34 @@ verified-by: 2026-12-16 `TASKS-SUSPEND-MERGE` 台账处置（只改文档）：`
      破坏验证四刀（gate opts 恒 nil / 去掉 `Available()` 判断 / 吞掉解析错误 / 造假挂点）
      各自变红、逐字节还原复绿（独立 worktree `/tmp/wt-mut`），留痕见三份 `mutation.log` 的
      「装配接缝腿」「挂点缺席腿」小节。
-  7. **仍未落地（结论不变）**：`E-V31-2` / `E-V31-3` 缺的是**名单内容来源**，`E-V32-3` 缺的是
-     **盘前作业挂点** —— 三条门禁在真实部署里仍是 `not_configured` / `no_core_hook`，
-     **不声称通过**。
-- **重开条件**：① risk 提供名单内容按 `list_version_hash` 的读取面（或裁决允许 core 只读名单表）⇒
-  在 `ResolveGovernanceSource` 填 `Reader` + `Origin` 即接上 `E-V31-2` / `E-V31-3`
-  （闸门 opts 与三处 PIT 装配点、就绪态与判据都已就位，改的是**一个函数**）；
+  7. **2026-12-15 时的结论（已被下一小节取代）**：~~`E-V31-2` / `E-V31-3` 缺的是**名单内容来源**~~、
+     `E-V32-3` 缺的是**盘前作业挂点**。2026-12-16 risk 端点交付后，前两条已接线，只剩 `E-V32-3`。
+- **名单内容来源补完（2026-12-16，第二批）**：
+  1. **risk 侧（另一仓，同批 PR #5 / merge `536cc1e`）**：新增 `POST /api/risk/blacklist/resolve`
+     （`Roles=["service"]`，不并列人角色），按 `{list_id, list_version_hash}` 返回条目 + `resolved_at`；
+     hash 与内容不符（含跨名单 hash）→ `404 blacklist_list_not_found`；空名单是合法内容（200 + `[]`）。
+  2. **core 读取面**：`pkg/risk/blacklist_http.go` 的 `HTTPBlacklistReader`（POST + Bearer service token +
+     超时；非 200 / 超时 / 解析失败 / `list_id` 不符 / `list_version_hash` 不符 / 重新派生 hash 不符
+     一律 fail-closed，**绝不返回空名单**）。
+  3. **`BlacklistReader` 接口签名**改为 `ResolveBlacklist(ctx, listID, listVersionHash)`：`Hash()` 不含
+     `list_id`（同内容不同名单同 hash），只凭 hash 判不了「哪份名单」，也对端无法拒掉「跨名单 hash」。
+  4. **唯一装配入口**：`wiring.ResolveGovernanceSourceFromConfig(v)` 复用 `risk_service.resolve_*`
+     （`resolve_token` 必须是 role=service），解析一次后同时供订单闸门（`AnalysisWiring.GovernanceSource`
+     → `RiskGateOptions()`）与三个回测 PIT 装配点使用；`ResolveGovernanceSource(reader, origin)` 只做
+     形状包装，不读配置。
+  5. **判据（本机 2026-12-16 实跑，`SKIP_DB_TESTS=1`）**：
+     `go test ./pkg/risk -run 'TestHTTPBlacklistReader|TestGovernanceSource' -v`（成功 / 空名单 / 404 /
+     403 / 503 / 超时 / 畸形 JSON / `list_id` 不符 / hash 不符 / 内容与 hash 不符，以及 HTTP reader →
+     闸门：名单内买单拒、卖出放行）、
+     `go test ./pkg/backtest -run TestAttachBlacklistPIT -v`（含 httptest 读取器装配成功 + 首日早于
+     `as_of` 判不了即拒）、`go test ./cmd/analysis/wiring -run TestResolveGovernanceSourceFromConfig -v`；
+     全部 exit 0。破坏验证（独立 worktree）：关掉 `list_id`/hash 比对 ⇒ 两个失败腿红；让
+     `ResolveGovernanceSource` 对 nil reader 伪造来源 ⇒ 不可用腿红；逐字节还原复绿。
+  6. **仍未落地**：`E-V32-3`（盘前作业挂点）—— 本单不触碰 orchestration。
+- **重开条件**：① ~~risk 提供名单内容按 `list_version_hash` 的读取面~~ **已满足（2026-12-16，risk PR #5）**，
+   core 侧已在 `wiring.ResolveGovernanceSourceFromConfig` 填 `Reader` + `Origin`，`E-V31-2` / `E-V31-3`
+   在装配面已可判（部署是否真的提供名单由 `risk_service.resolve_enabled` + service token 决定，
+   缺配置时启动日志的 `not_configured` 如实可见）；
   ② orchestration 落地盘前作业并需要 core 执行降仓 ⇒ 接 `E-V32-3`（届时先改
   `governance_overnight_unwired_test.go` 的白名单并在本条写清「哪个作业、哪个交易日、审计写哪里」）。
 

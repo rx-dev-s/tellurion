@@ -191,7 +191,7 @@ func main() {
 		// 漏掉这一条，walk-forward 的每个窗口都会退回「没有名单」—— 而主引擎看起来已经接好，
 		// 更难发现（与上市日历种子同一个坑）。来源不可用 ⇒ 视图 nil + 缺口日志。
 		windowPITWired, pitErr := eng.AttachBlacklistPIT(context.Background(),
-			risk.ResolveGovernanceSource(), ak.Wiring.RiskPolicy)
+			ak.Wiring.GovernanceSource, ak.Wiring.RiskPolicy)
 		if pitErr != nil {
 			return nil, fmt.Errorf("window engine: 回测黑名单 PIT 装配失败 (E-V31-3): %w", pitErr)
 		}

@@ -201,6 +201,12 @@ type StrategyRuntimeDeps struct {
 	// 用具体类型而不是 `backtest.ModelDecider` 接口：typed-nil 装进接口会变成
 	// 「已接线但每次 Decide 报错」，把「未启用」悄悄改写成「启用且失败」。
 	Model *coremodel.Host
+
+	// GovernanceSource 是治理黑名单的名单内容来源（E-V31-3 回测 PIT），由
+	// cmd/analysis 在 Boot 前经 `wiring.ResolveGovernanceSourceFromConfig` 解析
+	// **一次**后注入：主引擎与 walk-forward 窗口引擎拿同一个实例，不在本模块
+	// 再读一份配置（两份配置会一条接上、另一条没接）。
+	GovernanceSource risk.GovernanceSource
 }
 
 // StrategyRuntimeModule 持有回测引擎，并在 Init 时完成对前序模块产物的
@@ -269,7 +275,7 @@ func (m *StrategyRuntimeModule) Init(ctx context.Context) error {
 	// E-V31-3 的装配面（CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE）：名单来源可用才装
 	// PIT 视图。不可用 ⇒ 视图保持 nil——该门在 run 里是 `not_evaluated`，行为与
 	// 接线前逐位一致；可用但解析失败 ⇒ 装配失败（不带着「判不了」的名单起跑）。
-	wired, pitErr := engine.AttachBlacklistPIT(ctx, risk.ResolveGovernanceSource(), d.RiskEngine.Policy)
+	wired, pitErr := engine.AttachBlacklistPIT(ctx, d.GovernanceSource, d.RiskEngine.Policy)
 	if pitErr != nil {
 		return fmt.Errorf("kernel: 回测黑名单 PIT 装配失败 (E-V31-3): %w", pitErr)
 	}
@@ -278,7 +284,11 @@ func (m *StrategyRuntimeModule) Init(ctx context.Context) error {
 		m.logger.Info().Str("list_id", view.ListID()).Time("as_of", view.AsOf()).
 			Msg("治理黑名单 PIT 已接入回测引擎 (E-V31-3) —— 开仓按公告时间生效")
 	} else if d.RiskEngine.Policy.Blacklist != nil {
-		m.logger.Error().Str("gap", risk.GovernanceBlacklistSourceGap).
+		gap := d.GovernanceSource.Gap
+		if gap == "" {
+			gap = risk.GovernanceBlacklistSourceGap
+		}
+		m.logger.Error().Str("gap", gap).
 			Msg("快照带 governance_blacklist 但名单来源不可用 —— 回测开仓闸门 not_evaluated（不是放行）")
 	}
 	// V3 M4 T4：模型推理宿主。未启用 ⇒ 不调用（引擎行为与接线前逐字节一致）；

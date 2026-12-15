@@ -7,19 +7,16 @@ package risk
 // 拒绝把「判不了」写成「已通过」：
 //
 //   - 名单两项的**唯一**输入是按 `list_version_hash` 内容寻址的名单读取面
-//     （`BlacklistReader`）。今天 `tellurion-risk` 没有这个端点（`docs/api-schema.md`
-//     只有复核四端点，且 `blacklist/*` 明确不对 `service` 角色开放），core 按数据
-//     归属又不读 `risk.*` 表 ⇒ `ResolveGovernanceSource` 解析出的来源恒为不可用。
+//     （`BlacklistReader`）。`tellurion-risk` 自 2026-12-16 起提供
+//     `POST /api/risk/blacklist/resolve`（service-only），core 的
+//     `HTTPBlacklistReader` 是它的唯一客户端；装配函数
+//     `cmd/analysis/wiring.ResolveGovernanceSourceFromConfig` 把 `risk_service.resolve_*`
+//     解析成 `(reader, origin)` 传进来。core 仍不读 `risk.*` 表。
 //   - 不可用 **不等于** 未启用：未启用 = 快照没有该族（可选族，ADR-046 D1）；
 //     不可用 = 该族已启用但事实取不到。后者继续 fail-closed —— 裁决闸门在
-//     `NewStandardRiskEngine` 构造期就拒（服务不启动），回测 PIT 保持 nil
-//     （该门在 run 里是 `not_evaluated`，不是「放行」）。
+//     `NewStandardRiskEngine` 构造期就拒（服务不启动），回测 PIT 装配期即报错。
 //   - 隔夜降级没有 core 挂点：调用方是盘前作业 `I-V32.P3`（orchestration），
 //     `RiskManager` 也没有运行期改配置入口。这里只把缺口写成就绪态，不发明日初作业。
-//
-// 重开条件（与 docs/TASKS.md 该条的「重开条件」同一句话）：risk 提供按
-// `list_version_hash` 的名单内容读取面（或裁决允许 core 只读名单表）⇒ 在
-// `ResolveGovernanceSource` 里填 `Reader` + `Origin`，本条以下的装配点全部自动生效。
 
 import (
 	"context"
@@ -39,13 +36,14 @@ const (
 	GovernanceGateNoCoreHook = "no_core_hook"
 )
 
-// GovernanceBlacklistSourceGap 是「名单内容读取面缺失」的唯一文本。
+// GovernanceBlacklistSourceGap 是「名单内容读取面不可用」的唯一文本。
 //
 // 它出现在启动日志与就绪态里，运维读到的必须是**缺什么、为什么 core 补不了**，
 // 而不是一句 `not_configured`：后者会被读成「配一个开关就好」。
-const GovernanceBlacklistSourceGap = "tellurion-risk 未提供按 list_version_hash 的名单内容读取面" +
-	"（docs/api-schema.md 只有复核四端点，且 blacklist/* 不对 service 角色开放）；" +
-	"core 按数据归属不读 risk.* 表 ⇒ 名单内容在 core 侧判不了"
+const GovernanceBlacklistSourceGap = "本部署未配置或不可用的名单内容读取面" +
+	"（risk_service.resolve_enabled / resolve_url / resolve_token）；" +
+	"core 按数据归属只经 tellurion-risk 的 POST /api/risk/blacklist/resolve 读名单，不读 risk.* 表" +
+	" ⇒ 名单内容在 core 侧判不了"
 
 // GovernanceOvernightHookGap 是「core 无隔夜降级挂点」的唯一文本。
 const GovernanceOvernightHookGap = "core 没有盘前/日初作业入口（I-V32.P3 在 tellurion-orchestration），" +
@@ -66,13 +64,24 @@ type GovernanceSource struct {
 // Available 报告名单内容是否可取。
 func (g GovernanceSource) Available() bool { return g.Reader != nil }
 
-// ResolveGovernanceSource 解析名单内容来源。
+// ResolveGovernanceSource 由装配层传入的读取器与来源说明解析名单内容来源。
 //
-// 今天恒为「不可用」：risk 没有名单内容端点、core 不读 `risk.*` 表（见文件头）。
-// 这是**如实登记**，不是遗漏 —— 所以本函数不读任何配置键，也不提供「填个地址就
-// 能用」的伪开关：地址存在但没有协议与响应形状的约定，接了也只会在运行期静默失败。
-func ResolveGovernanceSource() GovernanceSource {
-	return GovernanceSource{Gap: GovernanceBlacklistSourceGap}
+// 装配层（`cmd/analysis/wiring.ResolveGovernanceSourceFromConfig`）负责把
+// `risk_service.resolve_*` 解析成 `(reader, origin)`；本函数不做配置读取，也不
+// 提供「填个地址就能用」的伪开关：`reader == nil` 就是不可用，Gap 如实写缺口。
+//
+// 为什么不让本函数自己读配置：`pkg/risk` 是裁决包，不认识 viper / 环境变量；
+// 把配置解析放进来会让「同一份限额与名单来自同一份配置」这条在包边界上失守
+// （限额装配已在 `cmd/analysis/wiring.LoadRiskPolicy` 做过同一裁决）。
+func ResolveGovernanceSource(reader BlacklistReader, origin string) GovernanceSource {
+	if reader == nil {
+		return GovernanceSource{Gap: GovernanceBlacklistSourceGap}
+	}
+	src := GovernanceSource{Reader: reader, Origin: strings.TrimSpace(origin)}
+	if src.Origin == "" {
+		src.Origin = "configured blacklist reader"
+	}
+	return src
 }
 
 // RiskGateOptions 返回裁决闸门的名单装配项：来源可用才注入，否则返回空。

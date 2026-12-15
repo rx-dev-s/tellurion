@@ -15,6 +15,9 @@ package backtest
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -31,7 +34,7 @@ type attachStubBlacklist struct {
 	err  error
 }
 
-func (s attachStubBlacklist) ResolveBlacklist(context.Context, string) (risk.BlacklistList, error) {
+func (s attachStubBlacklist) ResolveBlacklist(context.Context, string, string) (risk.BlacklistList, error) {
 	if s.err != nil {
 		return risk.BlacklistList{}, s.err
 	}
@@ -77,7 +80,7 @@ func TestAttachBlacklistPIT(t *testing.T) {
 	t.Run("来源不可用 ⇒ 不接线（not_evaluated，不填默认名单）", func(t *testing.T) {
 		list, hash := attachList(t, asOf)
 		eng := &Engine{}
-		wired, err := eng.AttachBlacklistPIT(context.Background(), risk.ResolveGovernanceSource(),
+		wired, err := eng.AttachBlacklistPIT(context.Background(), risk.ResolveGovernanceSource(nil, ""),
 			attachPolicy(t, list, hash, asOf))
 		require.NoError(t, err, "来源不可用是**登记的缺口**，不是装配错误（快照带了该族也一样）")
 		assert.False(t, wired, "来源不可用时必须如实返回未接线")
@@ -128,5 +131,42 @@ func TestAttachBlacklistPIT(t *testing.T) {
 		assert.Contains(t, err.Error(), "hash mismatch")
 		assert.False(t, wired)
 		assert.Nil(t, eng.BlacklistPIT(), "失败时不得留下半接线的视图")
+	})
+
+	// HTTP 读取器（生产实现）也走同一条装配：这里用 httptest 冒充 risk 的
+	// `POST /api/risk/blacklist/resolve`，证明「生产读取器 + 装配 + PIT 判定」
+	// 是一条真的路径，而不是只有照接口写的替身能跑。
+	t.Run("来源是 HTTP 读取器 ⇒ 装配成功；首日早于 as_of ⇒ 判不了即拒", func(t *testing.T) {
+		list, hash := attachList(t, asOf)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != risk.BlacklistResolvePath {
+				t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"list_id":           list.ListID,
+				"list_version_hash": hash,
+				"entry_count":       len(list.Entries),
+				"entries":           list.Entries,
+				"resolved_at":       asOf.Format(time.RFC3339),
+			})
+		}))
+		defer srv.Close()
+
+		reader, err := risk.NewHTTPBlacklistReader(srv.URL, "", time.Second)
+		require.NoError(t, err)
+		src := risk.ResolveGovernanceSource(reader, "httptest risk")
+
+		eng := &Engine{}
+		wired, err := eng.AttachBlacklistPIT(context.Background(), src, attachPolicy(t, list, hash, asOf))
+		require.NoError(t, err)
+		require.True(t, wired)
+		require.NotNil(t, eng.BlacklistPIT())
+		assert.Equal(t, list.ListID, eng.BlacklistPIT().ListID())
+
+		// 首个回放日早于名单 as_of：事后名单不得回灌 ⇒ 判不了即拒（fail-closed）。
+		assert.False(t, eng.blacklistAdmitOpen("600001.SH", asOf.AddDate(0, 0, -3), logger),
+			"决策早于 as_of 时（哪怕标的不在名单里）必须拒绝开仓")
 	})
 }

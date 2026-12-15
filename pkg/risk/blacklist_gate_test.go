@@ -23,12 +23,14 @@ import (
 
 // fakeBlacklistReader 是 BlacklistReader 的测试替身。
 type fakeBlacklistReader struct {
-	list     BlacklistList
-	err      error
-	seenHash string
+	list       BlacklistList
+	err        error
+	seenListID string
+	seenHash   string
 }
 
-func (f *fakeBlacklistReader) ResolveBlacklist(_ context.Context, listVersionHash string) (BlacklistList, error) {
+func (f *fakeBlacklistReader) ResolveBlacklist(_ context.Context, listID, listVersionHash string) (BlacklistList, error) {
+	f.seenListID = listID
 	f.seenHash = listVersionHash
 	if f.err != nil {
 		return BlacklistList{}, f.err
