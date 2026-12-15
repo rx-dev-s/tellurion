@@ -420,7 +420,7 @@ verified-by: 2026-12-15 `CORE-TASKS-FULL-ARCHIVE` 台账全量归档（只改文
 ### CORE-ANALYSISARTIFACT-RETENTION · `internal/analysisartifact` 生产分析产物，是否属本仓 [P2] ⏸ 等 T1（当前未触发）
 
 > **状态（2026-11-12 复核）**：ADR-039 T1 **未触发**，判据「core 报告出口归零」不成立 ——
-> `GET /api/backtest/:id/report` 仍由 core 产出（`cmd/analysis/handlers_backtest.go:371`
+> `GET /api/backtest/:id/report` 仍由 core 产出（`cmd/analysis/handlers_backtest.go:758`
 > 调 `reporting.RenderHTML`），`internal/analysisartifact` 仍在组装并向 analytics 发布产物。
 > 本条是**等 T1 的挂起**（不是含糊的「暂缓」）：T1 触发前不施工、不迁组装。
 
@@ -432,9 +432,22 @@ verified-by: 2026-12-15 `CORE-TASKS-FULL-ARCHIVE` 台账全量归档（只改文
 - **⑥ 边界**：产物组装与发布；指标公式归 core `pkg/backtest/metrics`（ADR-039）。
 - **重开条件**：**等 T1（当前未触发）** —— ADR-039 T1 触发（core 报告出口归零、analytics 成为唯一报告产出面）⇒ 届时再把组装迁往 analytics 并新立 ADR。
 
-> **重开条件复核（2026-11-30）**：仍不成立 —— T1 的两条判据都还差：`cmd/analysis/handlers_backtest.go:423`
-> 仍调 `reporting.RenderHTML`、`:456` 仍调 `CompareReports`（生产调用点未归零）。差的是 analytics 侧报告端点
+> **重开条件复核（2026-11-30）**：仍不成立 —— T1 的两条判据都还差：`cmd/analysis/handlers_backtest.go:758`
+> 仍调 `reporting.RenderHTML`、`:791` 仍调 `CompareReports`（生产调用点未归零）。差的是 analytics 侧报告端点
 > 成为唯一产出面。见 [`reports/test-2026-11-30/summary.md` §8](../reports/test-2026-11-30/summary.md)。
+
+> **保留期（本单已拍板部分）✅ 2026-12-15**：按已确认口径把 `quant.run_analysis_artifacts`
+> 的清理落在 core（365 天、按 `created_at`、**不等 T1**）。到期产物与结果行 / provenance
+> 同档同事务删除：**先删到期产物再复核引用**，以打破「产物自身指向 run」的引用死锁；
+> 已发布（`run.run_artifacts` 身份指针）/ 被引用 / 未到期的产物不删；引用判据沿用
+> `pkg/storage/run_retention.go` 既有口径，**不新造「已发布」定义**（仓内无独立 published
+> 标志，唯一发布信号就是 `run.run_artifacts`）。Migration 088 加
+> `idx_run_analysis_artifacts_created_at`。判据：`TestRunRetention_AnalysisArtifactTier` /
+> `_TxFailureRollsBack` / `_IndexExists`（integration 腿）+
+> `TestSelectExpiredArtifacts` / `TestAnalysisArtifactRetentionIndexDDL`（无库腿）。
+> 破坏验证两条真做真还原（摘掉保留期判断 ⇒ `TestSelectExpiredArtifacts` 红；摘掉 Migration 088
+> 追加 ⇒ 索引判据红），均在与共享树隔离的临时 worktree 完成。口径见
+> [`docs/result-retention.md`](result-retention.md) §1 / §6 / §9。commit / PR 见本条回报。
 
 > ✅ 2026-12-13 `CORE-MARKET-INDEX-DAILY-EXCEPTION` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-MARKET-INDEX-DAILY-EXCEPTION)。
 
@@ -751,7 +764,7 @@ verified-by: 2026-12-15 `CORE-TASKS-FULL-ARCHIVE` 台账全量归档（只改文
 | C3 | `factor_returns`/`ic_analysis` 孤儿表、产物组装静默跳过 | 裁决归 core + 改代码（说明缺失原因） | 跨仓 ADR-038；`CORE-FACTOR-DERIVED-GUARD`（见归档 §二十三） | ✅ 2026-11-11 |
 | C4 | core 与 analytics 指标双实现、无权威条款 | 新建 ADR + 漂移检测 | 跨仓 ADR-039；`tellurion-analytics:ANALYTICS-METRIC-DRIFT` | ✅ 2026-11-11（真实 run artifact 腿 ⏸，见 Analytics 归档重开条件） |
 | C5 | risk 自持 `Snapshot`，与 `contracts/risk` 双定义 | 改代码：别名引用 contracts | 跨仓 ADR-040；`tellurion-risk:RISK-CONTRACTS-SNAPSHOT-MIGRATION` | ✅ 2026-11-11（真栈 hash 对拍腿 ⏸，见 Risk 归档重开条件） |
-| C6 | core `internal/analysisartifact` 生产分析产物 | 保留 + 记退出条件（本轮不改代码） | `CORE-ANALYSISARTIFACT-RETENTION` | ⏸ 挂起 |
+| C6 | core `internal/analysisartifact` 生产分析产物 | 保留 + 记退出条件（本轮不改代码） | `CORE-ANALYSISARTIFACT-RETENTION` | ⏸ 挂起（保留期 ✅ 2026-12-15） |
 | C7 | core ↔ agent 运行期「双向调用」的文档口径 | 改文档：core→agent 是 HTTP 反代，无领域语义 | `tellurion-docs:DOC-15`（`DOC-CORE-AGENT-PROXY-NOTE`，`docs/REPO-MAP.md` 依赖图脚注；收口记录在该仓 `docs/archive/tasks-archive-2026-11.md`） | ✅ 2026-11-11 |
 | C8 | `GET /api/factors/:name` 死链（反代 data 已撤路由） | 改代码：显式退役 | `CORE-FACTOR-DEAD-PROXY`（见归档 §二十三）；UI 消费方登记为 `tellurion-ui:UI-FACTOR-CITATION-RETIRED` | ✅ 2026-11-11 |
 | C9 | compose/agent 注释称 `/api/factor/*` 已注册 | 改注释（事实订正） | `CORE-COMPOSE-FACTOR-COMMENT`（见归档 §二十三）+ agent 同批 | ✅ 2026-11-11 |

@@ -521,8 +521,10 @@ logging:
 #   - 明细（result JSONB 的 portfolio_values / trades）保留 detail_days 天，
 #     到期摘除并写 detail_purged_at；
 #   - run 级汇总与 quant.run_provenance 保留 summary_days 天，到期同事务删除；
+#   - 分析产物载荷（quant.run_analysis_artifacts）按 created_at 沿用 summary_days 天，
+#     与结果行 / provenance 同事务删除：先删到期产物、再复核引用（CORE-ANALYSISARTIFACT-RETENTION）；
 #   - 被引用的 run（run.run_artifacts / 分析产物 / 策略状态 / 审计事件 / 内核
-#     明细表）永不删；运行中的 run 永不删。
+#     明细表）永不删；运行中的 run 永不删；未到期的分析产物也算引用。
 #
 # enabled=false 是运维的临时停止开关；dry_run=true 只输出「将删哪些、各多少
 # 行」，不写库。两个天数未配置时按 90 / 365。

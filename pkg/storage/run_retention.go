@@ -14,13 +14,20 @@ import (
 // 口径见 docs/result-retention.md：
 //   - 明细（权益曲线点 / 成交明细）90 天：从 result JSONB 摘除
 //     portfolio_values / trades，并在结果行上留 detail_purged_at；
-//   - run 级汇总与 provenance 365 天：结果行与 provenance 行同事务删除；
-//   - 被引用的 run 永不删；运行中的 run 永不删；
+//   - run 级汇总、provenance 与分析产物载荷 365 天：结果行、provenance 行与
+//     quant.run_analysis_artifacts 行同事务删除（先删到期产物、再复核引用）；
+//   - 被引用的 run 永不删；运行中的 run 永不删；未到期的产物不算可删；
 //   - 逐 run 一个事务、先明细后汇总、幂等、可 dry-run。
 //
 // 明细不是独立子表：它存在 run.backtest_results.result 的两个 JSONB 键里，
 // 所以「先子表后主表」在这里表现为「先摘明细键（同一行内的子内容），再删
 // provenance 身份行」；没有需要单独删除的明细表。
+//
+// 引用死锁（CORE-ANALYSISARTIFACT-RETENTION）：quant.run_analysis_artifacts 自身
+// 在 runReferenceTables 里 —— 不先删它，任何带分析产物的 run 都会被「自己引用
+// 自己」永久保护住。汇总档因此按「先删到期产物 → 再复核引用」的顺序，且
+// 「已发布」由既有判据覆盖：编排侧 run.run_artifacts（发布产物身份指针）仍在
+// 引用表里，被发布过的 run 不删。
 
 // RunRetentionSchemaDDL 是 CORE-RESULT-RETENTION 的新增 schema。
 //
@@ -37,6 +44,19 @@ var RunRetentionSchemaDDL = []string{
 	// 让「取最老的 N 条」不必全表排序。
 	`CREATE INDEX IF NOT EXISTS idx_backtest_results_finished_at
 		ON run.backtest_results ((COALESCE(finished_at, updated_at)))`,
+}
+
+// analysisArtifactsTable 是分析产物载荷表（QT-78 / Migration 062）。
+const analysisArtifactsTable = "quant.run_analysis_artifacts"
+
+// AnalysisArtifactsRetentionIndexDDL 是 Migration 088：CORE-ANALYSISARTIFACT-RETENTION
+// 用 created_at 定位到期的分析产物载荷。
+//
+// ⚠️ 必须追加在 allMigrationStatements() 的**最末尾**（迁移版本 = 下标 + 1），
+// 向既有数组中间插入会让存量库的账本指纹全部错位（CORE-MIGRATION-REPLAY-GUARD）。
+var AnalysisArtifactsRetentionIndexDDL = []string{
+	`CREATE INDEX IF NOT EXISTS idx_run_analysis_artifacts_created_at
+		ON quant.run_analysis_artifacts (created_at)`,
 }
 
 const (
@@ -90,16 +110,20 @@ type RunRetentionAction struct {
 // DetailRuns / SummaryRuns 只统计**实际执行**（非 dry-run）的 run 数；
 // dry-run 时 Actions 里给出「将要做的事」，计数仍可用于预演。
 type RetentionReport struct {
-	DryRun             bool                 `json:"dry_run"`
-	Now                time.Time            `json:"now"`
-	DetailCutoff       time.Time            `json:"detail_cutoff"`
-	SummaryCutoff      time.Time            `json:"summary_cutoff"`
-	DetailRuns         int                  `json:"detail_runs"`
-	SummaryRuns        int                  `json:"summary_runs"`
-	DetailTrades       int                  `json:"detail_trades"`
-	DetailEquityPoints int                  `json:"detail_equity_points"`
-	Skipped            int                  `json:"skipped"`
-	Actions            []RunRetentionAction `json:"actions,omitempty"`
+	DryRun             bool      `json:"dry_run"`
+	Now                time.Time `json:"now"`
+	DetailCutoff       time.Time `json:"detail_cutoff"`
+	SummaryCutoff      time.Time `json:"summary_cutoff"`
+	DetailRuns         int       `json:"detail_runs"`
+	SummaryRuns        int       `json:"summary_runs"`
+	DetailTrades       int       `json:"detail_trades"`
+	DetailEquityPoints int       `json:"detail_equity_points"`
+	// ArtifactRuns / ArtifactRows 统计 365 天档里被清掉的分析产物载荷
+	// （run 数 / 行数）。dry-run 时是「将删」的读数。
+	ArtifactRuns int                  `json:"artifact_runs"`
+	ArtifactRows int                  `json:"artifact_rows"`
+	Skipped      int                  `json:"skipped"`
+	Actions      []RunRetentionAction `json:"actions,omitempty"`
 }
 
 // runReferenceTable 是一张「指向 run」的真实引用表。
@@ -187,7 +211,9 @@ func (s *PostgresStore) ReapBacktestResults(ctx context.Context, cfg RetentionCo
 			FinishedAt: c.finishedAt,
 			Action:     "delete_summary",
 		}
-		skip, err := s.retentionSkipReason(ctx, c.runID)
+		// 汇总档与产物档同为 365 天：该 run 自己的产物载荷行不算外部引用
+		// （随本档同事务清），未到期的产物仍算引用。见 retentionSummarySkipReason。
+		skip, err := s.retentionSummarySkipReason(ctx, c.runID, report.SummaryCutoff)
 		if err != nil {
 			action.SkipReason = "probe_error: " + err.Error()
 			report.Skipped++
@@ -200,9 +226,33 @@ func (s *PostgresStore) ReapBacktestResults(ctx context.Context, cfg RetentionCo
 			report.Actions = append(report.Actions, action)
 			continue
 		}
-		if !cfg.DryRun {
-			if err := s.deleteRunSummary(ctx, c.runID); err != nil {
+		if cfg.DryRun {
+			n, err := s.countExpiredAnalysisArtifacts(ctx, s.pool, c.runID, report.SummaryCutoff)
+			if err != nil {
+				action.SkipReason = "probe_error: " + err.Error()
+				report.Skipped++
+				report.Actions = append(report.Actions, action)
+				continue
+			}
+			report.ArtifactRows += n
+			if n > 0 {
+				report.ArtifactRuns++
+			}
+		} else {
+			artifactRows, rolledBack, err := s.deleteRunSummary(ctx, c.runID, report.SummaryCutoff)
+			if err != nil {
 				return report, err
+			}
+			if rolledBack {
+				// 事务内复核发现仍被引用（外部表或未到期产物）：整笔回滚，一条不改。
+				action.SkipReason = "referenced"
+				report.Skipped++
+				report.Actions = append(report.Actions, action)
+				continue
+			}
+			report.ArtifactRows += int(artifactRows)
+			if artifactRows > 0 {
+				report.ArtifactRuns++
 			}
 		}
 		report.SummaryRuns++
@@ -285,10 +335,10 @@ func (s *PostgresStore) retentionSummaryCandidates(ctx context.Context, cutoff t
 	return out, nil
 }
 
-// retentionSkipReason 返回跳过原因；空串表示可以处理。
+// retentionSkipReason 返回**明细档**（90 天）的跳过原因；空串表示可以处理。
 //
 // 顺序：运行中优先（状态未知也要保留），再查引用。任何探测错误都由调用方
-// 按「保留」处理。
+// 按「保留」处理。明细档沿用既有口径（产物载荷也计为引用）。
 func (s *PostgresStore) retentionSkipReason(ctx context.Context, runID string) (string, error) {
 	active, err := s.runIsStillActive(ctx, runID)
 	if err != nil {
@@ -297,11 +347,42 @@ func (s *PostgresStore) retentionSkipReason(ctx context.Context, runID string) (
 	if active {
 		return "run_active", nil
 	}
-	referenced, err := s.runIsReferenced(ctx, runID)
+	referenced, err := s.runIsReferenced(ctx, s.pool, runID, "")
 	if err != nil {
 		return "", err
 	}
 	if referenced {
+		return "referenced", nil
+	}
+	return "", nil
+}
+
+// retentionSummarySkipReason 是**汇总档**（365 天）的跳过判据。
+//
+// 与明细档的唯一差别：该 run **自己的**分析产物载荷行不算外部引用 —— 它随汇总档
+// 同事务清理，若不排除，「产物指向 run」会把任何带产物的 run 永久锁住（引用死锁）。
+// 未到期的产物仍算引用（还没到清理时间）；run.run_artifacts（已发布的产物身份
+// 指针）以及其余真实引用表照旧保护。事务内还会再复核一次（deleteRunSummary）。
+func (s *PostgresStore) retentionSummarySkipReason(ctx context.Context, runID string, artifactCutoff time.Time) (string, error) {
+	active, err := s.runIsStillActive(ctx, runID)
+	if err != nil {
+		return "", err
+	}
+	if active {
+		return "run_active", nil
+	}
+	referenced, err := s.runIsReferenced(ctx, s.pool, runID, analysisArtifactsTable)
+	if err != nil {
+		return "", err
+	}
+	if referenced {
+		return "referenced", nil
+	}
+	unexpired, err := s.hasUnexpiredAnalysisArtifacts(ctx, s.pool, runID, artifactCutoff)
+	if err != nil {
+		return "", err
+	}
+	if unexpired {
 		return "referenced", nil
 	}
 	return "", nil
@@ -337,19 +418,106 @@ func (s *PostgresStore) runIsStillActive(ctx context.Context, runID string) (boo
 	}
 }
 
+// rowQuerier 是 *pgxpool.Pool 与 pgx.Tx 的共同读面（只用到 QueryRow），
+// 让同一套引用探测既能走池、也能在事务内复核。
+type rowQuerier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// rowSetQuerier 在 rowQuerier 之上补 Query，供「列该 run 的产物」这类多行读。
+type rowSetQuerier interface {
+	rowQuerier
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+// retentionArtifact 是一次清理需要的最小产物形状（kind + 落库时间）。
+type retentionArtifact struct {
+	kind      string
+	createdAt time.Time
+}
+
+// selectExpiredArtifacts 是分析产物 365 天保留期的唯一判据：created_at
+// **严格早于** cutoff 才算到期（恰在边界内保留，与 90 / 365 天档同口径）。
+//
+// 真实清理与 dry-run 都走这里 —— 摘掉这个判断（例如恒真）会让到期判定失效，
+// 单测 TestSelectExpiredArtifacts 直接变红。
+func selectExpiredArtifacts(artifacts []retentionArtifact, cutoff time.Time) []retentionArtifact {
+	var out []retentionArtifact
+	for _, a := range artifacts {
+		if a.createdAt.Before(cutoff) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// listRunArtifacts 列出该 run 的全部产物（kind + created_at）。表不存在按空处理。
+func listRunArtifacts(ctx context.Context, q rowSetQuerier, runID string) ([]retentionArtifact, error) {
+	exists, err := relationExists(ctx, q, analysisArtifactsTable)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, nil
+	}
+	rows, err := q.Query(ctx, `SELECT kind, created_at FROM quant.run_analysis_artifacts WHERE run_id = $1`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("list analysis artifacts %s: %w", runID, err)
+	}
+	defer rows.Close()
+
+	var out []retentionArtifact
+	for rows.Next() {
+		var a retentionArtifact
+		if err := rows.Scan(&a.kind, &a.createdAt); err != nil {
+			return nil, fmt.Errorf("scan analysis artifact %s: %w", runID, err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate analysis artifacts %s: %w", runID, err)
+	}
+	return out, nil
+}
+
+// hasUnexpiredAnalysisArtifacts 报告该 run 是否还有**未到期**的分析产物。
+// 未到期 = 还没到清理时间，仍算引用（保守保留）。
+func (s *PostgresStore) hasUnexpiredAnalysisArtifacts(ctx context.Context, q rowSetQuerier, runID string, cutoff time.Time) (bool, error) {
+	artifacts, err := listRunArtifacts(ctx, q, runID)
+	if err != nil {
+		return true, err
+	}
+	return len(selectExpiredArtifacts(artifacts, cutoff)) < len(artifacts), nil
+}
+
+// countExpiredAnalysisArtifacts 是 dry-run 的只读读数：该 run 有多少行到期产物。
+func (s *PostgresStore) countExpiredAnalysisArtifacts(ctx context.Context, q rowSetQuerier, runID string, cutoff time.Time) (int, error) {
+	artifacts, err := listRunArtifacts(ctx, q, runID)
+	if err != nil {
+		return 0, err
+	}
+	return len(selectExpiredArtifacts(artifacts, cutoff)), nil
+}
+
 // runIsReferenced 按真实引用表检查是否有别的记录指向该 run。
-func (s *PostgresStore) runIsReferenced(ctx context.Context, runID string) (bool, error) {
+//
+// skipTable 非空时跳过该表（汇总档用 analysisArtifactsTable 排除「产物自引用」）。
+// 探测出错按「被引用」返回（保留），绝不在不确定时删。
+func (s *PostgresStore) runIsReferenced(ctx context.Context, q rowQuerier, runID, skipTable string) (bool, error) {
 	for _, rt := range runReferenceTables {
-		exists, err := relationExists(ctx, s.pool, rt.table)
+		if rt.table == skipTable {
+			continue
+		}
+		exists, err := relationExists(ctx, q, rt.table)
 		if err != nil {
 			return true, err
 		}
 		if !exists {
 			continue
 		}
-		q := fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE %s = $1)`, rt.table, rt.column)
+		sql := fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE %s = $1)`, rt.table, rt.column)
 		var found bool
-		if err := s.pool.QueryRow(ctx, q, runID).Scan(&found); err != nil {
+		if err := q.QueryRow(ctx, sql, runID).Scan(&found); err != nil {
 			return true, fmt.Errorf("reference probe %s: %w", rt.table, err)
 		}
 		if found {
@@ -359,11 +527,9 @@ func (s *PostgresStore) runIsReferenced(ctx context.Context, runID string) (bool
 	return false, nil
 }
 
-func relationExists(ctx context.Context, pool interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, table string) (bool, error) {
+func relationExists(ctx context.Context, q rowQuerier, table string) (bool, error) {
 	var oid *string
-	if err := pool.QueryRow(ctx, `SELECT to_regclass($1)::text`, table).Scan(&oid); err != nil {
+	if err := q.QueryRow(ctx, `SELECT to_regclass($1)::text`, table).Scan(&oid); err != nil {
 		return false, fmt.Errorf("to_regclass %s: %w", table, err)
 	}
 	return oid != nil, nil
@@ -395,22 +561,56 @@ func (s *PostgresStore) purgeRunDetail(ctx context.Context, runID string) error 
 	return nil
 }
 
-// deleteRunSummary 在**一个事务**里删结果行（含汇总）与 provenance 行。
-func (s *PostgresStore) deleteRunSummary(ctx context.Context, runID string) error {
+// deleteRunSummary 在**一个事务**里删该 run 的到期分析产物、结果行（含汇总）
+// 与 provenance 行。
+//
+// 顺序（CORE-ANALYSISARTIFACT-RETENTION）：先删到期产物 → 再复核引用 → 最后删
+// 结果行与 provenance。先删产物是为了打破「产物自身指向 run」的引用死锁；复核
+// 发现仍被引用（外部表 / 未到期产物）时整笔回滚，连刚删的产物一起恢复。
+//
+// 返回值：
+//   - artifactRows：本次真正删掉的到期产物行数；
+//   - rolledBack=true：复核发现仍被引用，事务已回滚，什么都没改（调用方按跳过记）；
+//   - err：SQL / 事务错误，同样已回滚。
+func (s *PostgresStore) deleteRunSummary(ctx context.Context, runID string, artifactCutoff time.Time) (artifactRows int64, rolledBack bool, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin delete summary %s: %w", runID, err)
+		return 0, false, fmt.Errorf("begin delete summary %s: %w", runID, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// ① 先删该 run 到期的分析产物载荷（365 天档，按 created_at）。
+	artifacts, err := listRunArtifacts(ctx, tx, runID)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, a := range selectExpiredArtifacts(artifacts, artifactCutoff) {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM quant.run_analysis_artifacts WHERE run_id = $1 AND kind = $2`,
+			runID, a.kind); err != nil {
+			return 0, false, fmt.Errorf("reap analysis artifact %s/%s: %w", runID, a.kind, err)
+		}
+		artifactRows++
+	}
+
+	// ② 删完到期产物后再复核引用（此时产物表里只剩未到期行）。
+	referenced, err := s.runIsReferenced(ctx, tx, runID, "")
+	if err != nil {
+		return 0, false, err
+	}
+	if referenced {
+		return 0, true, nil
+	}
+
+	// ③ 最后删结果行与 provenance 行。
 	if _, err := tx.Exec(ctx, `DELETE FROM run.backtest_results WHERE run_id = $1`, runID); err != nil {
-		return fmt.Errorf("delete result %s: %w", runID, err)
+		return 0, false, fmt.Errorf("delete result %s: %w", runID, err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM quant.run_provenance WHERE run_id = $1`, runID); err != nil {
-		return fmt.Errorf("delete provenance %s: %w", runID, err)
+		return 0, false, fmt.Errorf("delete provenance %s: %w", runID, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit delete summary %s: %w", runID, err)
+		return 0, false, fmt.Errorf("commit delete summary %s: %w", runID, err)
 	}
-	return nil
+	return artifactRows, false, nil
 }

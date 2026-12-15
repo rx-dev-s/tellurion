@@ -95,6 +95,8 @@ func (l *resultRetentionLoop) runOnce(ctx context.Context) {
 		Int("summary_runs", report.SummaryRuns).
 		Int("detail_trades", report.DetailTrades).
 		Int("detail_equity_points", report.DetailEquityPoints).
+		Int("artifact_runs", report.ArtifactRuns).
+		Int("artifact_rows", report.ArtifactRows).
 		Int("skipped", report.Skipped).
 		Msg("result retention pass completed")
 	for _, a := range report.Actions {

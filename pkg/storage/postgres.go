@@ -771,6 +771,10 @@ func allMigrationStatements() []string {
 	// identity_json 记调用方声明的策略版本身份（空对象 = 未绑定），与
 	// definition_hash 列（内容寻址的输入坐标）分开。只追加，不改 085 建表文本。
 	migrations = append(migrations, ReferenceRunIdentityDDL...)
+	// Migration 088（CORE-ANALYSISARTIFACT-RETENTION）：quant.run_analysis_artifacts
+	// 的 created_at 索引 —— 365 天保留期按 created_at 定位到期产物，并在同一事务里
+	// 先删到期产物再复核引用（打破「产物自身指向 run」的引用死锁）。
+	migrations = append(migrations, AnalysisArtifactsRetentionIndexDDL...)
 	return migrations
 }
 
