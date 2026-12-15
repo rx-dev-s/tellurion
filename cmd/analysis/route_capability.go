@@ -84,6 +84,7 @@ var analysisRouteCapabilities = map[string]AnalysisCapability{
 	"POST /api/risk/router_decision":    CapabilityAnalysisRead,
 
 	// 显式登记的读端点。
+	"GET /api/backtest/:id/report":         CapabilityAnalysisRead,
 	"GET /api/backtest/:id/provenance":     CapabilityAnalysisRead,
 	"GET /api/runs/:id/portfolio-snapshot": CapabilityAnalysisRead,
 	"GET /api/runs/:id/factor-exposures":   CapabilityAnalysisRead,
