@@ -14,10 +14,16 @@ package repoguard
 //   - 代码围栏内的行不参与解析：文档里贴的示例不算条目。
 //   - 分区以 `## 一、` 这类编号标题切分；⏸ 条目若落在无编号分区下（如维护说明），
 //     视为错误 —— 无法归属的条目必须先把分区补出来，不能悄悄不计。
+//
+// 活性探针（`TestTasksActivityProbe`）：census 只解析活卷，但「台账还在」这个事实要看
+// **活卷 + 月度归档**的 `###` 合计 —— 2026-12-15 全量归档后活卷只剩 23 条，单看活卷
+// 会被正常归档打成假红；合计则既不误伤归档，又仍能抓住「活卷被清空」「归档格式变了
+// 导致一条都解析不到」这两种真事故。
 
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -30,6 +36,16 @@ import (
 // tasksCensusMarker 是计数行必须携带的标记：它同时是「这行由判据维护、勿手改」
 // 的说明，也是解析器的锚点（历史快照行「挂起计数 18 条」不含此标记，不会被误读）。
 const tasksCensusMarker = "挂起计数（判据维护，勿手改）"
+
+// tasksArchivePattern 是月度归档的相对 glob（相对仓根）。旧代整篇归档
+// （`TASKS-YYYY-MM-DD-archived.md`）不在活性合计里：它们是不再增长的快照，
+// 而月度文件才是「收口即搬入」的去处。
+const tasksArchivePattern = "docs/archive/tasks-archive-*.md"
+
+// tasksActivityFloor 是活性下限：活卷 + 月度归档的 `###` 合计不得低于它。
+// 40 是原「活卷条目数」的下限，口径改成合计后不动数值 —— 收紧的是「下限盯的东西」，
+// 不是「台账应该有多少活」。
+const tasksActivityFloor = 40
 
 var (
 	tasksSectionRe = regexp.MustCompile(`^##\s+([一二三四五六七八九十]+)、`)
@@ -199,8 +215,11 @@ func TestTasksSuspendedCensusMatchesLedgerLine(t *testing.T) {
 	}
 	c := parseTasksCensus(string(raw))
 
-	// 活性探针：台账条目数远多于 40；扫空或解析根走偏时立刻红，而不是「零差异」假绿。
-	scan.RequireScanned(t, c.scanned, 40, "台账条目（`### ` 标题）")
+	// 活性探针：活卷 + 月度归档的 `###` 合计远多于下限；活卷被清空、归档一条都解析不到
+	// 时立刻红，而不是「零差异」假绿。census 本身仍只解析活卷。
+	a := readTasksActivity(t)
+	scan.RequireScanned(t, a.total(), tasksActivityFloor,
+		"台账条目（活卷 + `docs/archive/tasks-archive-*.md` 的 `### ` 标题）")
 
 	if len(c.sections) == 0 {
 		t.Fatalf("一个编号分区都没解析到 —— 分区标题格式变了（`## 一、…`），判据需要跟着改")
@@ -219,6 +238,141 @@ func TestTasksSuspendedCensusMatchesLedgerLine(t *testing.T) {
 	if diffs := c.diffLines(); len(diffs) > 0 {
 		t.Fatal(c.mismatchReport(diffs))
 	}
+}
+
+// tasksActivity 是活性探针的读数：活卷与月度归档各自的 `###` 条目数。
+type tasksActivity struct {
+	active  int
+	archive int
+	files   []string
+}
+
+func (a tasksActivity) total() int { return a.active + a.archive }
+
+func (a tasksActivity) String() string {
+	return fmt.Sprintf("活卷 %d + 归档 %d（%s）= %d", a.active, a.archive,
+		strings.Join(a.files, " / "), a.total())
+}
+
+// countTasksEntries 数一份台账文本里的 `### ` 条目（围栏内的行不计）。
+func countTasksEntries(text string) int {
+	n := 0
+	inFence := false
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "```") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		if strings.HasPrefix(line, "### ") {
+			n++
+		}
+	}
+	return n
+}
+
+// countTasksActivity 把「活卷 + 月度归档」的条目数合成一个读数。
+//
+// 返回 error 的两种情形都是**解析失效**，不是「条目少」：归档一个文件都没匹配到、
+// 或任一归档一个 `### ` 都解析不到。这两种情况下合计会偏低，而下限判据仍然「绿」——
+// 那正是要走红的假绿（归档被搬走 / 标题层级被改成 `####` 都长这样）。
+func countTasksActivity(active string, archives map[string]string) (tasksActivity, error) {
+	if len(archives) == 0 {
+		return tasksActivity{}, fmt.Errorf(
+			"一个月度归档都没解析到（%s）—— 活性合计只剩活卷，归档被搬走也不会红",
+			tasksArchivePattern)
+	}
+	a := tasksActivity{active: countTasksEntries(active)}
+	names := make([]string, 0, len(archives))
+	for name := range archives {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		n := countTasksEntries(archives[name])
+		if n == 0 {
+			return tasksActivity{}, fmt.Errorf(
+				"%s 里一个 `### ` 条目都没解析到 —— 归档格式变了或文件被清空，活性合计因此不可信", name)
+		}
+		a.archive += n
+		a.files = append(a.files, name)
+	}
+	return a, nil
+}
+
+// readTasksActivity 从仓内磁盘读活卷与月度归档，交给 countTasksActivity 汇总。
+func readTasksActivity(t *testing.T) tasksActivity {
+	t.Helper()
+
+	activeRaw, err := os.ReadFile(scan.Path(t, "docs", "TASKS.md"))
+	if err != nil {
+		t.Fatalf("读台账失败（活性探针）: %v", err)
+	}
+	matches, err := filepath.Glob(filepath.Join(scan.RepoRoot(t), filepath.FromSlash(tasksArchivePattern)))
+	if err != nil {
+		t.Fatalf("枚举月度归档失败（%s）: %v", tasksArchivePattern, err)
+	}
+	archives := make(map[string]string, len(matches))
+	for _, abs := range matches {
+		raw, err := os.ReadFile(abs)
+		if err != nil {
+			t.Fatalf("读归档失败（%s）: %v", abs, err)
+		}
+		archives[filepath.ToSlash(filepath.Join("docs", "archive", filepath.Base(abs)))] = string(raw)
+	}
+
+	a, err := countTasksActivity(string(activeRaw), archives)
+	if err != nil {
+		t.Fatalf("活性探针读数失败：%v", err)
+	}
+	t.Logf("台账活性：%s（下限 %d）", a, tasksActivityFloor)
+	return a
+}
+
+// TestTasksActivityProbe 钉住活性探针本身：合计口径（活卷 + 归档、围栏内不计）
+// 与两条「解析失效必须报错」的性质，不随文档改版而悄悄退化成假绿。
+func TestTasksActivityProbe(t *testing.T) {
+	t.Parallel()
+
+	const active = "# TASKS\n\n## 一、未做\n\n### A-1 · 甲 [P1] ⏸\n\n### A-2 · 乙 [P1] ✅ 2026-01-01\n"
+	const archive = "### CORE-X · 丙 ✅ 2026-12-01\n\n正文。\n\n### CORE-Y · 丁 ✅ 2026-12-02\n"
+	archives := map[string]string{"docs/archive/tasks-archive-2026-12.md": archive}
+
+	t.Run("合计 = 活卷 + 归档", func(t *testing.T) {
+		a, err := countTasksActivity(active, archives)
+		if err != nil {
+			t.Fatalf("不该报错: %v", err)
+		}
+		if a.active != 2 || a.archive != 2 || a.total() != 4 {
+			t.Fatalf("读数错：%s（期望活卷 2 + 归档 2 = 4）", a)
+		}
+	})
+
+	t.Run("围栏里的伪条目不进合计", func(t *testing.T) {
+		a, err := countTasksActivity(active+"\n```\n### Z-9 · 围栏里的伪条目\n```\n", archives)
+		if err != nil {
+			t.Fatalf("不该报错: %v", err)
+		}
+		if a.total() != 4 {
+			t.Fatalf("围栏内的 `### ` 被计入合计：%s", a)
+		}
+	})
+
+	t.Run("一个归档都没匹配到 ⇒ 解析失效", func(t *testing.T) {
+		if _, err := countTasksActivity(active, map[string]string{}); err == nil {
+			t.Fatal("归档为空时仍返回读数 —— 归档被搬走也不会红，这条探针就是假护栏")
+		}
+	})
+
+	t.Run("归档零条目 ⇒ 解析失效", func(t *testing.T) {
+		broken := map[string]string{"docs/archive/tasks-archive-2026-12.md": "# 归档\n\n一条都没有\n"}
+		if _, err := countTasksActivity(active, broken); err == nil {
+			t.Fatal("归档里一个 `### ` 都没有时仍返回读数 —— 标题层级被改坏也不会红")
+		}
+	})
 }
 
 // TestTasksCensusParser 钉住解析器本身：统计口径（只认标题行、认分区、围栏内不算）

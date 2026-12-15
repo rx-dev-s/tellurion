@@ -11,7 +11,7 @@
 
 ## 索引
 
-- 任务归档检索索引：`tasks-archive-2026-11.md` 文件头（按任务号 / 日期检索）。
+- 任务归档检索索引：`tasks-archive-2026-11.md` / `tasks-archive-2026-12.md` 文件头（按任务号 / 日期 / commit 检索）。2026-12 那份顶部的「检索索引」表覆盖 2026-12-15 从活跃台账全量归档的 69 条 ✅ 条目（§三十二）；§三十 是后端测试有效性审计 17 单的施工记录、§三十一 是 DD-10 下游两项的跨仓收口记录，各自标题下的表格已可检索。
 - 更早整代：`TASKS-2026-10-14-archived.md` / `TASKS-2026-10-16-archived.md` / `TASKS-2026-10-16-gen2-archived.md` / `TASKS-2026-10-20-archived.md`。
 - 设计与调研：`plans-2026-Q3/`、`research-2026-Q2/`。
 - 专题历史：`benchmark-results.md`、`migration-phase3-to-phase4.md`、`system-pg-domain-recovery-2026-11-10.md`。
