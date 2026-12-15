@@ -44,7 +44,7 @@ verified-by: 2026-12-16 `CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST` 实现（core 代
 
 > 2026-12-16 `CORE-V2-GATES-UNWIRED` · 已降为「已知边界」长期登记（不计任务、不占施工槽、不列入开放清单）；现状与重开条件见本文件「已知边界长期登记」与 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-V2-GATES-UNWIRED)。
 
-### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] 🔶 2026-12-16（E-V31-2/E-V31-3 已接线可判；E-V32-3 已移交 orchestration `I-V32.P3`）
+### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] 🔶 2026-12-16（E-V31-2/E-V31-3 已接线可判；E-V32-3 core 入口已收口 ✅，但执行期限额落点/真栈仍 🔶）
 
 > 来源：`tellurion-risk:docs/TASKS.md` §3.1（2026-12-01 挂起表）的重开条件「core 立单实现
 > `I-V31.P4` / `I-V31.P5` / `I-V32.P5`」；设计矩阵 `v2-0-implementation-design.md` §3 第 681 / 682 / 697 行
@@ -170,7 +170,39 @@ verified-by: 2026-12-16 `CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST` 实现（core 代
   **状态（2026-12-16）**：该条件已转为编排侧条目 `tellurion-orchestration:docs/TASKS.md` 的
   `ORCH-V32-P3-PREMARKET-JOB`（设计点 `I-V32.P3`，验收 `E-V32-2`）；其重开条件要求 **core 先提供盘前降级应用入口**
   （HTTP 端点或 core 侧挂点，并把 `governance_overnight_unwired_test.go` 的「零生产调用点」白名单改为接线状态）。
-  core 今天没有该入口 ⇒ 本条不施工，本单保持 🔶。
+  **该条件已满足 → `E-V32-3` 收口（见下节）。**
+
+- **E-V32-3 收口（2026-12-16）——core 提供 service-only 盘前降级应用入口**：
+  - **端点**：`POST /api/risk/overnight_degrade`（`cmd/analysis/handlers_governance_overnight.go`），
+    由 `registerRoutes` 装配（`deps.RiskPolicy` = 本次进程采用的限额，来自 `ak.Wiring.RiskPolicy`）。
+    路径沿用 core `/api/risk/<snake_case>` 习惯（同 `calculate_position` / `check_stoploss`）。
+  - **入参**：`job_kind`（今天只接受 `preopen`）、`trading_day`（YYYY-MM-DD）、`triggered_by`（审计要能追，
+    `missing_inputs` 非空时必填）、`missing_inputs`（缺了什么，空 = 数据齐备）。
+  - **出参**：当日保守上限决策（`applied` / `posture` / `cap_multiplier` / `threshold_set_version` /
+    `pre_max_position_weight` / `post_max_position_weight` / `recorded_at` / `replayed`）+ 完整审计事实。
+  - **鉴权**：Service 档（`analysisRoutePolicy.Service`）+ 能力 `run:read`（与 `window-lock` 同档，不跑回测、不下单、
+    不改运行期限额）；handler 内再收一次只留 `role=service`（与 risk `blacklist resolve` 的 `Roles=[service]` 同口径），
+    鉴权未启用（open-access）时不强制身份。
+  - **幂等键**：`(job_kind=preopen, trading_day)`，同一交易日**首次成功即锁定**，重复调用 `replayed=true` 返回既有决策、
+    不重算、不覆盖（失败保留旧态：判不了时不覆盖已记录决策，见下）。
+  - **失败语义**：默认关闭（`governance.overnight_degrade.enabled=false`）⇒ `503 overnight_degrade_disabled`；
+    快照无 `overnight_budget` 族 ⇒ `409 overnight_not_configured`；请求非法 / 缺 `triggered_by` / 交易日不合法 ⇒ `400`；
+    降级判不了 ⇒ `422 overnight_degrade_not_judgeable`。**判不了必须如实失败，不静默成功。**
+  - **审计落点**：**orchestration 的 `run.run_evidence`（`kind=premarket_job`）**，core 只写结构化日志（运维可见）+ 幂等去重缓存。
+    理由：盘前作业是 orchestration 的 job，`run` schema 归它所有，core 不拥有 `run_evidence`；在 core 再落一本账会让同一事实
+    两个写者、两份口径。core 侧缓存**不是审计账本**。
+  - **边界（不在这里改 RiskManager）**：把降级乘数写进运行中的 `RiskManager` 配置属「运行期改配置」——按本单裁决须**另立单**。
+    本端点因此只产出并锁定**当日权威决策**（`halt` 乘数为 0 = 不给新增隔夜敞口），把「决策落到执行期限额」如实保留为 🔶。
+  - **白名单改为接线断言**：`internal/repoguard/governance_overnight_unwired_test.go` 由「零生产调用点」翻转为
+    **恰好一个生产调用点 + 必须是盘前入口文件 + 必须登记 `preopen` / `trading_day` / `run_evidence` 三件事 +
+    不得出现在启动装配（`main.go` / `kernel_wiring.go` / `setup.go`）**——判据不放松，反而更具体。
+  - **测试**：`cmd/analysis/handlers_governance_overnight_test.go` 覆盖鉴权（默认关闭 503 / service-only 403 / open-access 放行）、
+    幂等重放、失败保留旧态、审计事实（halt 归零）、判不了如实失败、参数校验；`internal/repoguard` 接线守卫。
+  - **状态**：`E-V32-3` ✅（core 入口 + 白名单改接线）。**父条 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 仍 🔶**——不硬凑 ✅，
+    因为下方 🔶 项未全部验证。
+  - **🔶 未验证（如实登记，不当通过）**：① 决策落到执行期限额（改 `RiskManager` 运行期配置）属另立单，未做；
+    ② 幂等去重缓存是**进程内存**（跨重启会重算一次；强幂等需落库，同 core 同步幂等键现状）；
+    ③ **未跑真栈**（open-access / 真 JWT / 真 PG 的端到端调用未验证）；④ 编排侧盘前作业真实数据可用性探针未接线。
 
 > ✅ 2026-12-16 `CORE-AI-GEN-WASM-CARRIER` · 收口（C1–C6 已落；⑤ 压测票池只有 20 票、缺 2023 数据，写为数据面重开条件，不声称完成）；原文与重开条件见 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-AI-GEN-WASM-CARRIER)。
 

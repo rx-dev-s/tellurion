@@ -3074,6 +3074,108 @@ paths:
                   error:
                     type: string
 
+  /api/risk/overnight_degrade:
+    post:
+      tags: [Risk]
+      summary: Apply the pre-open overnight-missing-data conservative degrade
+      description: |
+        E-V32-3 / I-V32.P3（core 腿）：盘前作业在缺数据 / 失败时调用本端点，
+        把当日仓位上限按 `overnight_budget.conservative_default` 朝保守方向下调
+        （`halt` 的乘数为 0 = 不给新增隔夜敞口）。
+
+        **service-only**：只接受 role=service 令牌（须带 `run:read` 能力）；
+        鉴权未启用（open-access）时不强制身份。
+
+        **默认关闭**：`governance.overnight_degrade.enabled=false` 时一律
+        `503 overnight_degrade_disabled`（不静默成功）。
+
+        幂等键 = `(job_kind=preopen, trading_day)`：同一交易日首次成功即锁定，
+        重复调用返回既有决策（`replayed=true`），不重算、不覆盖（失败保留旧态）。
+
+        判不了如实失败：快照没有 `overnight_budget` 族 ⇒ `409 overnight_not_configured`；
+        请求非法（job_kind / trading_day / 缺 triggered_by）⇒ `400 invalid_params`。
+        审计事实由 orchestration 落 `run.run_evidence`（`kind=premarket_job`）。
+      operationId: applyOvernightDegrade
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [job_kind, trading_day]
+              properties:
+                job_kind:
+                  type: string
+                  enum: [preopen]
+                  description: 作业种类；今天只接受 preopen。
+                trading_day:
+                  type: string
+                  example: '2026-12-17'
+                  description: 决策覆盖的交易日（YYYY-MM-DD）。
+                triggered_by:
+                  type: string
+                  description: 触发者；缺数据降级必须可追溯（missing_inputs 非空时必填）。
+                missing_inputs:
+                  type: array
+                  items: {type: string}
+                  description: 缺失项清单；空 = 数据齐备（不降级）。
+      responses:
+        '200':
+          description: 当日保守降级决策（首次记录或幂等重放）
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  [job_kind, trading_day, idempotency_key, applied, posture,
+                   cap_multiplier, post_max_position_weight, replayed]
+                properties:
+                  job_kind: {type: string}
+                  trading_day: {type: string}
+                  idempotency_key: {type: string}
+                  applied: {type: boolean}
+                  posture: {type: string, enum: [none, degrade, halt]}
+                  cap_multiplier: {type: number}
+                  threshold_set_version: {type: string}
+                  pre_max_position_weight: {type: number}
+                  post_max_position_weight: {type: number}
+                  missing_inputs:
+                    type: array
+                    items: {type: string}
+                  triggered_by: {type: string}
+                  recorded_at: {type: string, format: date-time}
+                  replayed: {type: boolean}
+        '400':
+          description: invalid_params（请求形状不合法）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 非 service 身份的调用方被拒
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`overnight_not_configured`：快照没有 overnight_budget 族，判不了'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: '`overnight_degrade_not_judgeable`：缺数据降级判不了（不落决策）'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: '`overnight_degrade_disabled`：本部署未启用该入口'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   # ============================================================
   # Execution
   # ============================================================

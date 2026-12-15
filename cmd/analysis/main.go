@@ -296,6 +296,7 @@ func main() {
 		PluginLoader:    pluginLoader,
 		AuthSvc:         authSvc,
 		RiskManager:     riskManager,
+		RiskPolicy:      ak.Wiring.RiskPolicy,
 		RouterEngine:    routerEngine,
 		RiskGate:        ak.Wiring.RiskGate,
 		QuoteReader:     ak.Wiring.PortfolioReader,
@@ -627,6 +628,18 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 			Msg("breaker takeover read face not wired (no postgres store) — 503, never reported as clear")
 	}
 	riskHandler.RegisterRoutes(router)
+	// E-V32-3（I-V32.P3 的 core 腿）：盘前隔夜缺数据降级的 service-only 应用入口。
+	// 默认关闭（governance.overnight_degrade.enabled=false），显式启用后才受理；
+	// 幂等键 = (job_kind=preopen, trading_day)，审计事实随响应交 orchestration 落
+	// run.run_evidence（kind=premarket_job）。不在此改 RiskManager 运行期配置
+	// （那属另一套热更新特性，见 handlers_governance_overnight.go 头）。
+	NewOvernightDegradeHandler(
+		deps.RiskPolicy,
+		deps.AuthSvc,
+		newMemoryOvernightDecisionStore(),
+		deps.Viper.GetBool("governance.overnight_degrade.enabled"),
+		deps.Logger,
+	).RegisterRoutes(router)
 	// P2-3 (ODR-026): pass the emergency-flatten bearer token
 	// through to the execution handler. Empty token disables the
 	// kill-switch endpoint (returns 503 instead of 404).

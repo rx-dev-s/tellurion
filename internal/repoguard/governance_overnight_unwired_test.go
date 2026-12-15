@@ -1,29 +1,29 @@
 package repoguard
 
-// CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE 的结构护栏：**隔夜缺数据降级在 core 没有挂点**。
+// CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE 的结构护栏：**隔夜缺数据降级必须经
+// 盘前作业入口接线，而不是被启动钩子的一次性快照冒充**。
 //
-// `risk.Policy.ApplyOvernightDegrade`（V-32.P5 / E-V32-3 的执行面）今天只被自己的
-// 单测调用：它的调用方是**盘前 / 日初作业**（`I-V32.P3`，属 `tellurion-orchestration`），
-// 而 core 既没有盘前作业入口，`RiskManager` 也没有运行期改配置入口（那会把「降级」
-// 变成一个新的热更新特性，须另立单裁决）。
+// 历史：E-V32-3 的执行面 `risk.Policy.ApplyOvernightDegrade` 此前只被自己的
+// 单测调用（core 没有盘前作业入口，`RiskManager` 也没有运行期改配置入口）。
+// 那时本守卫钉「零生产调用点」。重开条件（orchestration 落地盘前作业 + core
+// 提供降级入口）现已满足：core 新增了 service-only 的
+// `POST /api/risk/overnight_degrade`（`cmd/analysis/handlers_governance_overnight.go`），
+// 因此本守卫翻转为**接线断言**——判据不放松，反而更具体：
 //
-// 为什么要一道守卫：这条门最容易被「顺手接线」——在某个启动钩子里按当前时刻调一次
-// `ApplyOvernightDegrade`，看起来像接线，实际是「进程启动那一刻缺不缺数据」的一次性
-// 快照，既不对应交易日，也没有审计口径。它不会让任何测试变红，只会让台账上的
-// `no_core_hook` 变成一句假话。
-//
-// 本守卫钉两件事：
-//  1. `ApplyOvernightDegrade` 在**生产代码**里的调用点为零（定义处与 `_test.go` 不算）；
-//  2. 正向对照：定义本身仍在 `pkg/risk/overnight.go` —— 文件被删空 / 改名时这条守卫
-//     否则会因为「找不到任何调用点」而空转成假绿。
-//
-// 重开条件：orchestration 落地盘前作业并需要 core 执行降仓（台账该条的重开条件 ②）。
-// 那时改这里的白名单是**显式动作**：新增生产调用点必须同批登记它归属哪个作业、
-// 按哪个交易日、审计记录写到哪里。
+//  1. 定义仍在 `pkg/risk/overnight.go`（文件被删空 / 改名时空转成假绿的反向对照）；
+//  2. 生产调用点**恰好一个**，且必须是盘前降级入口文件
+//     `cmd/analysis/handlers_governance_overnight.go`——出现第二个调用点（尤其是
+//     启动钩子里的「进程启动那一刻快照」）就是回归，必须红；
+//  3. 调用点必须登记清楚「哪个作业 / 哪个交易日 / 审计写哪里」三件事
+//     （文件里必须出现 `preopen` / `trading_day` / `run_evidence` 三个词）——
+//     这正是重开条件要求的显式动作，缺一即判据未落地；
+//  4. 反向：不得出现在启动装配（`main.go` / `kernel_wiring.go`）里——那会把
+//     「按交易日的盘前降级」退化成「进程启动时缺不缺数据」的一次性快照。
 
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -31,21 +31,24 @@ import (
 )
 
 // 只认**调用/定义形态**（`ApplyOvernightDegrade(`），不认散文里点名字：
-// 台账、就绪态文本与注释里写「zero production caller」正是我们要留下的证据。
+// 台账、就绪态文本与注释里写「wired through premarket entry」是我们留下的证据。
 const (
 	overnightDegradeSymbol = "ApplyOvernightDegrade("
 	// 定义处：唯一允许出现该符号的非测试生产文件。
 	overnightDegradeHomeFile = "pkg/risk/overnight.go"
+	// 唯一允许的生产调用点：E-V32-3 的 service-only 应用入口。
+	overnightDegradeCallerFile = "cmd/analysis/handlers_governance_overnight.go"
 )
 
-// TestOvernightDegradeHasNoProductionCaller 守住「core 无隔夜降级挂点」这一事实。
-func TestOvernightDegradeHasNoProductionCaller(t *testing.T) {
+// TestOvernightDegradeIsWiredThroughPremarketEntry 守住「隔夜降级真的接了盘前作业入口」。
+func TestOvernightDegradeIsWiredThroughPremarketEntry(t *testing.T) {
 	t.Parallel()
 
 	root := scan.RepoRoot(t)
-	var violations []string
+	var callers []string
 	var scanned int
 	var defined bool
+	var callerSrc string
 
 	err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
@@ -79,7 +82,10 @@ func TestOvernightDegradeHasNoProductionCaller(t *testing.T) {
 			defined = true
 			return nil
 		}
-		violations = append(violations, rel)
+		callers = append(callers, rel)
+		if rel == overnightDegradeCallerFile {
+			callerSrc = string(src)
+		}
 		return nil
 	})
 	if err != nil {
@@ -92,11 +98,43 @@ func TestOvernightDegradeHasNoProductionCaller(t *testing.T) {
 		t.Fatalf("%s 里找不到 %s —— 执行面被删除或改名，本守卫已空转（先确认台账与判据跟着改）",
 			overnightDegradeHomeFile, overnightDegradeSymbol)
 	}
-	if len(violations) > 0 {
-		t.Errorf("隔夜缺数据降级出现了生产调用点：%v\n"+
-			"core 没有盘前/日初作业入口（I-V32.P3 在 tellurion-orchestration），%s 在 core 侧必须零生产调用点。"+
-			"若这确实是接线，先改本守卫并在 docs/TASKS.md 的 CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE 里"+
-			"写清「哪个作业、哪个交易日、审计写哪里」，不要用启动钩子的一次性快照冒充降级",
-			violations, overnightDegradeSymbol)
+	if len(callers) == 0 {
+		t.Fatalf("隔夜降级在 core 又退回到「零生产调用点」——E-V32-3 的接线被移除了。"+
+			"调用方应是 %s 的 service-only 入口，不是删除它", overnightDegradeCallerFile)
+	}
+
+	sort.Strings(callers)
+	if len(callers) != 1 || callers[0] != overnightDegradeCallerFile {
+		t.Fatalf("隔夜降级的生产调用点必须**恰好一个**且在 %s，实际得到 %v。\n"+
+			"出现第二个调用点（尤其启动钩子里的「进程启动那一刻快照」）就是回归："+
+			"它既不对应交易日，也没有审计口径。新增调用点前先改本守卫并在 docs/TASKS.md 的 "+
+			"CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE 里写清「哪个作业、哪个交易日、审计写哪里」",
+			overnightDegradeCallerFile, callers)
+	}
+
+	// 调用点必须把重开条件要求的三件事登记在代码里：哪个作业 / 哪个交易日 / 审计写哪里。
+	for _, token := range []struct{ tok, why string }{
+		{"preopen", "哪个作业（job_kind=preopen）"},
+		{"trading_day", "按哪个交易日"},
+		{"run_evidence", "审计写到哪里（run.run_evidence / kind=premarket_job）"},
+	} {
+		if !strings.Contains(callerSrc, token.tok) {
+			t.Errorf("%s 缺少 %q —— 重开条件要求调用点写清「%s」，缺一即判据未落地",
+				overnightDegradeCallerFile, token.tok, token.why)
+		}
+	}
+
+	// 反向：绝不允许被启动装配里的一次性快照冒充。
+	for _, forbidden := range []string{
+		"cmd/analysis/main.go",
+		"cmd/analysis/kernel_wiring.go",
+		"cmd/analysis/setup.go",
+	} {
+		for _, caller := range callers {
+			if caller == forbidden {
+				t.Errorf("隔夜降级出现在启动装配 %s 里 —— 那是「进程启动那一刻缺不缺数据」的一次性快照，"+
+					"不是按交易日的盘前降级。降级只能经 %s 的盘前入口触发", forbidden, overnightDegradeCallerFile)
+			}
+		}
 	}
 }

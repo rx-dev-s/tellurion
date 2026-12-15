@@ -295,6 +295,23 @@ risk_service:
 # 本文件只留告警的**运行参数**（开关 / 周期 / 通道）。
 #
 # A 0 or empty value disables the corresponding rule.
+#
+# ── 盘前隔夜缺数据保守降级（E-V32-3 / I-V32.P3）────────────────────────
+# service-only 应用入口 `POST /api/risk/overnight_degrade` 的开关。**默认关闭**：
+# 未显式启用时该端点一律 503 `overnight_degrade_disabled`（不静默成功）。
+#
+# 启用前须满足：risk 快照下发了 `overnight_budget` 族（否则端点对每次请求
+# 409 `overnight_not_configured` —— 缺数据不得当作无规则放行）；调用方
+# （orchestration 盘前作业）持 role=service 且带 run:read 能力的令牌。
+#
+# 语义：幂等键 = (job_kind=preopen, trading_day)，同一交易日首次成功即锁定；
+# 审计事实随响应交 orchestration 落 run.run_evidence（kind=premarket_job）。
+# 本端点不改 RiskManager 运行期限额（那属另一套热更新特性，另立单）。
+# 环境变量覆盖：GOVERNANCE_OVERNIGHT_DEGRADE_ENABLED。
+governance:
+  overnight_degrade:
+    enabled: false
+
 alert:
   enabled: true
   interval_sec: 300           # 5min between evaluations
