@@ -104,3 +104,53 @@ ok  	tellurion/pkg/backtest	0.035s
 **已知边界（如实）**：视图的**生产构造点仍不存在** —— `pkg/bootstrap.BuildBacktestEngine` 拿不到名单内容
 （risk 无名单内容端点、core 不读 `risk.*` 表）。接入点与判据已就位，装配面判定见
 `docs/TASKS.md` 的 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 未做项 2。
+
+## 装配接缝腿（2026-12-16，生产装配 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE`）
+
+- 判据命令：`go test ./pkg/backtest -run TestAttachBlacklistPIT -v`
+- 装配入口：`(*backtest.Engine).AttachBlacklistPIT(ctx, risk.GovernanceSource, risk.Policy)`，
+  接在**三个**生产引擎构造点：`cmd/analysis/wiring/modules_analysis.go`（主引擎）、
+  `cmd/analysis/main.go`（walk-forward 窗口工厂）、`cmd/worker/main.go`（异步车道）。
+  为什么 worker 不放在 `BuildBacktestEngine` 里：限额真相源是 `wiring.LoadRiskPolicy`，
+  名单与限额必须来自同一份快照，在 builder 里再取一次就是第二条真相。
+- 今天的语义：来源不可用 ⇒ `(false, nil)` + 视图保持 nil（该门 `not_evaluated`，行为与
+  接线前逐位一致）；快照未下发该族 ⇒ `(false, nil)`（未启用，不是缺口）；来源可用但
+  解析 / 内容 hash 校验失败 ⇒ 装配报错且不建视图（fail-closed）。
+- 改动面（终态 sha256）：
+  ```
+  pkg/backtest/blacklist_pit.go         c688f5583f53ef28451d8e0df647296735516ea54b1af6cff08c44f0a8c09849
+  pkg/backtest/blacklist_attach_test.go 7dc299d52e66bd1c4ded451391abc563bc169cd23423671f92489a944cdd2982
+  cmd/analysis/kernel_wiring.go         d17741b1d55fbd418d8850c54fa64bee92182fc9bb16a16f6b2efa29d6efbcfa
+  cmd/analysis/main.go                  1f346e86ae4b466a0fa044e44d070d22e47dbba63390ac65a566bd21b03804c4
+  cmd/analysis/wiring/modules_analysis.go 1c45cc1e5e2ff9c9fe002ac74db0a23110cc7caa6a1258683ae5270d53fd12bf
+  cmd/worker/main.go                    e63b24af62c5d8310c098ee4faab9ccc867aa6df429646b8bc9965926e47770d
+  ```
+
+### M2 / 去掉 `AttachBlacklistPIT` 的 `!source.Available()` 判断
+
+`if policy.Blacklist == nil || !source.Available() {` → `if policy.Blacklist == nil {`
+
+```
+--- FAIL: TestAttachBlacklistPIT/来源不可用_⇒_不接线（not_evaluated，不填默认名单）
+    Received unexpected error: backtest blacklist PIT: risk governance: 名单来源不可用：…
+FAIL	tellurion/pkg/backtest
+```
+
+### M3 / 把解析/校验错误吞成「未接线」
+
+`if err != nil { return false, fmt.Errorf(...) }` → `return false, nil`
+
+```
+--- FAIL: TestAttachBlacklistPIT/来源可用但内容_hash_不符_⇒_装配报错且不建视图
+    An error is expected but got nil —— 内容对不上必须让装配失败
+FAIL	tellurion/pkg/backtest
+```
+
+### 还原复绿
+
+`cp` 回终态两个文件后 `sha256sum -c` 逐字节一致（`c688f558…c09849` / `7dc299d5…dd2982`）：
+
+```
+ok  	tellurion/pkg/backtest	0.030s
+```
+

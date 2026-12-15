@@ -14,6 +14,7 @@ package backtest
 // 不得把「判不了」翻译成「没名单」。
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -59,6 +60,30 @@ func (b *BlacklistPIT) ListID() string {
 		return ""
 	}
 	return b.list.ListID
+}
+
+// AttachBlacklistPIT 按快照的 `governance_blacklist` 从来源解析名单并接上 PIT 视图。
+//
+// 返回的 `wired` 区分两件事：`true` = 视图已接上；`false` = 本部署这条门**判不了**
+// （来源不可用，或快照根本没有该族）。后者引擎保持 nil 视图、行为与接线前逐位一致，
+// 该门在 run 里是 `not_evaluated` —— 不是「已放行」，也不是「无名单」。
+//
+// 来源可用但解析 / 内容校验失败 ⇒ 返回 error：装配期拿不到名单就不该起跑（与
+// `NewStandardRiskEngine` 的 fail-closed 同一口径），不得降级成 nil 视图。
+func (e *Engine) AttachBlacklistPIT(ctx context.Context, source risk.GovernanceSource, policy risk.Policy) (bool, error) {
+	if policy.Blacklist == nil || !source.Available() {
+		return false, nil
+	}
+	list, err := source.ResolveVerifiedList(ctx, policy)
+	if err != nil {
+		return false, fmt.Errorf("backtest blacklist PIT: %w", err)
+	}
+	view, err := NewBlacklistPIT(policy.Blacklist.AsOf, list)
+	if err != nil {
+		return false, err
+	}
+	e.SetBlacklistPIT(view)
+	return true, nil
 }
 
 // blacklistAdmitOpen 判断开仓/加仓是否被名单挡下（I-V31.P5 / E-V31-3）。

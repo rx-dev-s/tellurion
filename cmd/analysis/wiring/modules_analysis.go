@@ -227,7 +227,7 @@ func NewStrategyRuntimeModule(v *viper.Viper, logger zerolog.Logger, deps *Strat
 func (m *StrategyRuntimeModule) Name() string { return "strategy-runtime" }
 
 // Init 构造引擎并完成依赖注入；前序产物缺失即 fail-fast。
-func (m *StrategyRuntimeModule) Init(context.Context) error {
+func (m *StrategyRuntimeModule) Init(ctx context.Context) error {
 	d := m.deps
 	if d.DataEngine == nil || d.DataEngine.Provider == nil {
 		return fmt.Errorf("kernel: strategy-runtime 依赖 data-engine 产物，但其为 nil" +
@@ -266,6 +266,21 @@ func (m *StrategyRuntimeModule) Init(context.Context) error {
 	engine.SetPITAuditSink(d.PITAuditSink)
 	engine.SetDataAdapter(d.DataEngine.Adapter)
 	engine.SetRiskManager(d.RiskEngine.RiskManager)
+	// E-V31-3 的装配面（CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE）：名单来源可用才装
+	// PIT 视图。不可用 ⇒ 视图保持 nil——该门在 run 里是 `not_evaluated`，行为与
+	// 接线前逐位一致；可用但解析失败 ⇒ 装配失败（不带着「判不了」的名单起跑）。
+	wired, pitErr := engine.AttachBlacklistPIT(ctx, risk.ResolveGovernanceSource(), d.RiskEngine.Policy)
+	if pitErr != nil {
+		return fmt.Errorf("kernel: 回测黑名单 PIT 装配失败 (E-V31-3): %w", pitErr)
+	}
+	if wired {
+		view := engine.BlacklistPIT()
+		m.logger.Info().Str("list_id", view.ListID()).Time("as_of", view.AsOf()).
+			Msg("治理黑名单 PIT 已接入回测引擎 (E-V31-3) —— 开仓按公告时间生效")
+	} else if d.RiskEngine.Policy.Blacklist != nil {
+		m.logger.Error().Str("gap", risk.GovernanceBlacklistSourceGap).
+			Msg("快照带 governance_blacklist 但名单来源不可用 —— 回测开仓闸门 not_evaluated（不是放行）")
+	}
 	// V3 M4 T4：模型推理宿主。未启用 ⇒ 不调用（引擎行为与接线前逐字节一致）；
 	// 启用后 run 起点判一次模型路径，回退/拒绝语义在 pkg/model + pkg/backtest。
 	if d.Model != nil {

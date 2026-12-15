@@ -260,17 +260,26 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 	//
 	// 构造失败 = 启动失败：裁决闸门拿不到限额或持仓依赖时，唯一诚实的选项是
 	// 不提供服务，而不是让订单在无闸门状态下发出去。
+	// CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE（E-V31-2 的装配面）：名单内容来源由
+	// `pkg/risk` 的**单一**接缝解析。今天 risk 没有按 `list_version_hash` 的名单
+	// 内容端点、core 又不读 risk.* 表 ⇒ 来源不可用：
+	//   - 不注入 reader ⇒ 若快照带 governance_blacklist，构造期就失败（fail-closed，
+	//     服务拒绝启动；见 NewStandardRiskEngine）；
+	//   - 缺口写进启动日志与 readiness，而不是让这道门沉默地不存在。
+	govSource := risk.ResolveGovernanceSource()
+	gateOpts := append([]risk.Option{risk.WithRiskManager(riskMod.RiskManager)}, govSource.RiskGateOptions()...)
 	riskGate, gateErr := risk.NewStandardRiskEngine(
 		riskMod.Policy,
 		portfolioReader,
 		nil, // 停牌事实源：core 今天没有该数据面（见 wiring/risk_gate.go 头部）
 		// 组合真实 RiskManager：CalculatePosition / DetectRegime / CheckStopLoss
 		// 转发给它；不注入时三方法返回「未接线」错误（不再 panic）。
-		risk.WithRiskManager(riskMod.RiskManager),
+		gateOpts...,
 	)
 	if gateErr != nil {
 		return nil, fmt.Errorf("kernel: 同步裁决闸门构造失败: %w", gateErr)
 	}
+	readiness := govSource.Readiness(riskMod.Policy)
 	logger.Info().
 		Str("risk_policy_source", riskMod.Policy.Source).
 		Str("risk_gate_policy", riskMod.Policy.String()).
@@ -278,6 +287,18 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 		Str("tradability_check", "not_configured").
 		Msg("pre-trade CheckOrder gate assembled (P1a④) — manual orders and ExecEngine.Submit share it; " +
 			"halt/suspension facts are not wired in core today, so that rule is skipped (logged, not silent)")
+	// 三态必须在日志里各自成列：`not_enabled`（快照没下发该族）/ `not_configured`
+	// （该族已启用但事实取不到 ⇒ fail-closed）/ `no_core_hook`（作业在别的仓）
+	// 在行为上都可能表现为「没拒单」，只有这一行能把它们分开（V-31.P4 / V-32.P5）。
+	logger.Info().
+		Str("governance_blacklist_order_gate", readiness.OrderBlacklist).
+		Str("governance_blacklist_backtest_gate", readiness.BacktestBlacklist).
+		Str("overnight_degrade", readiness.OvernightDegrade).
+		Str("blacklist_source", readiness.Source).
+		Str("blacklist_gap", readiness.BlacklistGap).
+		Str("overnight_gap", readiness.OvernightGap).
+		Msg("v2 governance gates readiness (CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE) — " +
+			"not_configured / no_core_hook 是如实登记的缺口，不是通过")
 
 	artifacts := &AnalysisWiring{
 		Engine:          strategyMod.Engine,
