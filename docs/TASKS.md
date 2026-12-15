@@ -519,6 +519,8 @@ verified-by: 2026-12-16 `CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST` 实现（core 代
 > `docker exec tellurion-next-ai-service-1 env` 实测 `AI_API_KEY` / `AI_MODEL` **只注入该容器**；无第二套
 > 隔离全栈、无消耗授权。三项前置（隔离全栈 / LLM 配额 / 授权）**缺一不可**。
 > 见 [`reports/test-2026-11-30/summary.md` §8](../reports/test-2026-11-30/summary.md)。
+>
+> **2026-12-16 主任指示**：继续保持暂停、不执行；等明确通知再开（隔离全栈 + LLM 配额 + 消耗授权缺一不可）。
 
 > `CORE-STOCKSTATE-DISPOSITION` 已按主任裁决 **B 退役**（2026-11-13），原文与施工记录见 [归档 §二十七](archive/tasks-archive-2026-11.md)。
 
@@ -783,7 +785,7 @@ verified-by: 2026-12-16 `CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST` 实现（core 代
 
 > `X-CI-WINDOWS` 已按主任裁决 **不引入 Windows runner、改交叉编译门** 落地（2026-11-13），原文与施工记录见 [归档 §二十七](archive/tasks-archive-2026-11.md)。
 
-### X-QA-AGENTIC-OPS · QA 环境智能体运维（观测层 / 只读 MCP / 白名单写网关 / OTel 埋点）[P1] 🔶 2026-12-14
+### X-QA-AGENTIC-OPS · QA 环境智能体运维（观测层 / 只读 MCP / 白名单写网关 / OTel 埋点）[P1] ✅ 2026-12-16（主面收口；残余另立单）
 
 > 跨仓伞（ADR-054）· 来源：2026-12-14 主任确认的四项口径（K3s 只承载 QA、社区 MCP 只读 + 薄网关、只读 + 白名单审计直写、12 仓 OTel 埋点）· 与 `X-QA-HOMELAB-FOLLOWUPS` 同环境但不同关注点：后者管 PAT / 备份 / admin token / 业务级验收，本单管「AI 怎么监控、调度、调整」。
 
@@ -861,6 +863,8 @@ verified-by: 2026-12-16 `CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST` 实现（core 代
   **探针服务名修正 + 实测验收（2026-12-14）**：`platform/probes.yaml` 三个 Probe 的 `prober.url` 原写 `blackbox-exporter.observability.svc`，但 chart 实际生成的 Service 名是 `blackbox-exporter-prometheus-blackbox-exporter`，Prometheus 每次抓取 `DNS no such host`，`probe_success` 永远空（`k8s-gitops#6`，merge `47a76a3`）。修正 + ArgoCD hard refresh 后集群内实测：`probe_success{job=~"qa-.*"}` = **1**（`qa-analysis-health` / `qa-data-health` / `qa-ai-healthz` 三条全 1），`up{job=~"qa-.*"}` 同步为 1；Grafana `/api/health` = `ok`（v11.3.0，Service 端口 80 而非 3000）；仪表盘 ConfigMap `qa-observability-dashboards` 在 `observability` 且带 `grafana_dashboard=1`（sidecar 自动装载）。Loki `/ready`=200，标签已含 `namespace/pod/service_name`。
   **未做（各有明确阻塞 / 已裁决不做）**：① Alertmanager → 飞书中继——**已裁决不做**（主任 2026-12-14 定：先只用 Grafana 告警，不接飞书机器人；ADR-054 §6 第 2 条据此收敛）；② 异步 worker（`cmd/worker`）的回测业务 span——worker 是独立进程，traceparent 需随编排任务携带，另立单；③ UI 浏览器侧 traceparent（Web SDK + collector CORS 暴露），另立单；④ kit `otel.NewProvider` 的 base-URL 默认路径修复——需 kit 发版 + 8 仓升 pin，另立单（当前以 workload 显式 `/v1/traces` 兼容）。
 - **宿主工具链与三动词运行期验收补完（2026-12-16，对应上文「未纳入本次运行期验收」）**：QA 宿主实装 `gh 2.80.0`（`~/qa-bin/gh`，`gh auth login --with-token` + `setup-git`）并复用既有 `terraform v1.9.8`；`qa-ops` 重编部署（旧版备份 `qa-ops.prev`），`~/qa-ops.env` 的 `QA_OPS_ADMIN_DSN` 从 `127.0.0.1:15432` 改为 `10.43.53.157:5432`、`start-qa-ops.sh` 动态导出 `TF_VAR_*` 后启动。三动词全 `status=ok` / HTTP 200：`infra_plan`（`create=0 update=0 delete=0 replace=0 no-op=6`）、`gitops_patch`（开 `k8s-gitops#11`，仅改 `apps/analytics/workload.yaml` image 一行）、`gitops_revert`（开 `k8s-gitops#12`，精确 revert `1ac3039` 对 `apps/strategy/workload.yaml` 的单行）；工具只开 PR 不改集群（集群镜像仍为 `c4663c7` / `33f7a03`），`ops.audit` 有 started/finished 记录；`silence_alert` 按裁决不接、跳过。证据 `/home/ruoxi/qa-evidence/2026-12-16/02-agentic-ops-runtime.log`。
+
+**收口（2026-12-16）**：P0–P4 主面已落，宿主工具链（`gh 2.80.0` + `terraform v1.9.8`）与 `gitops_patch` / `gitops_revert` / `infra_plan` 三个动词运行期验收补完（验收 PR `k8s-gitops#11/#12` 按「只产出 PR、不改集群」关闭未合并）。残余按上文「未做」另立单：异步 worker 业务 span、UI 浏览器侧 traceparent、kit `otel.NewProvider` base-URL 默认路径修复；`silence_alert` 与飞书中继按裁决不做。
 
 > ✅ 2026-12-15 `X-CI-RED-UNMASKED-BY-GOVULN` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-X-CI-RED-UNMASKED-BY-GOVULN)。
 
@@ -965,7 +969,7 @@ verified-by: 2026-12-16 `CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST` 实现（core 代
 
 > ✅ 2026-12-08 `CORE-V3-M4-MODEL-WIRING` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V3-M4-MODEL-WIRING)。
 
-### X-QA-HOMELAB-FOLLOWUPS · QA 集群（Ubuntu + k3s，GitOps/Terraform）收尾项 [P2] 🔶 2026-12-11
+### X-QA-HOMELAB-FOLLOWUPS · QA 集群（Ubuntu + k3s，GitOps/Terraform）收尾项 [P2] ✅ 2026-12-16
 
 - **① 目标**：把 homelab QA 环境（`192.168.0.102` 单节点 k3s、`rx-dev-s/k8s-gitops` + `rx-dev-s/homelab-terraform`）当前**已知但未收口**的运维与验证缺口逐项记账，每项都有可机械判定的完成条件；不把「零件齐了」当成「通电路了」。
 - **② 上下文**：QA 栈已跑通（11 个工作负载 Running，同步 / 异步回测 200，`e2e/tests` 9/9 PASS）。以下缺口都是 2026-12-11 试点中观察到的真实状态，不是推测：① `GITOPS_PAT` 是带过期时间的 PAT，过期后 8 个仓的 `deploy-qa.yml` 会在「Update Manifest and Push」步失败，而镜像其实已推成功（症状是清单停在旧 tag，容易误判成 ArgoCD 坏了）；② `homelab-terraform` 用 `local` backend，state 在 `/home/ruoxi/tf-state/homelab.tfstate`，无锁（靠 workflow `concurrency` 串行）、无备份；③ PostgreSQL 数据只在 `postgres-0` 的 local-path PVC 上，单节点、无备份；④ `QA_E2E_ADMIN_TOKEN`（role=admin）长期驻留在 `qa-app-secrets`；⑤ ai-service 只验过 `/healthz`，四族 AI 路由（core 纯反代）未做业务级验证；⑥ analytics 只验过 `/healthz`，对已完成 run 的指标读取链路未做业务级验证；⑦ UI（`tellurion-ui`）的 nginx 把 `/api` 反代到 `analysis-service:8085`，集群里该名字必须可解析（现有 Service 名是 `analysis-service-svc`），且同源链路未验收。
@@ -984,6 +988,8 @@ verified-by: 2026-12-16 `CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST` 实现（core 代
 - **⑦ UI 同源链路验收 ✅**：`GET /`（Host `ui.192.168.0.102.nip.io`）200 且含 `<div id="app"`；同源 `GET /api/backtest/{run}/report` 200 且 body 与直连 core report 完全相同（nginx `/api` 反代 `analysis-service.qa.svc.cluster.local:8085`）。证据 `01e-ai-analytics-ui-acceptance.log`。
 - **① PAT 轮换并更新受影响 Secret ✅（2026-12-15T19:48Z，用户授权后经 GitHub Web 更新组织级 Secret）**：`GITOPS_PAT` 实际是 `rx-dev-s` 组织级 Actions Secret（9 个应用仓 repo 级 Secret 为空；org 读写需 `admin:org`，原 `ghu_` 集成令牌与 repo-scope PAT 均无此权限，故由用户手动在 GitHub Web 更新为新的 classic PAT，scope=repo，token 不落日志；此前阻塞记录 `01a-pat-rotation-blocked.log`）。轮换后以新 PAT 触发 `rx-dev-s/tellurion` 的 `Build & Deploy to QA` 连跑 3 次全绿（run `49629813829` / `49630129009` / `49631443050`，`Checkout GitOps Repository` + `Pin Image in Manifests` 均 success），满足验收「换凭证后连跑 3 次绿」。证据 `01a-pat-rotation.log`。残留：个人 PAT 仍有到期风险，到期提醒 / Deploy Key / GitHub App 替换未在本轮做。
 - **定时任务触发复核（2026-12-15T19:48Z）**：`Backup Terraform State` 的 `schedule` 已触发成功（run `49628029089`，19:30:27Z，产物 `homelab.tfstate.20261215T193033Z.gz` 1959B + sha256）；`Backup QA PostgreSQL` 的 `schedule` 截至 19:48Z 仍无运行（cron `43 */6 * * *`，GitHub 调度有延迟；手工跑通 + 恢复演练已 PASS，待下个窗口复核）。
+
+**收口（2026-12-16）**：①–⑦ 全部实测通过（各项证据见上）；① 按验收备选路径「换凭证后连跑 3 次绿」通过（3 次 `workflow_dispatch` 全绿，另 push 触发 run `49631771816` success）。残留（不阻塞本单验收、另立单）：个人账号 PAT 仍有到期风险，到期提醒 / Deploy Key / GitHub App 替换未做；`Backup QA PostgreSQL` 的 `schedule` 首触发待下个 cron 窗口复核（手工备份与恢复演练已 PASS）。
 
 ## 已知边界长期登记（不计任务、不占施工槽）
 
