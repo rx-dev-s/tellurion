@@ -166,10 +166,14 @@ jobs:
         # CORE-V2-P1A-REPLAY-BITWISE 的该维度等于没证。这里用 -X 注入真实 commit，
         # 让这一维在 CI 里是活值（它进 RunSpecInput ⇒ 进 run_spec_hash）。
         # 本地无 git 时退回 devel（不阻断构建，但重放用例会打印「未覆盖」）。
+        #
+        # CI-TEST-TIMEOUT（2026-12-15）：-race 下 pkg/backtest 实测 418–524s，
+        # 抖动时会撞 Go 默认每包 10m 红线（近 9 次 5 红 4 绿）。显式抬到 20m，
+        # 与 Makefile → tools/ci/testrun 的 -timeout 同一口径。
         run: |
           set -o pipefail
           rev="$(git rev-parse HEAD 2>/dev/null || echo devel)"
-          go test ./... -count=1 -race -coverprofile=coverage.out \
+          go test ./... -count=1 -race -timeout 20m -coverprofile=coverage.out \
             -ldflags "-X tellurion/pkg/backtest.versionOverride=$rev" 2>&1 | tee gotest.log
           go run ./tools/coveragegate -profile=coverage.out \
             -total-min=67 \
@@ -221,7 +225,7 @@ jobs:
         run: |
           set -o pipefail
           go vet -tags=integration ./...
-          go test -tags=integration ./pkg/storage/... ./pkg/backtest/... -count=1 -v 2>&1 | tee /tmp/integration.log
+          go test -tags=integration ./pkg/storage/... ./pkg/backtest/... -count=1 -timeout 20m -v 2>&1 | tee /tmp/integration.log
           if grep -q 'SKIP: integration tests require Docker' /tmp/integration.log; then
             echo "::error::integration 腿检测不到 Docker —— CI runner 应自带 Docker，缺了是环境回归，不能按 skip 放行"
             exit 1
