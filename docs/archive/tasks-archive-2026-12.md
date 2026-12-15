@@ -1,4 +1,4 @@
-# TASKS 归档 · 2026-12
+﻿# TASKS 归档 · 2026-12
 
 > 归档层：已完成任务的施工记录与证据。只新增不修改；检索用 `grep -n "<任务ID或commit>"`。
 > 活跃台账：`../TASKS.md`。跨仓引用一律写 `repo:path` 纯文本，不做相对链接。
@@ -131,6 +131,11 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 | E1 | core `3e581e4`；agent `60cbf5b` | 同左 | §7 弱测试逐条修：walkforward 零窗口五指标 0 且 `OverallPass=false`；alert 通道日志与 Webhook 丢弃计数；fundamental 历史倒序/区间/空；RBAC 工具执行 200 + 执行恰一次；基因池「必然产生变更」；副作用分类有序 |
 | E2 | data `7f3cd16`；strategy `b46c8a1`；broker `b1f3f6b` | 同左 | 四条孤立门禁标注「未接线」（不是接线）：data `EvaluateQuality` / `AuditConsistency`、strategy `EvaluateV2Gate`、broker `GateForTCA`；broker 文档同步 |
 | E3 | analytics | `828d91f` | 逐持仓行业校验（缺基准权重/收益 → `IncompleteError`）；蒙特卡洛抽排列层验证；`coverage=incomplete` ⇒ `ConclusionInconclusive` |
+| `CORE-SYNC-MIGRATE-TO-DATA` | `pkg/sync` 迁移 / 退役到数据服务 | 2026-12-16 | 见原文 | [原文](#CORE-SYNC-MIGRATE-TO-DATA) |
+| `CORE-RISK-SNAPSHOT-RELOAD` | risk 快照启动期只加载一次，无热更新（方案 B） | 2026-12-16 | 见原文 | [原文](#CORE-RISK-SNAPSHOT-RELOAD) |
+| `CORE-V2-V43-P5-REPORT-EVIDENCE` | core 消费报告类证据 + walkforward 产 OOS 证据（B3） | 2026-12-15 | 见原文 | [原文](#CORE-V2-V43-P5-REPORT-EVIDENCE) |
+| `X-CI-BASELINE-PIN` | CI 工具链版本与执行次数收敛（staticcheck 九仓 `v0.8.2`） | 2026-12-16 | 见原文 | [原文](#X-CI-BASELINE-PIN) |
+| `CORE-BACKTEST-ENGINE-SPLIT` | 回测引擎超大文件切分（登记不实施）❌ 作废 | 2026-11-13 | 见原文 | [原文](#CORE-BACKTEST-ENGINE-SPLIT) |
 
 ### 30.2 A2 对账表（审计 §2.1 每一行）
 
@@ -2157,3 +2162,347 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 - **仍未收口**：外部成交回报流（非本服务提交的成交）不在这条链上；真实栈要出现 active 行还取决于阈值是否被真实亏损命中 —— 库为空仍是诚实的「没有触发」，不是「冷却已生效」。
 - **重开条件**：与母单同一前置 —— 出现第一条**生产**成交回报流（真实下单后库里能读到该笔成交及其已实现盈亏），届时把冷静期 / 换手预算 / 熔断观测接在同一个成交回报点上。
 - **关闭禁令（继承母单 ⑥）**：不得以「`LiveEngine` 已接冷却」或「回测 / 研究侧已接成交记账」为由声称冷静期在真实链上生效。
+
+---
+
+## 2026-12-16 台账瘦身归档
+
+> 来源：2026-12-16 台账瘦身（docs-governance）。本批只改台账与文档，零业务代码、零 DDL；
+> 以下 5 条（4 ✅ 收口 + 1 ❌ 作废）自 `docs/TASKS.md` 逐字搬运，未改写、未重算证据；标题上方补 `<a id>` 锚。
+
+<a id="CORE-SYNC-MIGRATE-TO-DATA"></a>
+
+### CORE-SYNC-MIGRATE-TO-DATA · pkg/sync 迁移/退役到数据服务（依赖 tellurion-data）[P2] ✅ 2026-12-16
+
+> 由 `CORE-DEAD-CODE-CLEANUP-2026-12` 第 3 件派生（2026-12-15 登记，当时只登记、不删不迁）；2026-12-16 收口。
+> data 侧的**书面评估**与承接记录：`tellurion-data:docs/TASKS.md` → `DATA-SYNC-CANCEL-EQUIV`。
+
+- **① 评估结论（data 出具，非推断）**：`tellurion-data:internal/sync` 对本仓 `pkg/sync` 的语义**不覆盖**，缺两条 ——
+  ① `JobService.CancelJob` 对 **pending 与 running** 都生效，data 原 `pgStore.CancelJob` 只认 pending（running 直接 409，执行体照跑）；
+  ② core 的 `SetRunningCanceller` + `WorkerPool.Cancel`（进程内 job ID → cancel func 的在飞句柄表）data 没有，只改行停不住那个 goroutine（AUD-49 第一层）。
+  其余逐项（条件写终态 / 原子领取 / stale-running 回收 / 停机交还 / 排程 CRUD / 进程内唤醒 / 重试退避 / cron 段数）对照与判定见 data 那条台账；两条缺口在 data 补齐（`RunningRegistry` + `CancelJob` 放开 running）**之后**本包才具备退场条件。
+- **② 施工（本仓）**：`pkg/sync/**` 整目录删除（`job.go` / `queue.go` / `schedule.go` / `scheduler.go` / `worker.go` / `types` + 5 个测试文件，约 1,692 行）；`internal/repoguard/package_wiring_test.go` 把 `tellurion/pkg/sync` 从 `unwiredPackages`（原到期 `2027-06-30`）移入 `retiredPackages`（防复活，重开条件一并写明）；`internal/repoguard/recovery_wiring_test.go` 删掉 `pkg/sync/queue.go:CleanupStaleRunning` 接线条目（该表现**有意为空**，理由写在表内：唯一两条 AUD-50 接线都随包退役，core 不再持有异步作业生命周期）；`go.mod` / `go.sum` 去掉唯一因它引入的 `github.com/robfig/cron/v3`；`docs/SPEC.md` 的 `pkg/sync/types` 引用改为指向 data（原句已同时标为历史清单）。
+- **③ 验收（实测）**：`go build ./...` exit 0；`go vet ./...` exit 0；`go test ./internal/repoguard/... -count=1` 绿（含 `TestEveryPackageHasAConsumer` 的 retired 反证与 `TestUnwiredPackagesAreOwnedAndTimeBoxed`）；`pkg/sync` 的 **import 全仓零命中**（唯一字符串出现处是 `retiredPackages` 的反证键 —— 那条不能删，删了就没有「不许回流」的判据）。
+- **④ 边界**：data 侧代码与评估记录在 data 仓（同一迁移单的 data 腿、原子提交）；本仓不改 contracts / risk / 其他仓，不碰 `.github/workflows/**`。**未验证**：本机无 PG、无 gcc，data 的 PG 腿与 `-race` 腿按设计 SKIP，交 CI（`postgres:16` service + `-race`）执行。
+- **⑤ 归档**：✅ 条目按本文件约定应移入 `docs/archive/tasks-archive-2026-12.md`；本轮只改状态与施工记录，搬运留待下一次台账归档批次（避免与同期的台账收口 / `DATA-MARKET-ACTIVITY` 改动互相覆盖）。
+
+> 2026-12-16 `CORE-V2-GATES-UNWIRED` · 已降为「已知边界」长期登记（不计任务、不占施工槽、不列入开放清单）；现状与重开条件见本文件「已知边界长期登记」与 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-V2-GATES-UNWIRED)。
+
+<a id="CORE-RISK-SNAPSHOT-RELOAD"></a>
+
+### CORE-RISK-SNAPSHOT-RELOAD · risk 快照只在启动期加载一次，无热更新 [P1] ✅ 2026-12-16（方案 B，core 单仓）
+
+> **施工记录（2026-12-16，方案 B = 内容寻址轮询，不新增 risk 端点、不改 contracts）**：
+> - **语义取证**：`tellurion-risk:internal/httpapi/api.go:319` 的 `resolve` 只做
+>   `svc.Resolve(rule.ResolveRequest)` 并回 `{risk_rules_hash, snapshot}`；`internal/rule/service.go:375`
+>   的 latest 分支 = 事务内按当前 active revisions 构建快照并内容寻址落库（**active 集不变 ⇒ 同一个 hash、
+>   写入幂等**）。所以「定时拉 latest + 比 hash」就是幂等的内容寻址轮询，无需 risk 推送。角色口径
+>   `internal/httpapi/policy.go` 的 `POST /api/risk/resolve = {trader, admin, service}`：core 用
+>   `resolve_token`（service 角色）即可，**risk 侧零改动**。
+> - **新增配置键**：`risk_service.snapshot_reload_interval`（env `RISK_SERVICE_SNAPSHOT_RELOAD_INTERVAL`），
+>   **默认 `"0s"` = 关闭** —— 关闭时装配返回 nil，行为与接线前逐字节一致（启动期 `LoadRiskPolicy` 一次）。
+>   > 0 才启动轮询；< 1s 启动即拒（防忙轮询打穿 risk）。
+> - **轮询 / 原子替换点**：`cmd/analysis/wiring/risk_snapshot_reload.go` 的 `RiskSnapshotReloader`
+>   （`ReloadOnce` / `Start`）；写入面 `pkg/risk/checkorder.go` 的 `(*StandardRiskEngine).ApplyPolicy`
+>   ——`StandardRiskEngine.policy` 改成 `atomic.Pointer[Policy]`，`CheckOrder` 一次裁决只取一份快照，
+>   `Policy()` 返回当前值。换出前重跑 `Validate` + 「新快照带 `governance_blacklist` 但无
+>   `BlacklistReader` ⇒ 拒换」（构造期同一条 ADR-046 D4 裁决）。装配点在
+>   `cmd/analysis/kernel_wiring.go`（`AnalysisWiring.RiskSnapshotReloader`），生命周期在 `main.go`
+>   （与 alertLoop / retention / recon 同型：`context.WithCancel` 起，关停段先停）。
+> - **失败语义**：非 200 / 超时 / 解析失败 / 响应 hash ≠ 快照自洽 hash / 换出被拒 ⇒ **保留旧快照** +
+>   error 日志（`consecutive_failures` + 当前生效 hash），不清空、不退回 `risk.BuiltinPolicy()`；
+>   启动期仍按 `LoadRiskPolicy` 的 fail-closed（取不到即拒起）。
+> - **5 处访问器改动**：`pkg/backtest` 里 `e.riskManager` 的直读全部收进
+>   `(*Engine).riskManagerSnapshot()`（`engine.go` 5 处：`detectRegime` / `calculatePosition` /
+>   `calculatePositionsBatch` / `checkStopLosses` / `checkStopLossesWithATR`，外加 `engine_daily.go`
+>   的 `processStopLosses` 1 处；`GetRiskManager` 也走同一访问器）。行为零变化，只是把「调用点各自
+>   加锁」收成一个入口，避免以后有人少写两行锁。
+> - **测试**：`cmd/analysis/wiring/risk_snapshot_reload_test.go`（A→B 换出后同一笔 5% 权重订单从放行变
+>   `position_weight` 拒绝；5 条失败腿 —— 500 / 非 JSON / hash 不符 / 无 snapshot / 快照被篡改 —— 全部
+>   「旧 hash 与旧限额原样在位」；hash 未变即 no-op；并发读 + 换出；配置门；`Start` 响应 cancel）+
+>   `pkg/risk/checkorder_apply_policy_test.go`（换出生效 / 拒换非法 policy / 拒换无名单读取器的黑名单
+>   policy / 并发读写）。**破坏验证（隔离副本 `/tmp` 复制工作树，跑完即删）**：① 失败分支改成
+>   `ApplyPolicy(BuiltinPolicy())` ⇒ `..._KeepsOldPolicyOnFailure` 三条子腿红（hash 与 max_weight 都被改回）；
+>   ② 删掉「响应 hash ≠ 快照 hash」校验 ⇒ 同名用例的 `hash 与快照内容不符` 子腿红（`An error is expected
+>   but got nil`）。还原后复绿。
+> - **未验证项（🔶 如实登记）**：① `go test -race` **本机不可执行**（无 gcc，`-race requires cgo`），
+>   并发腿只在无 race 检测器下跑过，`-race` 由 CI 覆盖；② 真栈「改一条 risk 规则 → 不重启 core → 下一笔
+>   订单按新规则裁」未实跑（需要活 risk + PG + broker mock，本环境无）；③ 只换**订单裁决**这一层：
+>   `RiskManager` 的 14 个限额（仓位计算 / 止损 / regime）与手工单硬边界 `ManualOrderBounds` 仍是启动期
+>   快照 —— 重开条件见下。
+
+- **① 目标**：运行期新增 / 调整审批规则后，core 的进程内风控能生效，不必重启。
+- **② 上下文**：`cmd/analysis/wiring/risk_rules.go` 在装配期把 risk 快照换算进 `pkg/risk`（`SVC-CORE-RISK-RETIRE` 收口时落的快照换算与 wiring 测试），运行期不再拉取；`config/analysis-service.yaml` 的 `risk_service.resolve_enabled` 也只控制启动期那一次。改风控 = 重启 core。
+- **③ 要求**：① 定死刷新触发（定时 / risk 推送 / 审批通过后回调）与失败时的降级口径（继续用旧快照并告警，不是清空）；② 快照切换必须原子，不得出现半份规则；③ 刷新失败不得静默。
+- **④ 约束与非目标**：不把 risk 的裁决权搬回 core；不改 `pkg/risk` 的快照格式（那是 `contracts/risk` 的冻结形状）。
+- **⑤ 验收**：真栈里改一条规则 → 不重启 core → 下一次判定按新规则执行；破坏验证 = 关闭刷新通道 ⇒ 新规不生效且告警可见。
+- **⑥ 边界**：规则真相源归 `tellurion-risk`；本条只做 core 侧的消费与刷新。
+- **重开条件**：出现「不重启就要改风控」的运维需求，或 risk 侧提供版本化快照的推送端点。
+
+> **重开条件复核（2026-11-30）**：仍不成立 —— `tellurion-risk:docs/api-schema.md:35` 明写「**未落地**：
+> 外部推送通道」，`POST /api/risk/events` 是 core→risk 的回传而非 risk→core 推送；全仓无该运维需求记录。
+> 差 risk 的推送端点（或该需求出现）。见 [`reports/test-2026-11-30/summary.md` §8](../reports/test-2026-11-30/summary.md)。
+>
+> **2026-12-16 复核结论**：按**方案 B**（不新增风险推送端点，用既有 resolve 做内容寻址轮询）施工完毕，
+> 上述重开条件不再阻塞本单。仍挂起的**新**重开条件只有一条：**要让 `RiskManager` 的 14 个限额
+> （仓位 / 止损 / regime）与手工单硬边界也跟着热刷新** —— 那需要给 `RiskManager` 加运行期改配置入口，
+> 并回答「一个正在跑的 run 中途换数值口径算不算合法」；本单只做订单裁决层，未动。另：真栈端到端
+> （活 risk 改规则 → 不重启 → 下一笔订单按新规则裁）仍标 🔶 待 QA 环境复验。
+
+> ✅ 2026-11-30 `CORE-AUDIT-FULLSTACK-2026-11` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-AUDIT-FULLSTACK-2026-11)。
+
+#### 2026-11-13 五角审查 · 档 2（产品设计）
+
+> 来源：`tellurion-docs:docs/reviews/2026-11-13/01-product-design.md`。本档每条先判性质（能力已具备未暴露 / 承诺写高 / 不该做 / 真缺功能），再决定立单或挂起；需主任拍板的标 ⏸ 并写重开条件。
+
+> ✅ 2026-12-01 `CORE-S1-UNATTENDED-AUTH-PATH` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-S1-UNATTENDED-AUTH-PATH)。
+
+> ✅ 2026-12-15 `CORE-AGENT-BACKTEST-INITIAL-CAPITAL-DRIFT` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-AGENT-BACKTEST-INITIAL-CAPITAL-DRIFT)。
+
+> ✅ 2026-12-01 `CORE-WALKFORWARD-REPORT-NONFINITE` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-WALKFORWARD-REPORT-NONFINITE)。
+
+> ✅ 2026-12-15 `CORE-WALKFORWARD-LEAKAGE-ENTRY` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-WALKFORWARD-LEAKAGE-ENTRY)。
+
+<a id="CORE-V2-V43-P5-REPORT-EVIDENCE"></a>
+
+### CORE-V2-V43-P5-REPORT-EVIDENCE · core 消费报告类证据 + walkforward 产 OOS 证据（B3）[P1] ✅ 2026-12-15
+
+> 拆分来源：`tellurion-orchestration:docs/TASKS.md` 的 `ORCH-V2-V43-P5-REPORT-EVIDENCE`（B1/B2 已落，B3 待做；该单重开条件 ① = 开始 B3，落点在 core）· 设计：`tellurion-docs:docs/design/v2-0-implementation-design.md` §1 `I-V43.P5` / §3 `E-V43-1`；裁决 [ADR 0007](https://github.com/rx-dev-s/tellurion-orchestration/blob/main/docs/adr/0007-evidence-assembly-ownership.md)（证据账本归 orchestration，core 只消费成品）· 契约：`tellurion-contracts v0.34.0` 的 `evidence/`（`OOSPayload` / `Pack` / `Class` / `Status`）· 依赖：编排 `POST /api/runs/jobs/{id}/oos-evidence` 已注册且策略表登记 `service` 角色（orch 2026-12-15 补齐）
+
+- **① 目标**：让「样本外过没过」在证据账本里有**结论**：core 的 `POST /api/walkforward` 算完报告后，按调用方给的锚点把 `kind=oos` 结论写进编排账本；core 的 champion 阶段面消费账本成品（`absent` 进 missing、`unavailable` 透传 503）。
+- **② 上下文（实测）**：消费侧已落（`cmd/analysis/champion_evidence.go` 读 `GET /api/runs/{id}/evidence-pack`，`ledgerClassOf` 三态；`champion_stage_source.go` 的 `mergeEvidence` 把 `shadow_comparison` / `oos_conclusion` 填进 `champion.StageRequest`；`handlers_champion.go` 遇 `unavailable` 回 503 `evidence_unavailable`）。生产侧此前缺失：`handlers_walkforward.go` 只计算并返回报告、不落账本，账本的 `oos_conclusion` 永远 `absent`。
+- **③ 要求**：① 请求新增可选锚点 `evidence{candidate_run_id, candidate_version_hash}`（严格解码下也是已知字段；缺省 = 纯计算、不产证据）；② 报告算完后构造 `evidence.OOSPayload`（`basis=out_of_sample`、`report_ref=core://walkforward/<run_id>`、`report_hash=sha256(报告 JSON，加入 oos_evidence 之前)`、`completed=true`、`passed=report.overall_pass`、`windows=len(report.windows)`、`isolation_gap_days` / `train_days` / `test_days` / `step_days` 取**服务端签发锁**的解析值）并 `POST` 编排；③ 响应新增 `oos_evidence` 状态块：`present`（201/200 写入成功）/ `not_evaluated`（无锚点或构造不出合格载荷，点名缺什么）/ `unavailable`（未接线或写入失败）——**写入失败不改报告 200 语义**；④ 判不了就 `not_evaluated` 并写明原因，不构造半成品、不把未判定伪装成 pass。
+- **④ 约束与非目标**：只动 `cmd/analysis`、`docs/openapi.yaml` 与对应测试；不碰 contracts（复用 v0.34.0 的 `evidence.OOSPayload`）；不改 `tellurion-orchestration` 仓代码；不新增存储（WFA 仍是纯计算，不复活 `walk_forward_reports`）；不改引擎数值语义与既有 `leakage_control` 口径。
+- **⑤ 验收（可机械执行）**：`go test ./cmd/analysis/ -run 'TestOOSEvidence|TestWalkForwardHandlerOOSEvidence|TestWriteWalkForwardReport' -count=1 -v`；`TestOOSEvidencePayload_*` / `TestOOSEvidencePublisher_*` / `TestPublishWalkForwardOOSEvidence_*` / `TestWalkForwardHandlerOOSEvidence_*` 全绿。破坏验证（独立 worktree，还原后复绿）：① 写入失败改成 500 ⇒ `..._PublishFailureKeepsReport` 红；② 无锚点也发布 ⇒ `..._NoAnchorDoesNotPublish` 红；③ `report_hash` 覆盖到「加了 oos_evidence 的终态体」⇒ 响应自证复算用例红。
+- **⑥ 边界 / 跨仓**：`report_ref=core://walkforward/<run_id>` 是 core 侧身份坐标（core 不持久化 WFA 报告，`SVC-CORE-RUN-RETIRE`），内容由 `report_hash` 钉住；调用方保留响应即保留证据内容，账本只存结论与坐标。编排侧无需改动（B1 写入口 + 2026-12-15 的 `service` 策略表已就位）；消费侧三态口径见 `champion_evidence.go` 文件头。
+- **重开条件**：① 编排侧要求 core 额外报告类 kind；② WFA 报告改为持久化（那时 `report_ref` 应指向真正的取回端点）；③ 调用方要求 core 自行解析 `candidate_version_hash`（需先有「策略 → 当前版本」的权威读口）。
+
+- **施工记录（2026-12-15）**：新增 `cmd/analysis/walkforward_evidence.go`（`oosEvidencePublisher` + HTTP 写入口、`newOOSEvidencePayload` 载荷构造、`publishWalkForwardOOSEvidence` 三态折装）；`handlers_walkforward.go` 请求增可选 `evidence` 锚点、成功响应增 `oos_evidence` 状态块（摘要覆盖「报告 + leakage_control」去掉 `oos_evidence` 的规范 JSON）、`mergeJSONObject` 泛化为 `mergeJSONKey`；`main.go` 装配 `newOOSEvidencePublisher`；`docs/openapi.yaml` 增 `WalkForwardRequest.evidence`、`WalkForwardReport.oos_evidence` 与 `OOSEvidenceStatus`。消费侧沿用 2026-12-01 既有实现（`champion_evidence.go` / `champion_stage_source.go`），本单未改其代码。
+  - **判据（实跑）**：`go test ./cmd/analysis/ -run 'TestOOSEvidence|TestPublishWalkForwardOOSEvidence|TestWalkForwardHandlerOOSEvidence|TestWriteWalkForwardReport' -count=1` → `ok tellurion/cmd/analysis`（新增 12 条顶层用例：载荷构造 4 / HTTP 写入 5（4 子用例 + 半成品拒绝）/ 状态折装 4，含写入失败、未接线、缺版本、无锚点）。消费侧 `go test ./cmd/analysis/ -run 'TestChampionHandlers|TestFactorStageSource|TestLedgerClassOf|TestOrchestrationEvidencePackReader|TestProductionStageSource|TestShadowComparisonOf'` 全绿；`go build ./cmd/analysis/` / `go vet ./cmd/analysis/` / 改动文件 `gofmt -l` 均无输出。
+  - **全包实跑**：`go test ./cmd/analysis/ -count=1` 唯一红为 `TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv`（本沙箱出网策略对该请求返回 403；在干净 HEAD `403dfb0` 的独立 worktree 复跑同样红，与本单无关），其余（含 DB 用例按 `TEST_DATABASE_DSN` 未设置 SKIP）全绿。
+  - **破坏验证（独立 worktree `/tmp/wt-b3-verify` @ `dafbe4d`，逐字节还原后复绿）**：① 写入失败改 `500` ⇒ `TestWalkForwardHandlerOOSEvidence_PublishFailureKeepsReport` 红（want 200 got 500）；② 无锚点也发布 ⇒ `..._NoAnchorDoesNotPublish` 红；③ `report_hash` 改成 hash 空体 ⇒ `..._PresentIsVerifiable` 红（响应删键重编码复算不一致）。
+
+> ✅ 2026-12-15 `CORE-V2-V40-LOCKED-PARAMS-ENTRY` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-V40-LOCKED-PARAMS-ENTRY)。
+
+> ✅ 2026-12-01 `CORE-V2-V40-SLIPPAGE-DEFAULT-SPLIT` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-V40-SLIPPAGE-DEFAULT-SPLIT)。
+
+> ✅ 收口日期未记 `CONTRACTS-V2-V40-SLIPPAGE-DEFAULT-SINGLE-TRUTH` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CONTRACTS-V2-V40-SLIPPAGE-DEFAULT-SINGLE-TRUTH)。
+
+> ✅ 2026-12-16 `CORE-V2-V40-LOCKED-PARAMS-RECORD` · 收口：(b) 已交付；(a) 无消费者、继续冻结、不进 15 键（写重开条件）；原文见 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-V2-V40-LOCKED-PARAMS-RECORD)。
+
+<a id="CORE-BACKTEST-ENGINE-SPLIT"></a>
+
+### CORE-BACKTEST-ENGINE-SPLIT · 回测引擎超大文件切分（登记不实施）[P2] ❌ 2026-11-13 作废（主任裁决不做）
+
+> 档 3（实现）· 来源：02-implementation P2-5 · 顺序 3-5 · 依赖：无
+
+- **① 目标**：降低 `pkg/backtest` 撮合核心的单文件影响面（本轮只登记，不施工）。
+- **② 上下文**：`pkg/backtest/engine.go` 2237 行 + `engine_daily.go` 1128 行；`pkg/backtest` 下测试文件 70+ 个（单文件最大 1341 行）。测试密度是优点，但引擎核心体量让局部改动的影响面难以静态评估。
+- **③ 要求（重开时）**：先补 characterization tests，再按"纯撮合 / 日频编排 / 数据访问"切分；禁止纯格式化搬迁。
+- **④ 约束与非目标**：不改变撮合、对账、滑点、涨跌停语义；不为切分而切分。
+- **⑤ 验收（重开时）**：切分后全量测试与基准同量级（`BenchmarkBacktest` 约 88979200 ns/op 不得显著劣化）。
+- **⑥ 边界**：`tellurion:pkg/backtest`。
+- **重开条件**：下一次需要同时改 `engine.go` 与 `engine_daily.go` 的撮合/日频语义，或新增交易所口径时。
+
+> **裁决记录（2026-11-13，主任裁决 = 不做，原文保留）**：
+> 切分是纯结构收益，当前没有触发「必须同时改 `engine.go` 与 `engine_daily.go`」
+> 的燃眉需求；在没有 characterization tests 保护的前提下动引擎，风险大于收益。
+> **本轮不动任何引擎代码**（`git show --stat` 本条提交应只含 `docs/TASKS.md` /
+> 归档指针）。原六字段与重开条件原样保留；若未来触发上述重开条件，按本条
+> ③~⑤ 执行，不另起新单。
+
+> `CORE-DEAD-PACKAGE-DISPOSITION` 已按主任裁决 **工具 9 包保留 / 交易三包退役**（2026-11-13），原文与施工记录见 [归档 §二十七](archive/tasks-archive-2026-11.md)。
+
+#### 2026-11-13 五角审查 · 档 4（测试）
+
+> 来源：`tellurion-docs:docs/reviews/2026-11-13/03-testing.md`。core 的 CI DB 腿已于 2026-11-12 收口（见归档 `CORE-CI-DB-LEGS-SKIPPED`），本档不再重复立 DB 腿；7 个服务仓的 DB 腿与覆盖率门在各仓立单。
+
+> 本轮（2026-11-13）档 4 已完成 4 条（`CORE-E2E-FAIL-LOUD` / `CORE-INTEGRATION-TAG-CI` / `CORE-COVERAGE-FLOOR` / `CORE-TEST-HERMETIC`），原文与施工记录已逐字移入 [归档 §二十六](archive/tasks-archive-2026-11.md)。
+
+> `CORE-TEST-EVIDENCE-VERSIONED` 已按主任裁决 **B（CI artifact + 仓内摘要）** 落地（2026-11-13），原文与施工记录见 [归档 §二十七](archive/tasks-archive-2026-11.md)。
+
+#### 2026-11-13 五角审查 · 档 5（文档与代码一致性）
+
+> 本轮（2026-11-13）档 5 已完成 2 条（`CORE-OPENAPI-MEASUREMENT-INDEX` / `CORE-CONTRACTS-DIR-NAMING`），原文与施工记录已逐字移入 [归档 §二十六](archive/tasks-archive-2026-11.md)。
+
+#### 2026-11-30 v2.0 门禁任务单（只立单不施工）
+
+> 来源：`tellurion-docs:docs/design/v2-0-target-architecture.md` §6 九段门禁 + §4 仓级增量。只按门禁拆可执行单，不从目标文档自造范围；**冲突项标 ⛔ 待裁决，不在文档里替主任选解释**（目标 §10「冲突即停」）。
+> 证伪边界：条目里的代码坐标均已本轮实测；未实测的写「未覆盖」，不写成通过。
+
+| 门禁 | 本仓落点 | 状态 |
+|---|---|---|
+| P0a 最小 S1 | `CORE-S1-EXIT-EVIDENCE`（既有单，不另立） | ⏸ 等隔离全栈 + LLM 配额 + 授权消耗 |
+| P1a① provenance 可读 | **不立项**：三 hash + `seed` + `/provenance` 读面已可用（`pkg/backtest/provenance.go:242-374`、`cmd/analysis/handlers_backtest_provenance.go:69-93`） | ✅ 现状即证据 |
+| P1a② 重放逐位一致 | `CORE-V2-P1A-DATA-VERSION-WIRING`（填空）+ `CORE-V2-P1A-REPLAY-BITWISE`（重放证据）；连带 `CORE-V2-P1A-DATA-VERSION-READSTATUS`（ADR-043：派生口径 + 冻结守卫）✅ 2026-12-15 / `CORE-V2-P1A-DATASET-HASH-PARITY` ✅ / `CORE-V2-P1A-RESOLVE-AUTH` ✅ | ✅ 2026-11-30（`4000ca9`）；跨仓口径对齐与 resolve 鉴权同日收口（PARITY 的 core 腿 `78816ff` 留本地、与 data 侧同批放行）；READSTATUS 的派生口径与冻结守卫 2026-12-15 补落（wire 形状零变化） |
+| P1a③ 未来数据反例 | `CORE-V2-P1A-VISIBLE-AT-CROSS-REPO` | ✅ 2026-11-30（`b5bad16` + `7cbca28`，常态 CI） |
+| P1a④ 拒绝零报送 | `CORE-V2-P1A-CHECKORDER-ZERO-BROKER` | ✅ 2026-11-30（`862e657`） |
+| P1b 原 S2 出口 | **本仓不新立**：`hypothesis_source` 在 agent 侧（`AGENT-S2-HYPOTHESIS-SOURCE` ⏸），且须 P0a 先过 | ⏸（外部） |
+| P1c 相关性 <0.5 / 含退市标的 | 退市腿落 `CORE-V2-P1C-DELISTED-UNIVERSE`（✅ `b20bade`）；相关性判定已裁归 `tellurion-analytics`（ODR-075 D3） | ✅ 退市腿 2026-11-30 |
+| P1d 冻结 V1 | `CORE-V2-P1D-FREEZE-V1` + 机制半边 `CORE-V2-P1D-A-CHAMPION-IDENTITY`（✅ 2026-11-30） | ⏸ 父单仍等 P1b/strategy 两单；机制已落 |
+| P2a regime + drift 接主流程 | `CORE-V2-P2A-MONITOR-WIRING` + 接线骨架 `CORE-V2-P2A-A-MONITOR-SKELETON`（✅ 2026-11-30）+ 基线缺失三态 / 周报口径 `CORE-V2-P2A-B-MONITOR-BASELINE`（✅ 2026-12-15） | ⏸ 父单仍等 P1d 填基线值；接线、读面与「无基线」显式表达已落 |
+| P2b challenger 对照 | **不立项**：未触发（需 P2a 通过 + 动态选包 ADR Accepted） | — |
+| P3 V3 蒸馏 | **不立项**：未触发 | — |
+| `CORE-V2-W5-V42-RISK-PARAMS-EDITABLE` | 两个手工单风险参数的可编辑配置面（库真相 + 读写 API + 热生效 + 审计） | 2026-12-16 | PR #45 / merge `29ae506` | [原文](#CORE-V2-W5-V42-RISK-PARAMS-EDITABLE) |
+| `X-QA-HOMELAB-FOLLOWUPS` | QA 集群（Ubuntu + k3s，GitOps/Terraform）收尾项 | 2026-12-16 | 见原文 | [原文](#X-QA-HOMELAB-FOLLOWUPS) |
+
+> **不立项补充**：向量粗筛 / Python 侧车在 core **不做**（目标 §5.2 只给淘汰权；粗筛属 agent 侧，且 `ADR-042` 已于 2026-11-30 生效（授权代裁），边界由它约束）；V2 选包执行 / 保持 / 防抖 / fail-safe **本轮不立**（触发条件 = 主任启动 V2，目标 §4「仅在启动 V2 时」）。
+
+> **施工顺序（2026-11-30 裁决，ODR-075）**：**先做 C-2 的填空**（`CORE-V2-P1A-DATA-VERSION-WIRING`：成本最低、修已发生的双值 bug，且同时解锁 P1a② 与 orchestration 的重放证据）→ **C-1 接线次之**（`CORE-V2-P1A-CHECKORDER-ZERO-BROKER`）→ P1a③ / P1c 退市证据并行 → P1d / P2a 等前置。C-2 的 data 侧语义单 `DATA-V2-DATA-VERSION-SEMANTICS` 是 core 填空的硬前置。
+
+> ✅ 2026-11-30 `CORE-V2-P1A-DATA-VERSION-WIRING` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-DATA-VERSION-WIRING)。
+
+> ✅ 2026-12-01 `CORE-V2-W0-EXECUTION-PLANE` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-W0-EXECUTION-PLANE)。
+
+> ✅ 2026-12-15 `CORE-V2-P1A-DATA-VERSION-READSTATUS` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-DATA-VERSION-READSTATUS)。
+
+> ✅ 2026-11-30 `CORE-XREPO-MIGRATION-023-COLDSTART` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-XREPO-MIGRATION-023-COLDSTART)。
+
+> ✅ 2026-11-30 `CORE-V2-P1A-DATASET-HASH-PARITY` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-DATASET-HASH-PARITY)。
+
+> ✅ 2026-11-30 `CORE-V2-P1A-SNAPSHOT-ASOF-NOT-IDENTITY` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-SNAPSHOT-ASOF-NOT-IDENTITY)。
+
+> ✅ 2026-11-30 `CORE-V2-P1A-RESOLVE-AUTH` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-RESOLVE-AUTH)。
+
+> ✅ 2026-11-30 `CORE-V2-P1A-ENGINE-VERSION-STAMP` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-ENGINE-VERSION-STAMP)。
+
+> ✅ 2026-11-30 `CORE-V2-P1A-REPLAY-BITWISE` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-REPLAY-BITWISE)。
+
+> ✅ 2026-11-30 `CORE-V2-P1A-VISIBLE-AT-CROSS-REPO` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-VISIBLE-AT-CROSS-REPO)。
+
+> ✅ 2026-11-30 `CORE-V2-P1A-CHECKORDER-ZERO-BROKER` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-CHECKORDER-ZERO-BROKER)。
+
+> ✅ 2026-11-30 `CORE-V2-P1C-DELISTED-UNIVERSE` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1C-DELISTED-UNIVERSE)。
+
+<a id="X-CI-BASELINE-PIN"></a>
+
+### X-CI-BASELINE-PIN · CI 工具链版本与执行次数收敛 [P3] ✅ 2026-12-16（staticcheck 九仓全部 `v0.8.2`；8 仓仍跑两遍，本轮裁决保留分档）
+
+> 档 4（测试）· 来源：03-testing P3-1 · 顺序 4-6 · 依赖：无
+
+- **① 目标**：10 个 Go 仓的 staticcheck 版本一致、agent 有 gofmt 门、避免同一套件跑两遍。
+- **② 上下文**：data/risk/strategy 固定 `staticcheck@v0.8.2`，core/agent 等用 `@latest`；agent CI 无 `gofmt -l` 门（本地可能带格式漂移）；部分仓先全量 `go test` 再 `-race` 全量，重复执行。
+- **③ 要求**：① 选定一个已在 CI 验证过的 staticcheck 版本并写入 10 仓 CI（施工时先确认当前可用版本，不凭空指定）；② agent 加 `gofmt -l` 门（非空即红）；③ 把"全量 + 全量 -race"改为"`-short` 全量 + `-race` 关键包/全量二选一"，并写明理由。
+- **④ 约束与非目标**：不引入新工具；不改业务代码；不在本条改 Windows runner（另见 `X-CI-WINDOWS`）。
+- **⑤ 验收**：10 仓 CI 的 staticcheck 版本一致；agent 故意留一处未格式化 ⇒ 红；CI 总时长不高于现状（贴前后对比）。
+- **⑥ 边界**：各仓 CI；伞只做口径与对账。
+
+> **core 腿施工记录（2026-11-13，E1 实跑）**：
+> - **③① 的前提在 core 已被现状证伪**：② 写「core/agent 等用 `staticcheck@latest`」，
+>   但 core 的 CI **根本没有 staticcheck 步**（`grep -rn staticcheck .github/ Makefile`
+>   零命中；历史条目 X-CI-RACE-STATICCHECK 也只给 6 个服务仓 + agent + contracts 补，
+>   明文「core/kit 的 CI 未被改动」）。实测 `go run staticcheck@v0.8.2 ./...` 在 core
+>   报出**成片** U1000/S1009/SA4006/SA1019/ST1005（示例：`pkg/strategy/registry.go`
+>   5 条、`pkg/strategy/examples/value_momentum.go` 6 条、`pkg/trading/order_store.go`、
+>   `pkg/sync/worker.go` 的 kit 弃用符 …）。按 ④「不改业务代码」，**本单不新装
+>   这道门** —— 装了就是当场红，修它要动业务代码，超出本条范围。core 若要接这条
+>   staticcheck 腿，需另开一单：先清 finding（或引 baseline 机制）再接门。
+> - **core 能落的部分 = 工具版本钉死**：`.github/workflows/ci.yml` 的 Govulncheck
+>   由 `govulncheck@latest` 改为 `@v1.9.0`（施工时 `go list -m -versions
+>   golang.org/x/vuln` 确认的当前最高可用版；本仓实测 `./...` EXIT=0、0 个可达漏洞）。
+> - **③③ 在 core 无需改动**：core 一直是「一次全量 `go test ./... -count=1 -race`」，
+>   不存在「先全量再 -race 全量」的重复执行（`Test` 步只有一条 `go test ./...`）。
+>   护栏把这一形态钉住，防止将来被改成两遍。
+> - **新增护栏** `internal/repoguard/ci_tool_pin_test.go:TestCIToolVersionsArePinned`：
+>   run 里不得出现任何 `@latest`；`govulncheck@vX.Y.Z` 必须存在；`go-version`
+>   不得是 `stable`/`latest`/`1.26.x`；`go test ./...` 必须恰好出现 1 次且带 `-race`。
+> - 破坏验证：把 `@v1.9.0` 改回 `@latest` ⇒ 护栏 FAIL 并点名 `govulncheck@latest`；
+>   逐字节还原（`SHA256=994AE72D…3DE87` 一致）⇒ `go test ./internal/repoguard` 全 PASS。
+> - **对侧仓要求（回报给各仓）**：agent 仓需 ①加 `gofmt -l` 非空即红门（③②）；
+>   ② 若 agent 的 CI 沿用 `staticcheck@latest`，统一钉到已在 data/risk/strategy/
+>   contracts CI 上验证过的 `v0.8.2`；orchestration/broker 现为 `@latest`（见归档
+>   X-CI-RACE-STATICCHECK 对账表），同批收敛。core 侧**不代改**。
+
+> **core 腿关闭（✅ 2026-12-16，docs-only 核销；证据为本日实跑/实测）**
+>
+> - **③③ 无重复执行**：`.github/workflows/ci.yml` 的 Test 步只有**一条**全量调用
+>   `go test ./... -count=1 -race -timeout 20m -coverprofile=coverage.out`（`ci.yml:176`）；
+>   另一条 `go test -tags=integration ./pkg/storage/... ./pkg/backtest/...`（`ci.yml:228`）是
+>   **另一个包集**（`//go:build integration` 腿，CORE-INTEGRATION-TAG-CI），不是同一套件跑第二遍。
+>   `Makefile` 的 `test` 目标已收进 `tools/ci/testrun`，与 CI 同口径（`-count=1 -race` + 覆盖率门），
+>   同样没有「先全量再全量 `-race`」。PR #16（2026-12-15，`fix(ci): 测试命令统一抬超时到 20m`）
+>   只抬了 `-timeout`，**未新增**第二条全量测试步。
+> - **staticcheck 不做（已拍板，只记不做）**：`grep -rn staticcheck .github/ Makefile tools/` **零命中** ——
+>   core 的 CI 从来没有这道门；2026-11-13 实测 `go run staticcheck@v0.8.2 ./...` 在 core 报出成片
+>   U1000/S1009/SA4006/SA1019/ST1005，装门即当场红、清 finding 要动业务代码（超出本单 ④）。本轮
+>   **不安装 staticcheck、不清 finding、不接这道腿**；⑤「10 仓 staticcheck 版本一致」对 core **不适用**
+>   （没有版本可对齐），不得把它读成「core 已对齐」。
+> - **护栏（防止形态被改回去）**：`internal/repoguard/ci_tool_pin_test.go:TestCIToolVersionsArePinned`
+>   钉三件事 —— run 里零 `@latest`、`govulncheck@vX.Y.Z` 存在、`go test ./...` **恰好 1 次且带 `-race`**。
+>   判据：`go test ./internal/repoguard -run TestCIToolVersionsArePinned -count=1`（2026-12-16 实跑绿）。
+> - **工具版本钉死（2026-11-13 已落，本轮复核仍成立）**：Govulncheck `@v1.9.0`；破坏验证把
+>   `@v1.9.0` 改回 `@latest` ⇒ 护栏红并点名 `govulncheck@latest`，逐字节还原后复绿。
+> - **伞的剩余范围（core 无待办）**：agent 的 `gofmt -l` 门（③②）与 agent / orchestration / broker 的
+>   staticcheck 收敛仍归各自仓；core 侧本条**关闭**。
+
+> **收伞记录（✅ 2026-12-16，九仓只读实测；本轮 docs-only，未改任何仓的 workflow）**
+>
+> - **③① staticcheck 版本一致 —— 已对齐**：9 个**有 staticcheck 步**的仓全部 pin `v0.8.2`，零 `staticcheck@latest`：
+>   `tellurion-kit`（`STATICCHECK_VERSION: v0.8.2`）、agent / analytics / broker / orchestration / risk
+>   （`go install .../staticcheck@v0.8.2`）、data / strategy / contracts（`go run .../staticcheck@v0.8.2`）。
+>   core **没有** staticcheck 步（2026-12-16 已自关，记录见上节；⑤ 的「10 仓一致」对 core 不适用）。
+>   *口径*：只核 staticcheck。8 仓的 `govulncheck@latest` 是另一个工具，不在本单 ③① 的范围内，本轮不改、也不据此宣称「无 `@latest`」。
+> - **③③ 「同一套件跑两遍」—— 8 仓仍分两次跑（未对齐，如实点名）**：
+>   agent（`ci.yml` 的 `go test ./... -p 1 -coverprofile` + 另一步 `go test -race ./...`）、
+>   analytics（`go test -p 1 ./... -coverprofile` + `go test -p 1 -race ./...`）、
+>   broker、orchestration、risk、data、strategy、contracts 同形：**先带 `-coverprofile` 全量、再 `-race` 全量**。
+>   `tellurion-kit` 已经合并为一次 `go test ./... -race -count=1 -coverprofile=coverage.out`（kit 腿已收口）。
+> - **裁决（2026-12-16，保留分档，本轮不去重）**：8 仓维持两次执行。理由：① 覆盖率门与 `-race` 是两类失败信号，
+>   合并后一次红会把「覆盖率跌破」与「数据竞争」混在同一份报告里，排障成本高于省下的一次编译；
+>   ② 8 仓的覆盖率门都依赖 `-coverprofile`，合并需要逐仓重跑基线、重定阈值与时长，属于跨仓批量施工；
+>   ③ 本轮执行环境只有读权限（无 workflow scope），改不了对侧仓 `.github/workflows/**`。**不写成「已对齐」**。
+> - **重开条件**：拿到 `workflow` scope **且** CI 时长成为瓶颈时，逐仓合并为一次
+>   `go test -race ./... -coverprofile=coverage.out`（kit 的形态），并在本行贴每仓**前后**的 CI 时长与覆盖率对照；
+>   覆盖率门阈值同批重跑基线，不得只改命令不改阈值。
+
+> `X-CI-WINDOWS` 已按主任裁决 **不引入 Windows runner、改交叉编译门** 落地（2026-11-13），原文与施工记录见 [归档 §二十七](archive/tasks-archive-2026-11.md)。
+
+---
+
+## 2026-12-16 台账瘦身归档（续）
+
+> 同批（2026-12-16）另两条已收口 ✅ 自 `docs/TASKS.md` 逐字搬运。
+
+<a id="CORE-V2-W5-V42-RISK-PARAMS-EDITABLE"></a>
+
+### CORE-V2-W5-V42-RISK-PARAMS-EDITABLE · 两个手工单风险参数的可编辑配置面（库真相 + 读写 API + 热生效 + 审计）[P1] ✅ 2026-12-16 实现（PR #45，merge `29ae506`；CI 六腿全绿含 Build & Test）
+
+> 档 5（v2 门禁）· 上游裁决：[ADR-055](design/adr-055-manual-order-risk-params.md)（B 路线六条裁决）与 ui 阻塞单 `UI-V2-W5-V42-RISK-PARAMS-ENTRY`（`tellurion-ui` PR #4）。本条只做 core；ui 条依赖本条端点收录进 `openapi.yaml` 后才能施工。
+
+- **① 目标**：`risk.turnover.daily_fraction` 与 `risk.liquidity.participation_cap` 有**唯一库真相**（`quant.risk_param_changes`，只增）与受控读写面（GET/PUT），改动经审批角色写入、留审计、按 ADR-055 的时机生效，yaml/env 降为种子默认值。
+- **② 上下文**：现状见 `cmd/analysis/manual_order_params.go`（装配期解析、非法值 `Fatal`）与 `cmd/analysis/main.go`（`resolveManualOrderRiskParams` → `chainCfg.TurnoverDailyFraction` / `manualBounds.ParticipationCap`）。冻结契约：`pkg/risk.OrderChain`（`bounds` / `budget`，`NewOrderChain` 的适用集）、`pkg/risk/StandardRiskEngine.policy` 的 `atomic.Pointer` 换出范式、`pkg/storage/turnover_ledger.go` 的「当日账冻结 equity + daily_fraction」、`cmd/analysis/route_policy.go` 的 `Admin` / `ReadOnlyGET` 档。默认值与依据见 ADR-046 补篇 §12.6。
+- **③ 要求**：
+  1. `pkg/storage`：`ManualOrderRiskParamsSchemaDDL`（ADR-055 §3 的 `quant.risk_param_changes` + 索引 + 只增触发器）追加为 `allMigrationStatements()` 末尾（Migration 090）；`LatestRiskParamChange` / `ListRiskParamChanges` / `ApplyRiskParamChanges`（事务内 `pg_advisory_xact_lock(7215003)` + 算 `old_value` + 插入）。
+  2. `pkg/risk`：`ManualOrderRiskParams{DailyFraction, ParticipationCap}` + `Validate`（(0,1] 有限值）；`OrderChain` 增 `runtimeParams atomic.Pointer`、`ManualOrderRiskParams()`、`ApplyManualOrderRiskParams()`、`GateWired(Gate)`；流动性门读当前参与率；换手门「当日未开账用新比例、已开账沿用冻结比例」。
+  3. `cmd/analysis`：`GET/PUT /api/risk/manual-order-params`（GET 已认证、PUT admin 双闸）；响应含逐参数 `effective_value/effective_source/stored_value/governance_value/seed_value/applicable/effective_hint` 与最近审计；启动装载库覆盖（读失败拒绝启动），并逐项点名 `effective_source`。
+  4. 文档：`docs/openapi.yaml` 收录两端点与形状；`docs/SPEC.md` 补一节；`docs/ARCHITECTURE.md` §3 登记新表。
+- **④ 约束与非目标**：不改治理面 `parameter_bounds` 语义（治理优先保留）；不提供删除/清除覆盖接口；不写 env / 不改 yaml；不改 `CheckOrder` 职责；不把运行期写面接到「让未接线的门变适用」；回测侧记账口径固定为启动值（ADR-055 §5.4）。
+- **⑤ 验收**：ADR-055 §10 的判据全绿（`pkg/risk` 三条、`cmd/analysis` 八条、`pkg/storage` 两条 `-tags=integration`）；破坏验证三改三红（去治理优先 / 去冻结比例分支 / 去 append-only 触发器）；`go build ./...`、`go vet ./...`、`gofmt -l .`、`go test ./pkg/risk/... ./cmd/analysis/... -count=1` 通过；`openapi.yaml` 可解析且含新路径。
+- **⑥ 边界**：仅 `pkg/risk`、`pkg/storage`、`cmd/analysis` 与上述三份文档；ui 施工在 `tellurion-ui` 的 `UI-V2-W5-V42-RISK-PARAMS-ENTRY`，不在本条。
+- **依赖顺序**：ADR-055 ✅ → 本条（core）→ ui 条（消费端点）。真栈（真 PG + 真 JWT + 真 ADT 取数）未跑时如实标 🔶。
+
+> ✅ 2026-12-16 `CORE-V2-W5-V35-COOLDOWN-PRODUCER` · 已并入 `CORE-V2-W5-LIVE-FILL-FEED`（母单补合并记录；子条从活跃列表移除）；原文与重开条件见 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-V2-W5-V35-COOLDOWN-PRODUCER)。
+
+<a id="X-QA-HOMELAB-FOLLOWUPS"></a>
+
+### X-QA-HOMELAB-FOLLOWUPS · QA 集群（Ubuntu + k3s，GitOps/Terraform）收尾项 [P2] ✅ 2026-12-16
+
+- **① 目标**：把 homelab QA 环境（`192.168.0.102` 单节点 k3s、`rx-dev-s/k8s-gitops` + `rx-dev-s/homelab-terraform`）当前**已知但未收口**的运维与验证缺口逐项记账，每项都有可机械判定的完成条件；不把「零件齐了」当成「通电路了」。
+- **② 上下文**：QA 栈已跑通（11 个工作负载 Running，同步 / 异步回测 200，`e2e/tests` 9/9 PASS）。以下缺口都是 2026-12-11 试点中观察到的真实状态，不是推测：① `GITOPS_PAT` 是带过期时间的 PAT，过期后 8 个仓的 `deploy-qa.yml` 会在「Update Manifest and Push」步失败，而镜像其实已推成功（症状是清单停在旧 tag，容易误判成 ArgoCD 坏了）；② `homelab-terraform` 用 `local` backend，state 在 `/home/ruoxi/tf-state/homelab.tfstate`，无锁（靠 workflow `concurrency` 串行）、无备份；③ PostgreSQL 数据只在 `postgres-0` 的 local-path PVC 上，单节点、无备份；④ `QA_E2E_ADMIN_TOKEN`（role=admin）长期驻留在 `qa-app-secrets`；⑤ ai-service 只验过 `/healthz`，四族 AI 路由（core 纯反代）未做业务级验证；⑥ analytics 只验过 `/healthz`，对已完成 run 的指标读取链路未做业务级验证；⑦ UI（`tellurion-ui`）的 nginx 把 `/api` 反代到 `analysis-service:8085`，集群里该名字必须可解析（现有 Service 名是 `analysis-service-svc`），且同源链路未验收。
+- **③ 要求**：① 建立 PAT 到期提醒，或换 Deploy Key / GitHub App 这类不随个人账号过期的凭证；且 `GITOPS_PAT` 失效时 CI 必须**显式红**，不能「镜像推成功、清单没改」；② 给 tfstate 加定期备份（含一次恢复演练记录）；③ 给 postgres 加定时 `pg_dump`（落到非 PVC 路径或外部存储），含一次恢复演练；④ 决定 `QA_E2E_ADMIN_TOKEN` 去留——要么改为跑 e2e 时临时 mint（不进长期 secret），要么在风险登记里明确接受；⑤ ai-service 至少一条真实路由的端到端判据（请求 → 上游反代 → 响应形状）；⑥ analytics 对已完成 run 的指标读取与 core 同源核对；⑦ UI 部署后补「nginx `/api` → `analysis-service:8085`」同源链路验收（页面 200 + 一次真实 `/api` 调用 200）。
+- **④ 约束与非目标（不做什么）**：不改 QA 的 GitOps 形态（ArgoCD 仍是唯一同步入口，禁止手工 `kubectl edit/patch`）；不新建第二套 registry / 第二份清单真相；不为收尾引入付费服务；不写「只跑一次、坏了没人知道」的备份脚本——每项都必须有可判定的检查。
+- **⑤ 验收（可机械执行）**：① 让 `GITOPS_PAT` 失效后跑一次 `deploy-qa.yml`，期望「Update Manifest」步红且日志点名 token 失效（或换凭证后连跑 3 次绿）；② `ls /home/ruoxi/tf-state/backups/` 有按日文件，且从备份 `terraform plan` 无 drift；③ `pg_dump` 产物存在且 `pg_restore --list` 能读出表；④ `kubectl -n qa get secret qa-app-secrets -o jsonpath='{.data}'` 不再含长期 admin token，或风险条目有明确接受记录；⑤/⑥/⑦ 各一条真实 HTTP 判据（200 + 关键字段），**不是** healthz。
+- **⑥ 边界**：本单只登记与收口 QA homelab 的运维 / 验证缺口；业务功能缺陷、core / agent 代码改动、跨仓契约变更不在本单（各自立单）。
+
+**施工进展（2026-12-16，QA 主机；证据目录 `/home/ruoxi/qa-evidence/2026-12-16/`，日志均经 `grep -Rl 'eyJ'` 确认无 token 明文）**
+
+- **② tfstate 备份与恢复演练 ✅**：`homelab-terraform` 既有 `scripts/tfstate_backup.sh` / `tfstate_restore_l1_drill.sh` + `.github/workflows/terraform-state-backup.yml`（cron `17 */6 * * *`）；宿主实跑备份 → 恢复演练 → 从备份 `terraform plan` 暴露既有 drift（集群已有 `observability-defaults` LimitRange 但 state 缺记录），`terraform import kubernetes_limit_range.observability_defaults observability/observability-defaults` 后 plan exit 0；最终备份 `homelab.tfstate.20261215T170148Z.gz`（2033B + sha256 sidecar）可读回、资源列表一致、plan exit 0（无 drift）、未覆盖生产 state。证据 `01b-tfstate-*.log`。
+- **③ Postgres 备份与恢复演练 ✅**：`homelab-terraform#6/#7` 新增 `scripts/postgres_backup.sh` / `scripts/postgres_restore_l1_drill.sh` + `.github/workflows/postgres-backup.yml`（cron `43 */6 * * *`，self-hosted，产物落非 PVC 的 `/home/ruoxi/pg-backups`）；宿主实跑 `tellurion.20261215T170932Z.dump`（388,663,622B，custom format，`pg_restore --list` 可读、带 sha256/TOC/manifest）；恢复演练建临时库 → `pg_restore --exit-on-error` → 143 表一致、`run.backtest_results` 688 行 → 删除临时库（未动 PVC）。证据 `01c-pg-backup.log` / `01c-pg-restore-drill.log`。
+- **④ admin token 去留 ✅（采用临时 mint 方案）**：`homelab-terraform#8` 删 `QA_E2E_ADMIN_TOKEN` 资源与变量，`scripts/mint_qa_tokens.py` 移除该默认输出并新增 `--mint <role> <subject>` 临时签发；执行后 `qa-app-secrets` 不再含 `QA_E2E_ADMIN_TOKEN`、部署引用 0 处；临时 admin token 调回测报告 200。证据 `01d-admin-token-rotation.log`。
+- **⑤ ai-service 业务级验收 ✅**：经 core 入口 `GET /api/tools`（Host `analysis.192.168.0.102.nip.io`）admin token 200，响应 dict `{count,tools}` 与直连 `ai-service-svc` 一致；无 token 401。
+- **⑥ analytics 业务级验收 ✅**：对已完成 run `99ffa7f9f0ef7fd6070bf4f6a6520430`，core `GET /api/backtest/:id/report` 用 `QA_PEER_SERVICE_TOKEN` 200（此前 analytics 503 的根因是 core 路由能力表缺该路由，已由 core PR #32 修复并部署，QA analysis 镜像 `e850a4c`）；analytics `POST /api/analysis/metrics` 200，`analysis_type=metrics` / `status=completed` / `metrics_version=v1`；`from_result` 12 字段与 core report 同源核对（11 精确相等，`lose_trades` 因 core `omitempty` 缺省，analytics 派生 `total_trades-win_trades=0` 一致）。证据 `01e-ai-analytics-ui-acceptance.log`。
+- **⑦ UI 同源链路验收 ✅**：`GET /`（Host `ui.192.168.0.102.nip.io`）200 且含 `<div id="app"`；同源 `GET /api/backtest/{run}/report` 200 且 body 与直连 core report 完全相同（nginx `/api` 反代 `analysis-service.qa.svc.cluster.local:8085`）。证据 `01e-ai-analytics-ui-acceptance.log`。
+- **① PAT 轮换并更新受影响 Secret ✅（2026-12-15T19:48Z，用户授权后经 GitHub Web 更新组织级 Secret）**：`GITOPS_PAT` 实际是 `rx-dev-s` 组织级 Actions Secret（9 个应用仓 repo 级 Secret 为空；org 读写需 `admin:org`，原 `ghu_` 集成令牌与 repo-scope PAT 均无此权限，故由用户手动在 GitHub Web 更新为新的 classic PAT，scope=repo，token 不落日志；此前阻塞记录 `01a-pat-rotation-blocked.log`）。轮换后以新 PAT 触发 `rx-dev-s/tellurion` 的 `Build & Deploy to QA` 连跑 3 次全绿（run `49629813829` / `49630129009` / `49631443050`，`Checkout GitOps Repository` + `Pin Image in Manifests` 均 success），满足验收「换凭证后连跑 3 次绿」。证据 `01a-pat-rotation.log`。残留：个人 PAT 仍有到期风险，到期提醒 / Deploy Key / GitHub App 替换未在本轮做。
+- **定时任务触发复核（2026-12-15T19:48Z）**：`Backup Terraform State` 的 `schedule` 已触发成功（run `49628029089`，19:30:27Z，产物 `homelab.tfstate.20261215T193033Z.gz` 1959B + sha256）；`Backup QA PostgreSQL` 的 `schedule` 截至 19:48Z 仍无运行（cron `43 */6 * * *`，GitHub 调度有延迟；手工跑通 + 恢复演练已 PASS，待下个窗口复核）。
+
+**收口（2026-12-16）**：①–⑦ 全部实测通过（各项证据见上）；① 按验收备选路径「换凭证后连跑 3 次绿」通过（3 次 `workflow_dispatch` 全绿，另 push 触发 run `49631771816` success）。残留（不阻塞本单验收、另立单）：个人账号 PAT 仍有到期风险，到期提醒 / Deploy Key / GitHub App 替换未做；`Backup QA PostgreSQL` 的 `schedule` 首触发待下个 cron 窗口复核（手工备份与恢复演练已 PASS）。
