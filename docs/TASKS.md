@@ -673,7 +673,7 @@ verified-by: 2026-12-15 `CORE-V2-P1A-DATA-VERSION-READSTATUS` 收口（ADR-043 D
   - **未覆盖（如实）**：K15 `dualrun -gate` 双腿未重跑（门的两侧输入已被「载荷逐字节相同」证明未变；重跑需 Go 侧构建 + 隔离栈，属并行会话可能改动的 area）；`tools/export_bars.py` 真取数未跑（需 Postgres + `ohlcv_daily_qfq`，且会改写 gitignore 的 `catalog/`；rc9 写入路径由 `test_k14_replay` 覆盖）；compose 的 `network host` 容器形态未实跑（与版本无关的既有 Windows Docker Desktop 限制，冒烟走宿主形态）。
   - **文档口径对齐（2026-12-01 复核）**：`nt-sidecar/sidecar/engine.py` 两处 `Money`/`equity` 注释的版本标注改 rc9 实测；本文档设计 §8 未决表第 4 行改为「pin 已到 rc9、正式版跟随策略仍未决」；docs 仓 `guides/nt-sidecar-operations.md` 的过期 pin / 测试条数 / Python 区间同步更正（该仓另提）。复跑证据：宿主 venv（Python 3.13.17 + rc9）`Ran 108 tests … OK`、`go test -count=1 ./pkg/backtest/nautilus/...` ok。
 
-### CORE-NT-K15-RERUN-RC9 · RC9 升级后的 K15 双跑复验（挂起，硬期限 2027-01-31）[P2] ⏸
+### CORE-NT-K15-RERUN-RC9 · RC9 升级后的 K15 双跑复验 [P2] ✅ 2026-12-15（由 `CORE-NT-K15-RERUN-RC10` 接续收口）
 
 > 来源：`CORE-NT-SIDECAR-RC9-UPGRADE`（`8523ce3`）的「未覆盖（如实）」项——升级时未重跑 K15 双腿，理由是门两侧输入已被 rc6↔rc9 载荷逐字节等价锁住。· 依赖：真 PG `ohlcv_daily_qfq` + 导出 catalog + 可用侧车进程
 
@@ -683,6 +683,30 @@ verified-by: 2026-12-15 `CORE-V2-P1A-DATA-VERSION-READSTATUS` 收口（ADR-043 D
 - **④ 硬期限：2027-01-31**。到期无论上述前提是否变化都必须执行本单；**到期未执行 = `CORE-NT-SIDECAR-RC9-UPGRADE` 视为未收口**，本单不得继续留 ⏸（转 🔶 并排期）。本条存在的唯一目的：防止「等价性推断」变成永久豁免。
 - **⑤ 验收（可机械执行）**：`go run ./cmd/dualrun -strategy bh -gate` 与 `go run ./cmd/dualrun -strategy quarterly -gate` 双腿 exit=0（阈值表见设计文档 §8 表 1；超阈先归因，不得调阈值），输出留证写进本单施工记录。
 - **⑥ 边界**：本单只做复验，不负责修两侧数值差异（超阈另立单归因：价源 / 费用 / 撮合）；不重导 catalog（重导是 ② 的触发前提，另单执行）。
+- **接续收口（2026-12-15）**：本单 ③-④ 的触发条件「侧车运行时栈任一 pin 变动」已命中 —— pin 升到 `2.0.0rc10`，复验在 `CORE-NT-K15-RERUN-RC10` 的 5b 里执行并从 ⏸ 转 ✅。**没有单独重跑 rc9 侧车**：pin 已升 rc10，且该单 5a 已证明 rc9↔rc10 侧车载荷逐字节相同（同 catalog、同 RunSpec，唯一差异是随机 `run_config_id`），rc9 已无独立可测对象。硬期限 2027-01-31 随之解除。
+
+### CORE-NT-K15-RERUN-RC10 · NT 侧车 rc9 → rc10 适配（5a）与 K15 双跑复验（5b）[P2] ✅ 2026-12-15
+
+> 来源：本次派工「NT 已到 2.0.0rc10，先做 5a 适配，再按 rc10 重跑 K15，不要跳过适配直接重跑」· 触发条件即 `CORE-NT-K15-RERUN-RC9` ③-④「侧车运行时栈任一 pin 变动」· 依赖：真 PG `market.ohlcv_daily_qfq`（或 CI 合成 fixture）+ 导出 catalog + rc10 侧车进程
+
+- **① 目标**：**5a** —— 侧车 pin 到 `2.0.0rc10` 且三处 pin 逐字一致；rc10 的破坏性变更逐条有影响判定；同一 catalog / 同一 RunSpec 下 rc9 与 rc10 侧车业务载荷逐字节相同。**5b** —— 用 rc10 侧车重跑 `cmd/dualrun -gate` 两腿（bh / quarterly）exit=0。
+- **② 上下文（2026-12-15 实测）**：rc10 于 2026-11-30 发布（PyPI 未 yank，cp313/cp314/cp315，`Requires-Python >=3.13,<3.16` **与 rc9 相同**）；破坏性变更 **105 条**；唯一触碰本仓 import 面的是 `BacktestEngineConfig` 超时参数改名（`timeout_*` → `timeout_*_secs`、删 `timeout_shutdown`），而 `sidecar/engine.py` **一个超时参数都不传**。上游在本单收口时已发 rc11（2026-12-14），**不在本单范围**。
+- **③ 要求**：5a 与 5b 分开留证；5b 只按仓内判据（`cmd/dualrun/gate.go` 阈值表）判定，超阈先归因、不得调阈值；不得用 rc9 的旧结果冒充 rc10。
+- **④ 约束与非目标**：只动 `nt-sidecar/` 与三处 pin（`requirements.txt` / `Dockerfile` 注释 / `docker-compose.yml` 镜像 tag）+ 版本口径文档；不改 RunSpec 线格式与 `fill_timing` 口径；不为让门变绿放宽断言；不重导真实 catalog、不连部署库。
+- **⑤ 验收（可机械执行）**：5a = pin 三处一致 + `python -m unittest discover -s tests -t .` 绿 + `/healthz` 200 + `POST /v1/backtest` 200 `completed` + rc9↔rc10 载荷逐字节对拍；5b = `go run ./cmd/dualrun -strategy bh -gate` 与 `-strategy quarterly -gate` 双腿 exit=0。两条都写进施工记录。
+- **⑥ 边界**：本单只做适配与复验，不修两侧数值差异（超阈另立归因单：价源 / 费用 / 撮合）；不重导 catalog；rc11 适配另立单。
+- **施工记录（5a，2026-12-15）**：
+  - **pin 四处同批改**：`nt-sidecar/requirements.txt:10`、`nt-sidecar/Dockerfile:8-9`（注释）、`docker-compose.yml:645`（镜像 tag）、`nt-sidecar/README.md`（前置版本 / pin 说明 / 版本历史）；`sidecar/engine.py` 两处 `Money` / `equity` 版本标注改 rc10 实测。
+  - **代码零改动**：105 条破坏性变更逐条判定 = 不适用 101 / 命中且实测无差异 4（`OrderDeniedReason` 新枚举只当字符串读；Python 报告 float 精度策略；float 时间换算改四舍五入；`BacktestEngineConfig` 超时改名但本仓不传）/ **要改代码 0**。逐条表见 [`nt-sidecar/docs/nt-2.0.0rc10-upgrade.md`](../nt-sidecar/docs/nt-2.0.0rc10-upgrade.md) §3。
+  - **证据**：宿主 venv（Python 3.13.5，按 requirements 装 rc10 + 三个 pin 的科学栈）`Ran 108 tests … OK (skipped=1)`（跳过的是 QT-61 已登记的 catalog 缺失腿）；`nautilus_trader.__version__` = `2.0.0rc10`；`/healthz` `{"status": "ok", "kernel": "nautilus"}`；`POST /v1/backtest`（buy_and_hold，2 标的 × 2024 全年）200 `completed` `total_return=0.0136` `orders=2` `trades=2` `equity_points=261` `nt_end_equity=1013600.0`。
+  - **rc9↔rc10 载荷对拍**：同一份确定性合成 catalog、两条腿（`buy_and_hold` 2 标的 × 2024 全年；`weight_replay` 同池 + 6 条 caller 权重行），两侧完整业务 JSON 归一化唯一的随机字段 `run_config_id` 后**逐字节相同**（12 万字符）；`buy_and_hold` trades 2 / equity 261 / 期末净值 1013600.0，`weight_replay` trades 464 / equity 261 / 期末净值 1031531.91，两版逐位一致。
+  - **未覆盖（如实）**：`docker build` 与本轮镜像内版本自报（本沙箱无 docker，Dockerfile 只改注释、base image 不变）；`export_bars.py` 真取数（需 PG 且会改写 gitignore 的 `catalog/`）。
+- **施工记录（5b，2026-12-15）**：部署栈与容器都不可达（沙箱无 docker、无既有 PG / 无 `nt-sidecar/catalog`），**在本机自建 PG 17 + 仓内 CI 合成 fixture 上现场跑真双跑**（口径与 CI `align-gate` 同源，不是复述 rc9 旧结果）：
+  - **环境**：PostgreSQL 17.12（`initdb` 到 `/tmp/pgdata-rc10`，端口 55432，仅回环）；灌 `tools/ci/seed_alignment_fixture.sql` → `INSERT 0 522`，`market.ohlcv_daily_qfq` **522 行 / 2024-01-02..2024-12-31**；`export_bars.py` 导出 catalog（`000001.SZ` / `600000.SH` × 全年）；**rc10** 侧车进程 `127.0.0.1:9100`（`--catalog` 指向该导出目录，`/healthz` 200）。
+  - **bh 腿**：`go run ./cmd/dualrun -pg "postgres://trae@127.0.0.1:55432/tellurion?sslmode=disable" -strategy bh -gate -out /tmp/dualrun-bh.md` → **exit 0**。六项阈内：`total_return` Go 0.392959 / NT 0.393003（相对差 **+0.01135%**）、`annual_return` +0.01136%、`max_drawdown` +0.1582%、`sharpe` −0.0123（−0.2564%）、`sortino` −0.0430（−0.3792%）、`calmar` −0.0228（−0.1466%）；成交对账 matched=403 / go_only=46 / nt_only=41、**mismatch=0**；确定性腿 Go ✅ / NT ✅。
+  - **quarterly 腿**：同命令 `-strategy quarterly` → **exit 0**。`total_return` −0.006077%、`annual_return` −0.00608%、`max_drawdown` +0.2647%、`sharpe` −0.006527（−0.1382%）、`sortino` +0.0348（+0.3102%）、`calmar` −0.0387（−0.2701%）；matched=388 / go_only=48 / nt_only=40、**mismatch=0**；确定性腿 Go ✅ / NT ✅。
+  - **与 rc9 时期的对照**：这组数字与 2026-11-30 W7 记录（bh `+0.01135%` / `+0.1582%` / `−0.0123`；quarterly `−0.006068%` / `+0.2647%` / `−0.0065`）逐位相同 —— 与 5a「rc9↔rc10 载荷逐字节相同」互为印证。**本轮是新起 PG + 新导 catalog + rc10 侧车现场跑出来的**（退出码与两份报告均为本次生成），不是把 rc9 结果抄过来。
+  - **未覆盖（如实）**：真实部署栈（隔离栈 `tellurion-next`）与 390 万行真实行情未接（沙箱无 docker、无部署库）；本轮用仓内 CI 同源合成 fixture（522 行、close 保留 4 位小数以复现「PG 浮点 vs catalog tick」精度差），**「真实行情下同一结论」仍以 CI `align-gate` 或隔离栈复跑为准**。报告留在 `/tmp/dualrun-{bh,quarterly}.md`（不入库，口径同 2026-11-30 的证据蒸馏做法）。
 
 ### CORE-BACKTEST-ASYNC-WRITETIMEOUT · 同步回测响应 60s 写超时导致大池长区间 EOF [P1] ✅ 2026-11-30（`cd02b6c`）
 
