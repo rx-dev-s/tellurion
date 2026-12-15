@@ -2186,7 +2186,7 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 - **④ 边界**：data 侧代码与评估记录在 data 仓（同一迁移单的 data 腿、原子提交）；本仓不改 contracts / risk / 其他仓，不碰 `.github/workflows/**`。**未验证**：本机无 PG、无 gcc，data 的 PG 腿与 `-race` 腿按设计 SKIP，交 CI（`postgres:16` service + `-race`）执行。
 - **⑤ 归档**：✅ 条目按本文件约定应移入 `docs/archive/tasks-archive-2026-12.md`；本轮只改状态与施工记录，搬运留待下一次台账归档批次（避免与同期的台账收口 / `DATA-MARKET-ACTIVITY` 改动互相覆盖）。
 
-> 2026-12-16 `CORE-V2-GATES-UNWIRED` · 已降为「已知边界」长期登记（不计任务、不占施工槽、不列入开放清单）；现状与重开条件见本文件「已知边界长期登记」与 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-V2-GATES-UNWIRED)。
+> 2026-12-16 `CORE-V2-GATES-UNWIRED` · 已降为「已知边界」长期登记（不计任务、不占施工槽、不列入开放清单）；现状与重开条件见本文件「已知边界长期登记」与 [归档 §三十三](tasks-archive-2026-12.md#task-CORE-V2-GATES-UNWIRED)。
 
 <a id="CORE-RISK-SNAPSHOT-RELOAD"></a>
 
@@ -2241,7 +2241,7 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 
 > **重开条件复核（2026-11-30）**：仍不成立 —— `tellurion-risk:docs/api-schema.md:35` 明写「**未落地**：
 > 外部推送通道」，`POST /api/risk/events` 是 core→risk 的回传而非 risk→core 推送；全仓无该运维需求记录。
-> 差 risk 的推送端点（或该需求出现）。见 [`reports/test-2026-11-30/summary.md` §8](../reports/test-2026-11-30/summary.md)。
+> 差 risk 的推送端点（或该需求出现）。见 [`reports/test-2026-11-30/summary.md` §8](../../reports/test-2026-11-30/summary.md)。
 >
 > **2026-12-16 复核结论**：按**方案 B**（不新增风险推送端点，用既有 resolve 做内容寻址轮询）施工完毕，
 > 上述重开条件不再阻塞本单。仍挂起的**新**重开条件只有一条：**要让 `RiskManager` 的 14 个限额
@@ -2249,19 +2249,19 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 > 并回答「一个正在跑的 run 中途换数值口径算不算合法」；本单只做订单裁决层，未动。另：真栈端到端
 > （活 risk 改规则 → 不重启 → 下一笔订单按新规则裁）仍标 🔶 待 QA 环境复验。
 
-> ✅ 2026-11-30 `CORE-AUDIT-FULLSTACK-2026-11` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-AUDIT-FULLSTACK-2026-11)。
+> ✅ 2026-11-30 `CORE-AUDIT-FULLSTACK-2026-11` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-AUDIT-FULLSTACK-2026-11)。
 
 #### 2026-11-13 五角审查 · 档 2（产品设计）
 
 > 来源：`tellurion-docs:docs/reviews/2026-11-13/01-product-design.md`。本档每条先判性质（能力已具备未暴露 / 承诺写高 / 不该做 / 真缺功能），再决定立单或挂起；需主任拍板的标 ⏸ 并写重开条件。
 
-> ✅ 2026-12-01 `CORE-S1-UNATTENDED-AUTH-PATH` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-S1-UNATTENDED-AUTH-PATH)。
+> ✅ 2026-12-01 `CORE-S1-UNATTENDED-AUTH-PATH` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-S1-UNATTENDED-AUTH-PATH)。
 
-> ✅ 2026-12-15 `CORE-AGENT-BACKTEST-INITIAL-CAPITAL-DRIFT` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-AGENT-BACKTEST-INITIAL-CAPITAL-DRIFT)。
+> ✅ 2026-12-15 `CORE-AGENT-BACKTEST-INITIAL-CAPITAL-DRIFT` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-AGENT-BACKTEST-INITIAL-CAPITAL-DRIFT)。
 
-> ✅ 2026-12-01 `CORE-WALKFORWARD-REPORT-NONFINITE` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-WALKFORWARD-REPORT-NONFINITE)。
+> ✅ 2026-12-01 `CORE-WALKFORWARD-REPORT-NONFINITE` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-WALKFORWARD-REPORT-NONFINITE)。
 
-> ✅ 2026-12-15 `CORE-WALKFORWARD-LEAKAGE-ENTRY` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-WALKFORWARD-LEAKAGE-ENTRY)。
+> ✅ 2026-12-15 `CORE-WALKFORWARD-LEAKAGE-ENTRY` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-WALKFORWARD-LEAKAGE-ENTRY)。
 
 <a id="CORE-V2-V43-P5-REPORT-EVIDENCE"></a>
 
@@ -2282,13 +2282,13 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
   - **全包实跑**：`go test ./cmd/analysis/ -count=1` 唯一红为 `TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv`（本沙箱出网策略对该请求返回 403；在干净 HEAD `403dfb0` 的独立 worktree 复跑同样红，与本单无关），其余（含 DB 用例按 `TEST_DATABASE_DSN` 未设置 SKIP）全绿。
   - **破坏验证（独立 worktree `/tmp/wt-b3-verify` @ `dafbe4d`，逐字节还原后复绿）**：① 写入失败改 `500` ⇒ `TestWalkForwardHandlerOOSEvidence_PublishFailureKeepsReport` 红（want 200 got 500）；② 无锚点也发布 ⇒ `..._NoAnchorDoesNotPublish` 红；③ `report_hash` 改成 hash 空体 ⇒ `..._PresentIsVerifiable` 红（响应删键重编码复算不一致）。
 
-> ✅ 2026-12-15 `CORE-V2-V40-LOCKED-PARAMS-ENTRY` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-V40-LOCKED-PARAMS-ENTRY)。
+> ✅ 2026-12-15 `CORE-V2-V40-LOCKED-PARAMS-ENTRY` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-V40-LOCKED-PARAMS-ENTRY)。
 
-> ✅ 2026-12-01 `CORE-V2-V40-SLIPPAGE-DEFAULT-SPLIT` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-V40-SLIPPAGE-DEFAULT-SPLIT)。
+> ✅ 2026-12-01 `CORE-V2-V40-SLIPPAGE-DEFAULT-SPLIT` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-V40-SLIPPAGE-DEFAULT-SPLIT)。
 
-> ✅ 收口日期未记 `CONTRACTS-V2-V40-SLIPPAGE-DEFAULT-SINGLE-TRUTH` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CONTRACTS-V2-V40-SLIPPAGE-DEFAULT-SINGLE-TRUTH)。
+> ✅ 收口日期未记 `CONTRACTS-V2-V40-SLIPPAGE-DEFAULT-SINGLE-TRUTH` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CONTRACTS-V2-V40-SLIPPAGE-DEFAULT-SINGLE-TRUTH)。
 
-> ✅ 2026-12-16 `CORE-V2-V40-LOCKED-PARAMS-RECORD` · 收口：(b) 已交付；(a) 无消费者、继续冻结、不进 15 键（写重开条件）；原文见 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-V2-V40-LOCKED-PARAMS-RECORD)。
+> ✅ 2026-12-16 `CORE-V2-V40-LOCKED-PARAMS-RECORD` · 收口：(b) 已交付；(a) 无消费者、继续冻结、不进 15 键（写重开条件）；原文见 [归档 §三十三](tasks-archive-2026-12.md#task-CORE-V2-V40-LOCKED-PARAMS-RECORD)。
 
 <a id="CORE-BACKTEST-ENGINE-SPLIT"></a>
 
@@ -2311,19 +2311,19 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 > 归档指针）。原六字段与重开条件原样保留；若未来触发上述重开条件，按本条
 > ③~⑤ 执行，不另起新单。
 
-> `CORE-DEAD-PACKAGE-DISPOSITION` 已按主任裁决 **工具 9 包保留 / 交易三包退役**（2026-11-13），原文与施工记录见 [归档 §二十七](archive/tasks-archive-2026-11.md)。
+> `CORE-DEAD-PACKAGE-DISPOSITION` 已按主任裁决 **工具 9 包保留 / 交易三包退役**（2026-11-13），原文与施工记录见 [归档 §二十七](tasks-archive-2026-11.md)。
 
 #### 2026-11-13 五角审查 · 档 4（测试）
 
 > 来源：`tellurion-docs:docs/reviews/2026-11-13/03-testing.md`。core 的 CI DB 腿已于 2026-11-12 收口（见归档 `CORE-CI-DB-LEGS-SKIPPED`），本档不再重复立 DB 腿；7 个服务仓的 DB 腿与覆盖率门在各仓立单。
 
-> 本轮（2026-11-13）档 4 已完成 4 条（`CORE-E2E-FAIL-LOUD` / `CORE-INTEGRATION-TAG-CI` / `CORE-COVERAGE-FLOOR` / `CORE-TEST-HERMETIC`），原文与施工记录已逐字移入 [归档 §二十六](archive/tasks-archive-2026-11.md)。
+> 本轮（2026-11-13）档 4 已完成 4 条（`CORE-E2E-FAIL-LOUD` / `CORE-INTEGRATION-TAG-CI` / `CORE-COVERAGE-FLOOR` / `CORE-TEST-HERMETIC`），原文与施工记录已逐字移入 [归档 §二十六](tasks-archive-2026-11.md)。
 
-> `CORE-TEST-EVIDENCE-VERSIONED` 已按主任裁决 **B（CI artifact + 仓内摘要）** 落地（2026-11-13），原文与施工记录见 [归档 §二十七](archive/tasks-archive-2026-11.md)。
+> `CORE-TEST-EVIDENCE-VERSIONED` 已按主任裁决 **B（CI artifact + 仓内摘要）** 落地（2026-11-13），原文与施工记录见 [归档 §二十七](tasks-archive-2026-11.md)。
 
 #### 2026-11-13 五角审查 · 档 5（文档与代码一致性）
 
-> 本轮（2026-11-13）档 5 已完成 2 条（`CORE-OPENAPI-MEASUREMENT-INDEX` / `CORE-CONTRACTS-DIR-NAMING`），原文与施工记录已逐字移入 [归档 §二十六](archive/tasks-archive-2026-11.md)。
+> 本轮（2026-11-13）档 5 已完成 2 条（`CORE-OPENAPI-MEASUREMENT-INDEX` / `CORE-CONTRACTS-DIR-NAMING`），原文与施工记录已逐字移入 [归档 §二十六](tasks-archive-2026-11.md)。
 
 #### 2026-11-30 v2.0 门禁任务单（只立单不施工）
 
@@ -2350,29 +2350,29 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 
 > **施工顺序（2026-11-30 裁决，ODR-075）**：**先做 C-2 的填空**（`CORE-V2-P1A-DATA-VERSION-WIRING`：成本最低、修已发生的双值 bug，且同时解锁 P1a② 与 orchestration 的重放证据）→ **C-1 接线次之**（`CORE-V2-P1A-CHECKORDER-ZERO-BROKER`）→ P1a③ / P1c 退市证据并行 → P1d / P2a 等前置。C-2 的 data 侧语义单 `DATA-V2-DATA-VERSION-SEMANTICS` 是 core 填空的硬前置。
 
-> ✅ 2026-11-30 `CORE-V2-P1A-DATA-VERSION-WIRING` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-DATA-VERSION-WIRING)。
+> ✅ 2026-11-30 `CORE-V2-P1A-DATA-VERSION-WIRING` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-P1A-DATA-VERSION-WIRING)。
 
-> ✅ 2026-12-01 `CORE-V2-W0-EXECUTION-PLANE` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-W0-EXECUTION-PLANE)。
+> ✅ 2026-12-01 `CORE-V2-W0-EXECUTION-PLANE` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-W0-EXECUTION-PLANE)。
 
-> ✅ 2026-12-15 `CORE-V2-P1A-DATA-VERSION-READSTATUS` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-DATA-VERSION-READSTATUS)。
+> ✅ 2026-12-15 `CORE-V2-P1A-DATA-VERSION-READSTATUS` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-P1A-DATA-VERSION-READSTATUS)。
 
-> ✅ 2026-11-30 `CORE-XREPO-MIGRATION-023-COLDSTART` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-XREPO-MIGRATION-023-COLDSTART)。
+> ✅ 2026-11-30 `CORE-XREPO-MIGRATION-023-COLDSTART` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-XREPO-MIGRATION-023-COLDSTART)。
 
-> ✅ 2026-11-30 `CORE-V2-P1A-DATASET-HASH-PARITY` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-DATASET-HASH-PARITY)。
+> ✅ 2026-11-30 `CORE-V2-P1A-DATASET-HASH-PARITY` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-P1A-DATASET-HASH-PARITY)。
 
-> ✅ 2026-11-30 `CORE-V2-P1A-SNAPSHOT-ASOF-NOT-IDENTITY` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-SNAPSHOT-ASOF-NOT-IDENTITY)。
+> ✅ 2026-11-30 `CORE-V2-P1A-SNAPSHOT-ASOF-NOT-IDENTITY` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-P1A-SNAPSHOT-ASOF-NOT-IDENTITY)。
 
-> ✅ 2026-11-30 `CORE-V2-P1A-RESOLVE-AUTH` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-RESOLVE-AUTH)。
+> ✅ 2026-11-30 `CORE-V2-P1A-RESOLVE-AUTH` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-P1A-RESOLVE-AUTH)。
 
-> ✅ 2026-11-30 `CORE-V2-P1A-ENGINE-VERSION-STAMP` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-ENGINE-VERSION-STAMP)。
+> ✅ 2026-11-30 `CORE-V2-P1A-ENGINE-VERSION-STAMP` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-P1A-ENGINE-VERSION-STAMP)。
 
-> ✅ 2026-11-30 `CORE-V2-P1A-REPLAY-BITWISE` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-REPLAY-BITWISE)。
+> ✅ 2026-11-30 `CORE-V2-P1A-REPLAY-BITWISE` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-P1A-REPLAY-BITWISE)。
 
-> ✅ 2026-11-30 `CORE-V2-P1A-VISIBLE-AT-CROSS-REPO` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-VISIBLE-AT-CROSS-REPO)。
+> ✅ 2026-11-30 `CORE-V2-P1A-VISIBLE-AT-CROSS-REPO` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-P1A-VISIBLE-AT-CROSS-REPO)。
 
-> ✅ 2026-11-30 `CORE-V2-P1A-CHECKORDER-ZERO-BROKER` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1A-CHECKORDER-ZERO-BROKER)。
+> ✅ 2026-11-30 `CORE-V2-P1A-CHECKORDER-ZERO-BROKER` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-P1A-CHECKORDER-ZERO-BROKER)。
 
-> ✅ 2026-11-30 `CORE-V2-P1C-DELISTED-UNIVERSE` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P1C-DELISTED-UNIVERSE)。
+> ✅ 2026-11-30 `CORE-V2-P1C-DELISTED-UNIVERSE` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-P1C-DELISTED-UNIVERSE)。
 
 <a id="X-CI-BASELINE-PIN"></a>
 
@@ -2455,7 +2455,7 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 >   `go test -race ./... -coverprofile=coverage.out`（kit 的形态），并在本行贴每仓**前后**的 CI 时长与覆盖率对照；
 >   覆盖率门阈值同批重跑基线，不得只改命令不改阈值。
 
-> `X-CI-WINDOWS` 已按主任裁决 **不引入 Windows runner、改交叉编译门** 落地（2026-11-13），原文与施工记录见 [归档 §二十七](archive/tasks-archive-2026-11.md)。
+> `X-CI-WINDOWS` 已按主任裁决 **不引入 Windows runner、改交叉编译门** 落地（2026-11-13），原文与施工记录见 [归档 §二十七](tasks-archive-2026-11.md)。
 
 ---
 
@@ -2467,7 +2467,7 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 
 ### CORE-V2-W5-V42-RISK-PARAMS-EDITABLE · 两个手工单风险参数的可编辑配置面（库真相 + 读写 API + 热生效 + 审计）[P1] ✅ 2026-12-16 实现（PR #45，merge `29ae506`；CI 六腿全绿含 Build & Test）
 
-> 档 5（v2 门禁）· 上游裁决：[ADR-055](design/adr-055-manual-order-risk-params.md)（B 路线六条裁决）与 ui 阻塞单 `UI-V2-W5-V42-RISK-PARAMS-ENTRY`（`tellurion-ui` PR #4）。本条只做 core；ui 条依赖本条端点收录进 `openapi.yaml` 后才能施工。
+> 档 5（v2 门禁）· 上游裁决：[ADR-055](../design/adr-055-manual-order-risk-params.md)（B 路线六条裁决）与 ui 阻塞单 `UI-V2-W5-V42-RISK-PARAMS-ENTRY`（`tellurion-ui` PR #4）。本条只做 core；ui 条依赖本条端点收录进 `openapi.yaml` 后才能施工。
 
 - **① 目标**：`risk.turnover.daily_fraction` 与 `risk.liquidity.participation_cap` 有**唯一库真相**（`quant.risk_param_changes`，只增）与受控读写面（GET/PUT），改动经审批角色写入、留审计、按 ADR-055 的时机生效，yaml/env 降为种子默认值。
 - **② 上下文**：现状见 `cmd/analysis/manual_order_params.go`（装配期解析、非法值 `Fatal`）与 `cmd/analysis/main.go`（`resolveManualOrderRiskParams` → `chainCfg.TurnoverDailyFraction` / `manualBounds.ParticipationCap`）。冻结契约：`pkg/risk.OrderChain`（`bounds` / `budget`，`NewOrderChain` 的适用集）、`pkg/risk/StandardRiskEngine.policy` 的 `atomic.Pointer` 换出范式、`pkg/storage/turnover_ledger.go` 的「当日账冻结 equity + daily_fraction」、`cmd/analysis/route_policy.go` 的 `Admin` / `ReadOnlyGET` 档。默认值与依据见 ADR-046 补篇 §12.6。
@@ -2481,7 +2481,7 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 - **⑥ 边界**：仅 `pkg/risk`、`pkg/storage`、`cmd/analysis` 与上述三份文档；ui 施工在 `tellurion-ui` 的 `UI-V2-W5-V42-RISK-PARAMS-ENTRY`，不在本条。
 - **依赖顺序**：ADR-055 ✅ → 本条（core）→ ui 条（消费端点）。真栈（真 PG + 真 JWT + 真 ADT 取数）未跑时如实标 🔶。
 
-> ✅ 2026-12-16 `CORE-V2-W5-V35-COOLDOWN-PRODUCER` · 已并入 `CORE-V2-W5-LIVE-FILL-FEED`（母单补合并记录；子条从活跃列表移除）；原文与重开条件见 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-V2-W5-V35-COOLDOWN-PRODUCER)。
+> ✅ 2026-12-16 `CORE-V2-W5-V35-COOLDOWN-PRODUCER` · 已并入 `CORE-V2-W5-LIVE-FILL-FEED`（母单补合并记录；子条从活跃列表移除）；原文与重开条件见 [归档 §三十三](tasks-archive-2026-12.md#task-CORE-V2-W5-V35-COOLDOWN-PRODUCER)。
 
 <a id="X-QA-HOMELAB-FOLLOWUPS"></a>
 
