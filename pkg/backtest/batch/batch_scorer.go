@@ -44,8 +44,7 @@ func (s *Scorer) ScoreResult(r *BatchResult) *BatchScore {
 	br := r.Result
 
 	// Overfit and stability scores from walk-forward if available
-	overfit := 0.5
-	stability := 0.5
+	var overfit, stability float64
 	if r.WalkForward != nil {
 		overfit = r.WalkForward.OverfitScore
 		stability = r.WalkForward.StabilityScore
