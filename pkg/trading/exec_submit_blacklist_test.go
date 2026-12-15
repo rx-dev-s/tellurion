@@ -58,7 +58,7 @@ func (blacklistPortfolio) ReferencePrice(context.Context, string) (float64, erro
 // staticBlacklist 按内容寻址返回固定名单（`CheckOrder` 自己会比对 list_id 与 hash）。
 type staticBlacklist struct{ list risk.BlacklistList }
 
-func (s staticBlacklist) ResolveBlacklist(context.Context, string) (risk.BlacklistList, error) {
+func (s staticBlacklist) ResolveBlacklist(context.Context, string, string) (risk.BlacklistList, error) {
 	return s.list, nil
 }
 

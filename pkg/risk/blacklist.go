@@ -139,9 +139,14 @@ func (l BlacklistList) Hash() (string, error) {
 //  1. 比对 `ListID` 与快照 params 的 `list_id`（不符 ⇒ 拒绝）；
 //  2. 重新派生 `Hash()` 与快照 params 的 `list_version_hash` 比对（不符 ⇒ 拒绝）。
 //
+// 为什么同时要 `listID`：`Hash()` 只覆盖条目内容、**不含 list_id**（内容寻址的
+// 对象是「这批条目」，见 `contracts/risk.BlacklistList` 注释），同内容的两个名单
+// 派生同一个 hash。只凭 hash 既无法判定「哪份名单」，也无法让读取面拒掉
+// 「拿 A 名单的 hash 读 B 名单」——所以名单标识与 hash 必须一起给。
+//
 // 读取失败一律由调用方翻译成拒绝，不做「查不到就当空名单」。
 type BlacklistReader interface {
-	ResolveBlacklist(ctx context.Context, listVersionHash string) (BlacklistList, error)
+	ResolveBlacklist(ctx context.Context, listID, listVersionHash string) (BlacklistList, error)
 }
 
 // BlacklistPolicy 是快照里 `governance_blacklist` 规则的 params 视图。
@@ -184,7 +189,7 @@ func ResolveVerifiedBlacklist(ctx context.Context, reader BlacklistReader, polic
 	if reader == nil {
 		return BlacklistList{}, errors.New("governance_blacklist rule is active but no list reader is configured — fail-closed")
 	}
-	list, err := reader.ResolveBlacklist(ctx, policy.ListVersionHash)
+	list, err := reader.ResolveBlacklist(ctx, policy.ListID, policy.ListVersionHash)
 	if err != nil {
 		return BlacklistList{}, fmt.Errorf("resolve list %s (%s) failed: %w",
 			policy.ListID, policy.ListVersionHash, err)

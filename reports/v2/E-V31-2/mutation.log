@@ -128,3 +128,44 @@ FAIL	tellurion/pkg/risk
 
 还原 `pkg/risk/governance.go` 后 sha256 回到 `998cb338…39517b`，`go test ./pkg/risk -run TestGovernanceSource` 复绿。
 
+
+## 2026-12-16 装配补完：HTTP 名单读取器（service-only 端点就位后）
+
+risk 仓新增 `POST /api/risk/blacklist/resolve`（risk PR #5 / merge `536cc1e`）后，core 有了
+生产读取器。本节证的是「读取器的 fail-closed 与装配来源都不靠自述」。
+
+- 判据命令：`go test ./pkg/risk -run 'TestHTTPBlacklistReader|TestGovernanceSource' -v`，
+  `go test ./pkg/backtest -run TestAttachBlacklistPIT -v`，
+  `go test ./cmd/analysis/wiring -run TestResolveGovernanceSourceFromConfig -v`。
+- 改动面（终态 sha256）：
+  ```
+  256850931d4572142a6238392e2077c2b74ce732bff7030a314dc03bbb591ecf  pkg/risk/blacklist_http.go
+  46e87bd27fd6ea02422c11ac9c3ef7a663ab888e6ad52cf9d4833063d22459a6  pkg/risk/blacklist_http_test.go
+  ccfb59bfc86766d059a564121456a0f25777b4806fbdd6423fcbd2ffae9fcbfe  pkg/risk/governance.go
+  825f6bf7148d0d332f027fb05788cf0c036d4e81559c4602e66d8cee2ccee4f3  pkg/risk/blacklist.go
+  f39b1aa6a9796d4883eef5def4b3714bab115d91d989f73a7f5f6e03bf6841cd  cmd/analysis/wiring/blacklist_reader.go
+  ece05c41db1e882f9c2f002fad5246f4a1a803948356b4cfb2932771d61ced21  pkg/backtest/blacklist_attach_test.go
+  ```
+
+### M5 / 关掉 `list_id` 与内容 hash 复核（读取器只信对端自述）
+
+```
+--- FAIL: TestHTTPBlacklistReader_FailClosed/内容与_hash_不符
+    blacklist_http_test.go:145: An error is expected but got nil.
+    Messages: 任何失败都必须 fail-closed，不得返回名单
+FAIL	tellurion/pkg/risk
+```
+
+（同一刀下 `list_id 不符` 腿也红；输出见当次执行。）还原后两腿复绿。
+
+### M6 / 对 nil reader 伪造来源（`ResolveGovernanceSource` 返回可用）
+
+```
+--- FAIL: TestGovernanceSource_UnavailableKeepsFailClosed
+    governance_test.go:42: Should be false
+    Messages: reader 为 nil 时来源必须解析为不可用（不伪造来源）
+FAIL	tellurion/pkg/risk
+```
+
+两刀均在独立 worktree（`/tmp/wt-core-mut`，`git worktree add --detach HEAD`）里做，共享工作树全程干净；
+改坏文件从终态 `cp` 还原后 `git worktree remove --force` 删除副本。

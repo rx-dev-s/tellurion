@@ -202,6 +202,13 @@ risk_service:
   # ⚠️ risk 无 JWT_SECRET 且未显式声明 AUTH_INSECURE_EXPOSURE=loopback-published 时，
   # 装配期 resolve 会 503 auth_unavailable，导致 analysis Boot 失败（不是降级）。
   # resolve_timeout 缺省 10s。
+  #
+  # CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE（2026-12-16）：同一组 resolve_* 也用于
+  # **治理黑名单内容读取** —— `POST /api/risk/blacklist/resolve`（risk 侧该端点
+  # 只对 service 角色开放，trader/admin/viewer 一律 403）。因此 `resolve_token`
+  # 必须是一张 **role=service** 的 access token（与 resolve / events 共用同一张
+  # 或同角色的另一张）；为空 ⇒ risk 配了 secret 时 401、无 secret 第 2 态时 503，
+  # 名单门禁在启动日志里如实标 `not_configured`（不会当成「没有黑名单」）。
   resolve_enabled: true
   resolve_url: "http://localhost:8089"
   resolve_token: ""

@@ -221,7 +221,7 @@ func (stubTradability) IsTradable(context.Context, string, time.Time) (bool, str
 type stubBlacklist struct{ list risk.BlacklistList }
 
 // ResolveBlacklist 原样返回名单；`CheckOrder` 自己会比对 ListID 与内容 hash。
-func (s stubBlacklist) ResolveBlacklist(context.Context, string) (risk.BlacklistList, error) {
+func (s stubBlacklist) ResolveBlacklist(context.Context, string, string) (risk.BlacklistList, error) {
 	return s.list, nil
 }
 

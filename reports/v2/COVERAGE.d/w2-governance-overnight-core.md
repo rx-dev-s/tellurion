@@ -23,3 +23,19 @@ E-V31-3 / E-V32-3 在设计 §3 的验收物就是 `go test -run` 自身。
   缺省姿态取最保守 halt；数据齐备不降级；触发者/缺失项/时点缺一即拒绝；
   未配置规则时拒绝调用（缺数据不当放行）；`ApplyOvernightDegrade` 返回审计记录
   （`pkg/risk` 入口 `TestOvernightDegrade`，破坏验证留痕）
+
+## 2026-12-16 装配补完（E-V31-2 / E-V31-3 从 not_evaluated 转为可判）
+
+- 触发：risk 仓新增 `POST /api/risk/blacklist/resolve`（service-only，risk PR #5 /
+  merge `536cc1e`），core 的 `BlacklistReader` 终于有生产实现。
+- core 新增：`pkg/risk/blacklist_http.go`（`HTTPBlacklistReader`，全部失败路径 fail-closed）、
+  `cmd/analysis/wiring/blacklist_reader.go`（`ResolveGovernanceSourceFromConfig`，复用
+  `risk_service.resolve_*`）；`BlacklistReader` 接口改为 `(ctx, listID, listVersionHash)`
+  （`Hash()` 不含 list_id）；`ResolveGovernanceSource(reader, origin)` 只做形状包装。
+- 判据：`TestHTTPBlacklistReader_*`（成功 / 空名单 / 404 / 403 / 503 / 超时 / 畸形 JSON /
+  list_id 不符 / hash 不符 / 内容与 hash 不符 / HTTP reader → 订单闸门）、
+  `TestAttachBlacklistPIT` 的 httptest 腿（装配成功 + 首日早于 as_of 判不了即拒）、
+  `TestResolveGovernanceSourceFromConfig`（配置四态）。
+- 破坏验证（独立 worktree）：关掉 list_id / hash 比对 ⇒ 两个失败腿红；
+  `ResolveGovernanceSource` 对 nil reader 伪造来源 ⇒ 不可用腿红；逐字节还原复绿。
+- 仍未变：`E-V32-3` 的盘前作业挂点归 orchestration，core 侧保持 `no_core_hook`。
