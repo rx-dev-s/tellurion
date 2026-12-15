@@ -14,7 +14,7 @@ func TestSnapshotProvider_SymbolsAndFieldsReturnCopies(t *testing.T) {
 
 	syms := p.GetSymbols()
 	syms[0] = "TAMPERED"
-	syms = append(syms, "INJECTED")
+	_ = append(syms, "INJECTED")
 	if p.symbols[0] != "600000.SH" {
 		t.Fatalf("改 GetSymbols 返回值不能改到 provider，got %q", p.symbols[0])
 	}
