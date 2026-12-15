@@ -30,12 +30,13 @@ func registerWalkForwardRoutes(
 	router *gin.Engine,
 	wfEngine *backtest.WalkForwardEngine,
 	tradingDays tradingDaysSource,
+	evidencePublisher oosEvidencePublisher,
 	logger zerolog.Logger,
 ) {
 	locks := newOOSLockRegistry()
 	wf := router.Group("/api/walkforward")
 	{
-		wf.POST("", runWalkForwardHandler(wfEngine, locks, tradingDays, logger))
+		wf.POST("", runWalkForwardHandler(wfEngine, locks, tradingDays, evidencePublisher, logger))
 		// V-27.P3 的算法面：按窗口计划签发 / 复判测试窗锁，不跑回测、不落库
 		// （见 handlers_windowlock.go 的文件头：编排需要一个「只签计划」的入口，
 		// 不该为了拿锁再执行一遍 WFA）。
@@ -65,6 +66,10 @@ type walkForwardRequestPayload struct {
 	WalkForwardParams domain.WalkForwardParams      `json:"walk_forward_params"`
 	PurgeEmbargo      *walkforward.PurgeEmbargoSpec `json:"purge_embargo,omitempty"`
 	TestWindowLock    *walkforward.OOSLock          `json:"test_window_lock,omitempty"`
+	// Evidence 是可选的证据锚点：给了才把本次样本外结论写进证据账本（B3，
+	// 见 walkforward_evidence.go）。缺省 = 纯计算、不产证据；严格解码下它也是
+	// 已知字段，调用方不会因为多带这个对象被 400。
+	Evidence *walkForwardEvidenceAnchor `json:"evidence,omitempty"`
 }
 
 // engineRequest 转成引擎请求。
@@ -122,6 +127,7 @@ func runWalkForwardHandler(
 	wfEngine *backtest.WalkForwardEngine,
 	locks *oosLockRegistry,
 	tradingDays tradingDaysSource,
+	evidencePublisher oosEvidencePublisher,
 	logger zerolog.Logger,
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -261,7 +267,19 @@ func runWalkForwardHandler(
 		// undefined_metrics，见 CORE-WALKFORWARD-REPORT-NONFINITE 裁决），所以这里
 		// 正常不会再因为「指标未定义」失败；500 只留给**真正畸形**的报告（结构本身
 		// 无法序列化）。失败时也不能写半截响应，故交给调用方回完整错误体。
-		if err := writeWalkForwardReport(c, report, &control); err != nil {
+		// B3：给了证据锚点才把样本外结论写进证据账本。写入成败由 `oos_evidence`
+		// 状态块表达，**不改报告的 200 语义**（写不进去是平台故障，不是报告无效）。
+		// 摘要覆盖「报告 + leakage_control」在这之后、加入 oos_evidence 之前的规范
+		// JSON，持有响应的一方删掉 oos_evidence 键即可复算（见 walkforward_evidence.go）。
+		var attest func([]byte) *oosEvidenceStatusBlock
+		if payload.Evidence != nil {
+			attest = func(reportBody []byte) *oosEvidenceStatusBlock {
+				return publishWalkForwardOOSEvidence(
+					c.Request.Context(), evidencePublisher, *payload.Evidence,
+					report, issued, reportBody, logger)
+			}
+		}
+		if err := writeWalkForwardReport(c, report, &control, attest); err != nil {
 			logger.Error().Err(err).Str("strategy", req.Strategy).
 				Msg("walk-forward report is structurally un-encodable")
 			httpserver.Fail(c, http.StatusInternalServerError,
@@ -273,44 +291,66 @@ func runWalkForwardHandler(
 
 // writeWalkForwardReport 把报告写成 200 + JSON body，control 非 nil 时并入自证块。
 //
+// attest 在「报告 + leakage_control」编码完成之后、写响应之前调用，用于据此
+// 计算报告摘要并把 `oos_evidence` 状态块挂进同一份 body；返回 nil 表示不附加。
+// 之所以把发布放在这里而不是先发布再写：报告摘要必须覆盖最终要写出去的那份
+// 规范 JSON（去掉 oos_evidence 之后），否则持有响应的一方复算不出来。
+//
 // 序列化失败时**不写任何响应**、只把错误返回给调用方决定状态码：这样失败不会
 // 退化成 200 + 空 body。接受 any 而非具体类型是为了不在这里复述 engine 的返回
 // 类型，同时便于单测直接喂一个结构上无法序列化的值。
-func writeWalkForwardReport(c *gin.Context, report any, control *LeakageControl) error {
-	body, err := json.Marshal(report)
+func writeWalkForwardReport(c *gin.Context, report any, control *LeakageControl, attest func([]byte) *oosEvidenceStatusBlock) error {
+	body, err := encodeWalkForwardReport(report, control)
 	if err != nil {
 		return err
 	}
-	if control != nil {
-		body, err = mergeJSONObject(body, control)
-		if err != nil {
-			return err
+	if attest != nil {
+		if status := attest(body); status != nil {
+			body, err = mergeJSONKey(body, oosEvidenceField, status)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
 	return nil
 }
 
-// mergeJSONObject 把 extra 整体挂到 body 的 leakage_control 键上。
+// encodeWalkForwardReport 把报告序列化并按需并入 leakage_control 自证块。
+func encodeWalkForwardReport(report any, control *LeakageControl) ([]byte, error) {
+	body, err := json.Marshal(report)
+	if err != nil {
+		return nil, err
+	}
+	if control != nil {
+		body, err = mergeJSONKey(body, leakageControlField, control)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return body, nil
+}
+
+// mergeJSONKey 把 extra 整体挂到 body 的 key 键上。
 //
 // 为什么不定义一个「报告 + 自证块」的外层 struct：报告类型自带 MarshalJSON
 // （NaN/Inf ⇒ null + undefined_metrics），把报告嵌进另一个 struct 会让那几个
 // 字段被摊平成普通字段逐个编码，丢掉那层处理（同一个 200 + 空 body 的老坑）。
 // 所以先让报告自己序列化，再把自证块挂上去。
 //
-// 键冲突直接报错：自证块被报告里的同名字段遮住就等于没自证。
-func mergeJSONObject(body []byte, extra any) ([]byte, error) {
+// 键冲突直接报错：自证块 / 状态块被报告里的同名字段遮住就等于没自证。
+func mergeJSONKey(body []byte, key string, extra any) ([]byte, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(body, &obj); err != nil {
 		return nil, fmt.Errorf("walk-forward report is not a JSON object: %w", err)
 	}
 	raw, err := json.Marshal(extra)
 	if err != nil {
-		return nil, fmt.Errorf("leakage control is not encodable: %w", err)
+		return nil, fmt.Errorf("%s is not encodable: %w", key, err)
 	}
-	if _, dup := obj[leakageControlField]; dup {
-		return nil, fmt.Errorf("walk-forward report already carries %q — refusing to shadow it", leakageControlField)
+	if _, dup := obj[key]; dup {
+		return nil, fmt.Errorf("walk-forward report already carries %q — refusing to shadow it", key)
 	}
-	obj[leakageControlField] = raw
+	obj[key] = raw
 	return json.Marshal(obj)
 }

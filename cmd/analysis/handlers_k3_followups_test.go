@@ -120,7 +120,7 @@ func TestK3Followup_WalkForwardUsesEventKernelAfterK3(t *testing.T) {
 	wfEng.SetTradingDaysSource(calendar)
 
 	r := gin.New()
-	registerWalkForwardRoutes(r, wfEng, calendar, zerolog.Nop())
+	registerWalkForwardRoutes(r, wfEng, calendar, nil, zerolog.Nop())
 
 	req := httptest.NewRequest(http.MethodPost, "/api/walkforward", strings.NewReader(leakageBody(t, nil)))
 	req.Header.Set("Content-Type", "application/json")

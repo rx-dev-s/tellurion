@@ -20,7 +20,7 @@ func TestRunWalkForwardHandler_InvalidStrategyParamsIs400NamingKey(t *testing.T)
 	router := gin.New()
 	// tradingDays 传 nil：这些用例都在「取日历之前」的 strategy_params 校验处
 	// 被拒，日历装配与否不该影响判定。
-	registerWalkForwardRoutes(router, backtest.NewWalkForwardEngine(nil, zerolog.Nop()), nil, zerolog.Nop())
+	registerWalkForwardRoutes(router, backtest.NewWalkForwardEngine(nil, zerolog.Nop()), nil, nil, zerolog.Nop())
 
 	cases := []struct {
 		name string

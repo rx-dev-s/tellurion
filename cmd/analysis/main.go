@@ -488,7 +488,7 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 		artifactReader = deps.Store
 	}
 	registerAnalysisArtifactRoutes(router, artifactReader, deps.Logger)
-	registerWalkForwardRoutes(router, deps.WFEngine, deps.WFTradingDays, deps.Logger)
+	registerWalkForwardRoutes(router, deps.WFEngine, deps.WFTradingDays, newOOSEvidencePublisher(deps.Logger), deps.Logger)
 	registerBatchRoutes(router, deps.BatchEngine, deps.Logger)
 	registerStrategyRoutes(router)
 	registerDatasourceRoutes(router, deps.Engine)

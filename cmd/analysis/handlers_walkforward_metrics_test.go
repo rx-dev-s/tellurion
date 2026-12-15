@@ -32,7 +32,7 @@ const windowMetricsPath = "/api/walkforward/metrics"
 func windowMetricsRouter() *gin.Engine {
 	wfEng := walkforward.NewWalkForwardEngine(nil, zerolog.Nop())
 	r := gin.New()
-	registerWalkForwardRoutes(r, wfEng, nil, zerolog.Nop())
+	registerWalkForwardRoutes(r, wfEng, nil, nil, zerolog.Nop())
 	return r
 }
 

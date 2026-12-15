@@ -1023,6 +1023,12 @@ paths:
            Digest/折数/签发时间、`oos_valid` / `oos_status`。只有
            `oos_status: locked` 且 `oos_valid: true` 的报告才可以当作样本外证据。
 
+        **证据入账（B3）**：请求带 `evidence` 锚点时，算完报告后把 `kind=oos`
+        结论 POST 到编排 `POST /api/runs/jobs/{id}/oos-evidence`；响应里的
+        `oos_evidence` 块逐次报 `present` / `not_evaluated` / `unavailable`。
+        写入失败**不影响**报告本身的 `200`（见 `OOSEvidenceStatus`）；没有锚点则
+        整块缺席。
+
         已知边界（如实声明）：锁记录住在进程内存，重启即清空，重启后首次运行会
         重新签发；身份键不含 `strategy_params` 与数据版本（前者不改窗边界，后者
         锁本来就不绑）。
@@ -6806,6 +6812,22 @@ components:
           $ref: '#/components/schemas/PurgeEmbargoSpec'
         test_window_lock:
           $ref: '#/components/schemas/TestWindowLock'
+        evidence:
+          type: object
+          description: >-
+            B3 可选证据锚点：给了才把本次样本外结论写进编排证据账本
+            （`POST /api/runs/jobs/{id}/oos-evidence`）。省略 = 纯计算、不产证据。
+            缺 `candidate_run_id` / `candidate_version_hash` 时响应里的
+            `oos_evidence` 报 `not_evaluated` 并点名；core 不猜策略版本。
+          properties:
+            candidate_run_id:
+              type: string
+              description: 本次报告所属的候选 run（账本按 run 存证据）。
+            candidate_version_hash:
+              type: string
+              description: >-
+                报告对应策略的用户可见版本身份（闸门据此与登记身份比对）；
+                core 不提供默认值。
 
     PurgeEmbargoSpec:
       type: object
@@ -7040,6 +7062,42 @@ components:
           type: boolean
         leakage_control:
           $ref: '#/components/schemas/LeakageControl'
+        oos_evidence:
+          $ref: '#/components/schemas/OOSEvidenceStatus'
+
+    OOSEvidenceStatus:
+      type: object
+      description: |
+        B3：本次「把样本外结论写进证据账本」的结论（不是账本里的读取三态）。
+
+        - `present` —— 已写入账本（编排 `201` 新建 / `200` 幂等）；
+        - `not_evaluated` —— 判不了：没有锚点或不满足账本入账条件（缺版本 / 零折 /
+          缺隔离带），`reason` 点名缺什么；**报告本身仍然有效**；
+        - `unavailable` —— 构造得出但这次写不进去（未接线 / 网络 / 非 2xx），
+          `reason` 写明原因。
+
+        写入失败**不会**把报告改成 `500`：证据写入的成败只表达在这个块里。没有
+        `evidence` 锚点时整块缺席（不是 present、也不是 unavailable）。
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [present, not_evaluated, unavailable]
+        run_id:
+          type: string
+          description: 候选 run（请求锚点原样回显）。
+        report_ref:
+          type: string
+          description: >-
+            core 侧报告身份坐标（`core://walkforward/<run_id>`）。core 不持久化
+            WFA 报告（SVC-CORE-RUN-RETIRE），内容由 `report_hash` 钉住；持有响应
+            的一方删掉 `oos_evidence` 后重编码即可复算该摘要。
+        report_hash:
+          type: string
+          description: 报告 + leakage_control（去掉 oos_evidence）规范 JSON 的 sha256。
+        reason:
+          type: string
+          description: not_evaluated / unavailable 的说明。
 
     LeakageControl:
       type: object
