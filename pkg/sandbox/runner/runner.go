@@ -62,6 +62,13 @@
 //	❌  Filesystem chroot / bind-mount isolation (would need CAP_SYS_ADMIN)
 //	❌  Syscall filtering (would need seccomp-bpf / eBPF)
 //
+// The machine-readable capability declaration is NOT duplicated here: its
+// single source of truth is tellurion-kit's
+// sandbox/runner.SandboxCapabilities() (E-V39-3 / I-V39.P4), which this
+// package's runtime has to stay consistent with. A second table in core
+// would be a second truth; the read/write/process limits below are pinned
+// by tests instead.
+//
 // The ❌ items are out of scope for Sprint 6 P1-11 — the regex
 // staticcheck gate (P0-4) is the cheap first filter that catches the
 // plain-literal forms of those patterns. It is a regex over source
