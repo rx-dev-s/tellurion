@@ -81,6 +81,66 @@ func (a analysisResultFace) SaveBacktestResult(ctx context.Context, runID, resul
 	return err
 }
 
+// syncIdempotencyStore 把 *storage.PostgresStore 适配成 handler 侧的同步腿幂等端口
+// （CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST）。接口与记录类型在 backtest_idempotency.go，
+// 这里只做形状转换 —— 存储层不认识 handler 的 DTO，反之亦然。
+type syncIdempotencyStore struct {
+	store *storage.PostgresStore
+}
+
+func newSyncIdempotencyStore(store *storage.PostgresStore) *syncIdempotencyStore {
+	return &syncIdempotencyStore{store: store}
+}
+
+func (a *syncIdempotencyStore) GetSyncIdempotencyKey(ctx context.Context, key string) (*syncIdempotencyRecord, error) {
+	rec, err := a.store.GetIdempotencyKey(ctx, key)
+	if err != nil || rec == nil {
+		return nil, err
+	}
+	return &syncIdempotencyRecord{
+		Key:         rec.Key,
+		RunID:       rec.RunID,
+		Fingerprint: rec.CaliberFingerprint,
+		Response:    rec.Response,
+	}, nil
+}
+
+func (a *syncIdempotencyStore) SaveSyncResultWithIdempotencyKey(
+	ctx context.Context,
+	runID, resultStatus string,
+	result []byte,
+	lockedParamsVerification string,
+	gateOrder persistence.GateOrderIdentity,
+	key, mode, fingerprint string,
+) (*syncIdempotencyRecord, bool, error) {
+	rec := &storage.BacktestResultRecord{
+		RunID:                    runID,
+		ResultStatus:             resultStatus,
+		LockedParamsVerification: lockedParamsVerification,
+		GateOrderVersion:         gateOrder.Version,
+		GateOrderHash:            gateOrder.Hash,
+	}
+	if len(result) > 0 {
+		rec.Result = json.RawMessage(result)
+	}
+	saved, won, err := a.store.SaveBacktestResultOnce(ctx, rec, &storage.IdempotencyKeyRecord{
+		Key:                key,
+		Mode:               mode,
+		CaliberFingerprint: fingerprint,
+		RunID:              runID,
+		Response:           json.RawMessage(result),
+	})
+	if err != nil || saved == nil {
+		return nil, false, err
+	}
+	return &syncIdempotencyRecord{
+		Key:         saved.Key,
+		RunID:       saved.RunID,
+		Fingerprint: saved.CaliberFingerprint,
+		Response:    saved.Response,
+	}, won, nil
+}
+
 // orchestrationJobStore 把「结果面 + 任务面」拼成 JobService 需要的 JobStore。
 type orchestrationJobStore struct {
 	results backtestResultReader

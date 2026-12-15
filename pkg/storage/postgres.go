@@ -775,6 +775,11 @@ func allMigrationStatements() []string {
 	// 的 created_at 索引 —— 365 天保留期按 created_at 定位到期产物，并在同一事务里
 	// 先删到期产物再复核引用（打破「产物自身指向 run」的引用死锁）。
 	migrations = append(migrations, AnalysisArtifactsRetentionIndexDDL...)
+	// Migration 089（CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST）：同步腿幂等键落库。
+	// 键 → 口径指纹 + run_id + 响应；写键与写 run.backtest_results 同一事务
+	// （SaveBacktestResultOnce），重启后同键同口径返回原 run，并发首写由主键收敛。
+	// 见 pkg/storage/idempotency_keys.go 与 docs/SPEC.md「幂等入口」。
+	migrations = append(migrations, IdempotencyKeysSchemaDDL...)
 	return migrations
 }
 

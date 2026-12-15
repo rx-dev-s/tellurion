@@ -36,6 +36,7 @@ import (
 
 	"tellurion/internal/orchestrationworker"
 	"tellurion/pkg/backtest"
+	"tellurion/pkg/persistence"
 )
 
 // idemCountingRunner 每次执行返回**一个新的 run_id**。
@@ -411,4 +412,186 @@ func TestIdempotency_AsyncWithoutKeySubmitsEachTime(t *testing.T) {
 	assert.NotEqual(t, keys[0], keys[1], "不带键时不得复用编排键")
 	assert.False(t, strings.HasPrefix(keys[0], orchIdempotencyPrefix),
 		"没带客户端的键时不加命名空间前缀（保持存量形状）")
+}
+
+// ---------------------------------------------------------------------------
+// CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST：库表幂等（装配 syncIdempotencyPersister）
+//
+// 这几条用内存替身模拟 `quant.idempotency_keys` 的语义（同键唯一、重放回原 run），
+// 因而不需要真库；真库的事务 / 并发语义见 pkg/storage/idempotency_keys_test.go。
+// ---------------------------------------------------------------------------
+
+// fakeSyncIdemStore 是 syncIdempotencyPersister 的内存替身。
+type fakeSyncIdemStore struct {
+	mu     sync.Mutex
+	rows   map[string]*syncIdempotencyRecord
+	saves  int
+	failOn string // 非空 = 下一次 Save 返回错误（模拟落库失败）
+	// loseNextSave 非 nil = 下一次 Save 报告「键已存在」，返回该赢家记录。
+	loseNextSave *syncIdempotencyRecord
+}
+
+func newFakeSyncIdemStore() *fakeSyncIdemStore {
+	return &fakeSyncIdemStore{rows: map[string]*syncIdempotencyRecord{}}
+}
+
+func (f *fakeSyncIdemStore) GetSyncIdempotencyKey(_ context.Context, key string) (*syncIdempotencyRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rec, ok := f.rows[key]
+	if !ok {
+		return nil, nil
+	}
+	clone := *rec
+	return &clone, nil
+}
+
+func (f *fakeSyncIdemStore) SaveSyncResultWithIdempotencyKey(
+	_ context.Context,
+	runID, _ string,
+	result []byte,
+	_ string,
+	_ persistence.GateOrderIdentity,
+	key, _ string,
+	fingerprint string,
+) (*syncIdempotencyRecord, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.saves++
+	if f.failOn != "" {
+		failOn := f.failOn
+		f.failOn = ""
+		return nil, false, fmt.Errorf("fake persist failure for %s", failOn)
+	}
+	if f.loseNextSave != nil {
+		lost := f.loseNextSave
+		f.loseNextSave = nil
+		return lost, false, nil
+	}
+	if existing, ok := f.rows[key]; ok {
+		clone := *existing
+		return &clone, false, nil
+	}
+	rec := &syncIdempotencyRecord{
+		Key:         key,
+		RunID:       runID,
+		Fingerprint: fingerprint,
+		Response:    append([]byte(nil), result...),
+	}
+	f.rows[key] = rec
+	clone := *rec
+	return &clone, true, nil
+}
+
+// newIdemSyncRouterWithPersistence 用**共享的** runner 与持久化替身装配路由：
+// 新建第二个路由（同 runner / 同替身）就是「进程重启」的等价场景 —— 内存表是新的，
+// 库表还在。
+func newIdemSyncRouterWithPersistence(t *testing.T, persist *fakeSyncIdemStore, runner *idemCountingRunner) (*gin.Engine, *memJobStore) {
+	t.Helper()
+	eng := newReadPathEngine(t)
+	store := newMemJobStore()
+	reg := contracts.NewEngineRegistry()
+	reg.Register(contracts.DefaultKernel, eng)
+	reg.Register("idem", runner)
+	jobSvc := backtest.NewJobService(store, zerolog.Nop(),
+		backtest.WithResultFace(memResultFace{store: store}))
+	r := gin.New()
+	registerBacktestRoutes(r, eng, reg, jobSvc, nil, nil, nil, zerolog.Nop(), nil, persist)
+	return r, store
+}
+
+// syncCaliberFingerprint 复算同步腿口径指纹（与服务端同一条 caliberOf/fingerprintOf 路径），
+// 用来构造「同口径、不同 run」的并发落败场景。
+func syncCaliberFingerprint(t *testing.T, body string) string {
+	t.Helper()
+	var env backtestRequestEnvelope
+	require.NoError(t, json.Unmarshal([]byte(body), &env))
+	caliber, err := caliberOf(backtestModeSync, env.BacktestRequest, env.LockedParams)
+	require.NoError(t, err)
+	// 与 handler 一致：run 身份四键为空（本请求未绑定身份）。
+	caliber["definition_hash"] = ""
+	caliber["protocol_hash"] = ""
+	caliber["universe_ref"] = ""
+	caliber["label_ref"] = ""
+	return fingerprintOf(caliber)
+}
+
+// 重启命中：第一个进程写入键后，新进程（新内存表、同库）同键同口径直接回放原 run，
+// 不再执行、不再落库，且响应逐字节相同。
+func TestIdempotency_PersistedReplaySurvivesRestart(t *testing.T) {
+	persist := newFakeSyncIdemStore()
+	runner := &idemCountingRunner{}
+
+	first, _ := newIdemSyncRouterWithPersistence(t, persist, runner)
+	firstResp := postBacktestWithKey(t, first, idemSyncBody, "sync-key-restart")
+	require.Equal(t, http.StatusOK, firstResp.Code, firstResp.Body.String())
+	require.Equal(t, 1, runner.callCount())
+	require.Equal(t, 1, persist.saves, "首次必须写一次库表键")
+	firstRun := decodeResponse(t, firstResp.Body.Bytes())
+	require.Equal(t, "bt-idem-1", firstRun.ID)
+
+	// 重启：新路由、新内存表，持久化替身与 runner 不变。
+	second, secondStore := newIdemSyncRouterWithPersistence(t, persist, runner)
+	secondResp := postBacktestWithKey(t, second, idemSyncBody, "sync-key-restart")
+	require.Equal(t, http.StatusOK, secondResp.Code, secondResp.Body.String())
+	assert.Equal(t, "true", secondResp.Header().Get(idempotencyReplayHeader),
+		"重启命中也必须可识别为重放")
+	assert.Equal(t, firstResp.Body.String(), secondResp.Body.String(),
+		"重放必须返回库表里存的原字节响应")
+	assert.Equal(t, 1, runner.callCount(), "重启命中不得再执行一次")
+	assert.Equal(t, 1, persist.saves, "重启命中不得再写库表")
+	assert.Equal(t, 0, secondStore.count(), "重启命中不得在新进程里再落一次库")
+}
+
+// 重启 + 改口径：库里已有同键但指纹不同 ⇒ 409，且不执行。
+func TestIdempotency_PersistedDifferentCaliberConflicts(t *testing.T) {
+	persist := newFakeSyncIdemStore()
+	persist.rows["sync-key-persist-conflict"] = &syncIdempotencyRecord{
+		Key:         "sync-key-persist-conflict",
+		RunID:       "bt-from-another-caliber",
+		Fingerprint: strings.Repeat("b", 64),
+		Response:    []byte(`{"id":"bt-from-another-caliber","status":"completed"}`),
+	}
+	runner := &idemCountingRunner{}
+	r, _ := newIdemSyncRouterWithPersistence(t, persist, runner)
+
+	w := postBacktestWithKey(t, r, idemSyncBody, "sync-key-persist-conflict")
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Equal(t, idempotencyConflictCode, lockCodeOf(t, w.Body.Bytes()))
+	assert.Equal(t, 0, runner.callCount(), "口径冲突不得执行")
+}
+
+// 并发首写落败：库表回报「键已存在」，handler 必须回放赢家的结论，不写第二行。
+func TestIdempotency_PersistedLoserReplaysWinner(t *testing.T) {
+	persist := newFakeSyncIdemStore()
+	winnerBody := []byte(`{"id":"bt-winner","status":"completed","strategy":"idem"}`)
+	persist.loseNextSave = &syncIdempotencyRecord{
+		Key:         "sync-key-loser",
+		RunID:       "bt-winner",
+		Fingerprint: "", // 在 Save 里由 fake 收到的 fingerprint 决定胜负比对，见下
+		Response:    winnerBody,
+	}
+	runner := &idemCountingRunner{}
+	r, store := newIdemSyncRouterWithPersistence(t, persist, runner)
+
+	// 让 fake 用本次请求的指纹构造赢家记录（口径相同、run 不同 = 并发首写落败）。
+	persist.loseNextSave.Fingerprint = syncCaliberFingerprint(t, idemSyncBody)
+
+	w := postBacktestWithKey(t, r, idemSyncBody, "sync-key-loser")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "true", w.Header().Get(idempotencyReplayHeader))
+	assert.JSONEq(t, string(winnerBody), w.Body.String(), "落败方必须回放赢家的原字节结论")
+	assert.Equal(t, 0, store.count(), "落败方不得再落一条结果行（不双开）")
+}
+
+// 落库失败：带键请求不得回 200 冒充「已幂等」，必须 500 并保留键可重试。
+func TestIdempotency_PersistFailureIsNotSuccess(t *testing.T) {
+	persist := newFakeSyncIdemStore()
+	persist.failOn = "sync-key-fail"
+	runner := &idemCountingRunner{}
+	r, _ := newIdemSyncRouterWithPersistence(t, persist, runner)
+
+	w := postBacktestWithKey(t, r, idemSyncBody, "sync-key-fail")
+	require.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	assert.NotEqual(t, "true", w.Header().Get(idempotencyReplayHeader))
 }

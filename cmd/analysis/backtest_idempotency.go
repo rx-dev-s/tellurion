@@ -21,12 +21,12 @@ package main
 //
 // 存储与并发边界（如实写在这里，也已写进 `docs/openapi.yaml` 与 `docs/SPEC.md`）：
 //
-//   - **同步腿**：只有进程内内存表（本文件）。适用边界 = 单实例 core + 24h TTL +
-//     进程存活期内。重启丢记录、多副本各自一份 —— 这两种情况下同键会再跑一次。
-//     同步腿是 legacy 兼容腿（响应带 `Deprecation` 头），没有编排侧的事，因此
-//     **没有**跨进程的唯一键可借。要做到跨重启/多副本，必须落一张
-//     `run.idempotency_keys`（唯一键 = key，值 = caliber 指纹 + run_id + 响应），
-//     并在同一个事务里与建 run 一起提交；触发条件见 SPEC「幂等入口」一节。
+//   - **同步腿**：进程内内存表（本文件）+ **可选的库表**（`quant.idempotency_keys`，
+//     CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST）。装配了库（生产默认）时，内存表只负责
+//     同进程并发的第一道闸，跨重启/多副本的判重由库表承担：先查库命中即回放，
+//     未命中则执行后在**同一事务**里写键与结果行。未装配库（测试 / 最小装配）时
+//     退回纯内存边界（24h TTL + 进程存活期），不新增 503。同步腿是 legacy 兼容腿
+//     （响应带 `Deprecation` 头）。异步腿的跨重启判重仍归编排侧。
 //   - **异步腿**：内存表只承担「同进程内不重复提交 + 逐字段 409」。真正跨重启 /
 //     跨副本的判重由**编排侧**的库表唯一键承担（`run.backtest_jobs.idempotency_key`
 //     唯一索引 + request_hash）：core 把客户端的键命名空间化为
@@ -39,6 +39,7 @@ package main
 //     依赖 `CORE-V2-V40-LOCKED-PARAMS-RECORD`（锁定值随 run 持久化并在执行期复验）。
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -54,7 +55,39 @@ import (
 	"github.com/ruoxizhnya/tellurion-kit/httpserver"
 
 	"tellurion/internal/orchestrationworker"
+	"tellurion/pkg/persistence"
 )
+
+// syncIdempotencyRecord 是同步腿幂等键的落库形态。
+//
+// 刻意不直接用 `storage.IdempotencyKeyRecord`：handler 只需要四个字段，
+// 用例替身不必为了一个接口把整个 storage 包拉进来（也让「重启命中」可以在
+// 无 DB 的用例里被真验）。
+type syncIdempotencyRecord struct {
+	Key         string
+	RunID       string
+	Fingerprint string
+	Response    []byte
+}
+
+// syncIdempotencyPersister 是同步腿幂等键的持久化端口
+// （CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST；生产实现 = *storage.PostgresStore 适配器）。
+//
+// 未装配（nil）时行为退回进程内存表：单实例 + 进程存活期内同一套判据，
+// 重启/多副本的能力边界如实保留，不新增 503。
+type syncIdempotencyPersister interface {
+	GetSyncIdempotencyKey(ctx context.Context, key string) (*syncIdempotencyRecord, error)
+	// SaveSyncResultWithIdempotencyKey 在同一事务里写键与结果行。
+	// 第二个返回值 false = 键已存在（并发首写落败 / 重启后重放），此时返回值是赢家的记录。
+	SaveSyncResultWithIdempotencyKey(
+		ctx context.Context,
+		runID, resultStatus string,
+		result []byte,
+		lockedParamsVerification string,
+		gateOrder persistence.GateOrderIdentity,
+		key, mode, fingerprint string,
+	) (*syncIdempotencyRecord, bool, error)
+}
 
 const (
 	// idempotencyKeyHeader 是调用方声明幂等的入口。选头而不是 body 字段：
