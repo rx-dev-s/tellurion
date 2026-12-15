@@ -40,6 +40,24 @@ verified-by: 2026-12-15 `CORE-V2-P1A-DATA-VERSION-READSTATUS` 收口（ADR-043 D
   CI 只 checkout 本仓，已在测试注释显式标「未验证」。
 - **重开条件**（任一成立则另立施工单）：① 上述任一门禁接进生产调用点，并配「负例必须红」的用例；
   ② agent CI 起 core 或落 core 快照对拍，表达式对拍从「未验证」变成可执行判据。
+- **处理结果（2026-12-15，逐条判定「已接 / 不可判」）**：
+  - **broker `GateForTCA` —— 已接线 ✅**：新增 `POST /api/broker/reconcile`（生产调用点），
+    两侧快照先 `Reconcile` 再出口闸，或直接交外部 `discrepancies`；未分类 → 400、未处置 critical/warning
+    → `publishable=false`。判据 `TestReconcileEndpoint_*`，破坏验证（独立 worktree：摘掉闸调用 ⇒ critical/未分类两腿变红）。
+    commit `f14b8fd`，`rx-dev-s/tellurion-broker#3`。消费方（core 账本 / analytics 报告链）仍按 `publishable` 阻断，不在本仓。
+  - **data `EvaluateQuality` —— not_evaluated ⏸（接不上，非忘记接）**：七项里 3 项（复权账本 / 跨源裁决留痕 /
+    universe 覆盖率）在两条生产写路径（`POST /ingest/points`、sync `ETLPipeline.Process`）都无实测输入；
+    零值兜底会造假（`Coverage=0` 整批拒、其余三项假通过）。反证 `TestQualityGate_NotEvaluatedCannotPass`。
+    commit `9419f5c`，`rx-dev-s/tellurion-data#3`。
+  - **data `AuditConsistency` —— not_evaluated ⏸（接不上）**：需同时取同键湖侧行（`lake.ReadHeap`）与宽表侧行
+    （`store`）；本仓无一处把两个物化态组装成抽检输入，也无巡检/发布端点触发。反证
+    `TestConsistencyAudit_OneSidedInputIsNotAPass`。同上 commit/PR。
+  - **strategy `EvaluateV2Gate` —— not_evaluated ⏸（接不上）**：两条可达路径都返回 `undecidable`，接进
+    `Service.Promote` 会让**每次 V1 晋升**撞「不可判⇒保持原级」而锁死 V1；且 V2 晋升路径不存在
+    （`V2ParameterPackRef` 无生产者，`I-V42.P1~P3` 未落地）。反证 `TestV2GateUndecidable`（undecidable/rejected
+    的 `Promote()` 恒 false）。commit `719eeef`，`rx-dev-s/tellurion-strategy#2`。
+  - **agent 表达式对拍 —— 跳过（未改）**：`tellurion-agent` 仓不在本任务工作区（无法 checkout），按「agent 仓忙/不可达先跳过」的约束未跨仓硬改；重开条件②仍待 agent CI 起 core 或落 core 快照。
+  三条 not_evaluated 的「破坏验证」均为「摘掉输入源即红」的守卫测试（上列反证用例本机真跑 PASS、独立 worktree 变异后真红）。
 
 ### CORE-AI-GEN-WASM-CARRIER · AI 生成源码的载体口径收敛（C1–C6 已落地；⑤ 压测票池受数据面限制）[P2] ⏸ 2026-12-15 复核
 
