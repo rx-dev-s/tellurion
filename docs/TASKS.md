@@ -70,8 +70,8 @@ verified-by: 2026-12-15 `CORE-V2-GATES-UNWIRED` 的「agent 表达式对拍未�
     **验证**：core 生成器对真 handler 实跑且连跑两次逐字节一致；`tools/core_snapshot -core <core> -check` 对真 core
     通过；把 core 表达式 handler 挂真 HTTP 端口后 agent 四条腿全 PASS（快照判定与活 core 一致）；破坏验证三条真做
     真还原（新增候选未刷快照 ⇒ 行为腿红 / 候选写 `cs_bogus` ⇒ 名单腿红 / core 注册表注入一个算子 ⇒
-    `tools/core_snapshot -check` 非零退出并打印重生成命令）。commit core `85a13a2` + agent `7d82871`，
-    `rx-dev-s/tellurion#12` + `rx-dev-s/tellurion-agent#11`。
+    `tools/core_snapshot -check` 非零退出并打印重生成命令）。commit core `85a13a2` + 收尾 `2a9d777`（生成器去掉易变字段、撤 pin 用例，`#13`）+ agent `7d82871`，
+    PR `rx-dev-s/tellurion#12` / `#13` + `rx-dev-s/tellurion-agent#11`。
     **残留边界**：快照是取证件，不是活体探针——core 侧改注册表 / 闸门判定由 CI 新鲜度腿强制暴露，但**部署中的**
     服务与 core main 的差异仍只能靠活栈腿（本机无栈，未跑）。另：agent 仓 `pkg/ai/yaml/generator_gate_test.go`
     的模板对拍仍为 env-gated（本单只覆盖台账点名的 gene_pool），未纳入本次收口。
