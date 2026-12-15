@@ -780,6 +780,10 @@ func allMigrationStatements() []string {
 	// （SaveBacktestResultOnce），重启后同键同口径返回原 run，并发首写由主键收敛。
 	// 见 pkg/storage/idempotency_keys.go 与 docs/SPEC.md「幂等入口」。
 	migrations = append(migrations, IdempotencyKeysSchemaDDL...)
+	// Migration 090（CORE-V2-W5-V42-RISK-PARAMS-EDITABLE / ADR-055）：两个手工单风险
+	// 参数的唯一库真相与只增审计（quant.risk_param_changes）。每个键的最新一行 =
+	// 当前运行时覆盖；yaml/env 降为种子默认值。见 pkg/storage/risk_params.go。
+	migrations = append(migrations, ManualOrderRiskParamsSchemaDDL...)
 	return migrations
 }
 

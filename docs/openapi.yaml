@@ -3074,6 +3074,111 @@ paths:
                   error:
                     type: string
 
+  /api/risk/manual-order-params:
+    get:
+      tags: [Risk]
+      summary: Read the two editable manual-order risk parameters
+      description: |
+        ADR-055（B 路线）：`risk.turnover.daily_fraction` 与
+        `risk.liquidity.participation_cap` 的生效值、来源、运行时覆盖与最近审计。
+
+        优先级（`effective_source`）：`governance`（仅 participation_cap）>
+        `runtime_override`（`quant.risk_param_changes` 最新一行）> `config_seed`
+        （yaml/env）> `not_registered`（缺键 ⇒ `effective_value=null`，不是 0）。
+
+        `applicable=false` 表示该门在本部署未接线（缺账本/日历/账户/ADT 取数口）——
+        此时写面返回 `409 gate_not_applicable`，不保存永不生效的值。
+
+        已认证即可读；写面（PUT）要求 admin。
+      operationId: getManualOrderRiskParams
+      responses:
+        '200':
+          description: Per-parameter effective value, source, override, seed and audit history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualOrderRiskParamsSnapshot'
+        '503':
+          description: Storage not wired or unreadable — never rendered as "seed value is effective".
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags: [Risk]
+      summary: Write manual-order risk parameters (admin only)
+      description: |
+        ADR-055：写入 `quant.risk_param_changes`（只增，一行 = 一次变更 + 审计），
+        成功后热换出到闸门链。
+
+        生效时机：`participation_cap` 即时；`daily_fraction` 当日换手账未开账则立即，
+        已开账则自下一交易日起生效（当日账冻结权益与口径）。
+
+        可选 `expected_value`：与库内最新值不一致 ⇒ `409 stale_value`（不覆盖别人的写入），
+        响应 `current` 带当前读面。`source` 只接受 `api` / `rollback`（回滚 = 用旧值再写一行）。
+      operationId: putManualOrderRiskParams
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [changes]
+              properties:
+                reason:
+                  type: string
+                  description: 变更理由（写进审计行，可选）。
+                source:
+                  type: string
+                  enum: [api, rollback]
+                  default: api
+                changes:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [key, value]
+                    properties:
+                      key:
+                        type: string
+                        enum:
+                          - risk.turnover.daily_fraction
+                          - risk.liquidity.participation_cap
+                      value:
+                        type: number
+                        description: 必须落在 (0,1]。
+                      expected_value:
+                        type: number
+                        nullable: true
+                        description: 乐观并发：与库内最新值不一致 ⇒ 409 stale_value。
+      responses:
+        '200':
+          description: Updated snapshot (same shape as GET)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualOrderRiskParamsSnapshot'
+        '400':
+          description: '`invalid_params` / `invalid_value` / `unknown_param`（不落库）'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Not an admin token
+        '409':
+          description: '`gate_not_applicable`（门未接线）或 `stale_value`（期望值过期）'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Storage / gate chain not wired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /api/risk/overnight_degrade:
     post:
       tags: [Risk]
@@ -7675,6 +7780,94 @@ components:
         timestamp:
           type: string
           format: date-time
+
+    ManualOrderRiskParamsSnapshot:
+      type: object
+      description: |
+        ADR-055：两个手工单风险参数的读面。`params` 与 `history` 同源（同一张只增表），
+        值缺失一律 `null`（= 未登记），不渲染成 0 或默认值。
+      required: [params, history]
+      properties:
+        params:
+          type: array
+          items:
+            type: object
+            required:
+              - key
+              - effective_source
+              - applicable
+              - range
+              - effective_hint
+            properties:
+              key:
+                type: string
+                enum:
+                  - risk.turnover.daily_fraction
+                  - risk.liquidity.participation_cap
+              effective_value:
+                type: number
+                nullable: true
+              effective_source:
+                type: string
+                enum: [governance, runtime_override, config_seed, not_registered]
+              stored_value:
+                type: number
+                nullable: true
+                description: 运行时覆盖（可能因治理面优先而不生效）。
+              governance_value:
+                type: number
+                nullable: true
+                description: 治理面 `parameter_bounds.participation_cap` 登记值；仅参与率有。
+              seed_value:
+                type: number
+                nullable: true
+                description: yaml/env 种子默认值。
+              applicable:
+                type: boolean
+                description: 该门是否在本部署接线；false 时写面返回 409。
+              applicable_reason:
+                type: string
+              range:
+                type: object
+                required: [min_exclusive, max_inclusive]
+                properties:
+                  min_exclusive:
+                    type: number
+                    example: 0
+                  max_inclusive:
+                    type: number
+                    example: 1
+              effective_hint:
+                type: string
+                description: 生效时机（参与率即时；换手比例当日未开账立即、已开账次日起）。
+        history:
+          type: array
+          items:
+            type: object
+            required: [id, key, new_value, source, actor, created_at]
+            properties:
+              id:
+                type: integer
+                format: int64
+              key:
+                type: string
+              old_value:
+                type: number
+                nullable: true
+              new_value:
+                type: number
+              source:
+                type: string
+                enum: [api, rollback]
+              actor:
+                type: string
+              reason:
+                type: string
+              request_id:
+                type: string
+              created_at:
+                type: string
+                format: date-time
 
     CreateOrderRequest:
       type: object

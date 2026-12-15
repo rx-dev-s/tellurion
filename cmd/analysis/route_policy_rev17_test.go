@@ -263,8 +263,10 @@ func TestRoutePolicy_ReadRoutesAreRegisteredSeparately(t *testing.T) {
 		"GET /api/runs/:id/portfolio-snapshot",
 		"GET /api/runs/:id/factor-exposures",
 		"GET /api/fundamental/:symbol",
+		// ADR-055：两个手工单风险参数的读面（写面在 Admin 档）。
+		"GET /api/risk/manual-order-params",
 	}, analysisRoutePolicy.ReadOnlyGET,
-		"回测报告读面 + QT-72 X0 读面 + QT-78 R2 分析产物读面 + 2026-11-12 基本面读面：必须登记在只读 GET 档")
+		"回测报告读面 + QT-72 X0 读面 + QT-78 R2 分析产物读面 + 2026-11-12 基本面读面 + ADR-055 风险参数读面：必须登记在只读 GET 档")
 }
 
 // TestRoutePolicy_ViewerIsForbidden：行为腿——viewer 打 trader/admin 端点必须 403。

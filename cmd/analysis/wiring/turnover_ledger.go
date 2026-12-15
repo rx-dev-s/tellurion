@@ -40,14 +40,32 @@ func NewTurnoverLedger(source *turnover.Source) (risk.TurnoverLedger, error) {
 // 失败一律原样上抛：`turnover.ErrDayNotOpened` / `ErrTradeDateNotOnCalendar` /
 // `ErrCalendarNotConfigured` 的文案本身就区分了「没记」与「没这一天」，闸门据此
 // 点名拒绝；这里把它们折成同一种错误就等于抹掉了区分。
+//
+// 唯一一处加工：`ErrDayAlreadyOpened` 是「当日账已按另一份权益/口径冻结」。
+// 运行期改日度比例（ADR-055）后，第一次取账必然撞上它 —— 这不该是拒单理由。
+// 这里把**冻结值**用 `risk.TurnoverDayFrozenError` 带回，闸门据此当日沿用冻结
+// 口径（新口径自下一交易日起生效）；权益不一致仍由闸门按既有语义拒绝。
 func (a TurnoverLedgerAdapter) EnsureDay(ctx context.Context, req risk.TurnoverDayRequest) (risk.TurnoverDayReading, error) {
+	key := turnover.DayKey{AccountID: req.AccountID, TradeDate: req.TradeDate}
 	state, err := a.source.EnsureOpen(ctx, turnover.OpenRequest{
-		Day:           turnover.DayKey{AccountID: req.AccountID, TradeDate: req.TradeDate},
+		Day:           key,
 		Equity:        req.Equity,
 		DailyFraction: req.DailyFraction,
 		OpenedBy:      turnoverOpenedBy,
 	})
 	if err != nil {
+		if errors.Is(err, turnover.ErrDayAlreadyOpened) {
+			if frozen, loadErr := a.source.Load(ctx, key); loadErr == nil {
+				return risk.TurnoverDayReading{}, &risk.TurnoverDayFrozenError{
+					Reading: risk.TurnoverDayReading{
+						Day:           frozen.Day.TradeDate,
+						Equity:        frozen.Equity,
+						DailyFraction: frozen.DailyFraction,
+						Used:          frozen.Used,
+					},
+				}
+			}
+		}
 		return risk.TurnoverDayReading{}, err
 	}
 	return risk.TurnoverDayReading{

@@ -260,8 +260,25 @@ verified-by: 2026-12-16 `CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST` 实现（core 代
 > ⑥ **未完成（指向后续单，不伪装完成）**：熔断阈值触发、冷静期**触发侧**与换手账的外部成交
 > 仍缺成交回报流 —— 归 `CORE-V2-W5-LIVE-FILL-FEED`；换手账的「当日已用」只累计本服务确认的成交，
 > 外部成交不入账，因此默认配置下换手 pass 仍只说明「本服务记的成交没超限」。
-> **UI 后续项**：两个参数的前端配置面（编辑 + 生效提示 + 范围校验）归 `tellurion-ui` 独立后续单，
-> 本仓不含；在 UI 落地前，运维改 `config/analysis-service.yaml` 或同名 env 后重启即可生效。
+> **UI 后续项**：两个参数的前端配置面（编辑 + 生效提示 + 范围校验）归 `tellurion-ui` 独立后续单
+> `UI-V2-W5-V42-RISK-PARAMS-ENTRY`；core 侧读写面与热生效见下方
+> `CORE-V2-W5-V42-RISK-PARAMS-EDITABLE`（ADR-055，2026-12-16），本条不再以「改 yaml + 重启」为唯一路径。
+
+### CORE-V2-W5-V42-RISK-PARAMS-EDITABLE · 两个手工单风险参数的可编辑配置面（库真相 + 读写 API + 热生效 + 审计）[P1] ⏳
+
+> 档 5（v2 门禁）· 上游裁决：[ADR-055](design/adr-055-manual-order-risk-params.md)（B 路线六条裁决）与 ui 阻塞单 `UI-V2-W5-V42-RISK-PARAMS-ENTRY`（`tellurion-ui` PR #4）。本条只做 core；ui 条依赖本条端点收录进 `openapi.yaml` 后才能施工。
+
+- **① 目标**：`risk.turnover.daily_fraction` 与 `risk.liquidity.participation_cap` 有**唯一库真相**（`quant.risk_param_changes`，只增）与受控读写面（GET/PUT），改动经审批角色写入、留审计、按 ADR-055 的时机生效，yaml/env 降为种子默认值。
+- **② 上下文**：现状见 `cmd/analysis/manual_order_params.go`（装配期解析、非法值 `Fatal`）与 `cmd/analysis/main.go`（`resolveManualOrderRiskParams` → `chainCfg.TurnoverDailyFraction` / `manualBounds.ParticipationCap`）。冻结契约：`pkg/risk.OrderChain`（`bounds` / `budget`，`NewOrderChain` 的适用集）、`pkg/risk/StandardRiskEngine.policy` 的 `atomic.Pointer` 换出范式、`pkg/storage/turnover_ledger.go` 的「当日账冻结 equity + daily_fraction」、`cmd/analysis/route_policy.go` 的 `Admin` / `ReadOnlyGET` 档。默认值与依据见 ADR-046 补篇 §12.6。
+- **③ 要求**：
+  1. `pkg/storage`：`ManualOrderRiskParamsSchemaDDL`（ADR-055 §3 的 `quant.risk_param_changes` + 索引 + 只增触发器）追加为 `allMigrationStatements()` 末尾（Migration 090）；`LatestRiskParamChange` / `ListRiskParamChanges` / `ApplyRiskParamChanges`（事务内 `pg_advisory_xact_lock(7215003)` + 算 `old_value` + 插入）。
+  2. `pkg/risk`：`ManualOrderRiskParams{DailyFraction, ParticipationCap}` + `Validate`（(0,1] 有限值）；`OrderChain` 增 `runtimeParams atomic.Pointer`、`ManualOrderRiskParams()`、`ApplyManualOrderRiskParams()`、`GateWired(Gate)`；流动性门读当前参与率；换手门「当日未开账用新比例、已开账沿用冻结比例」。
+  3. `cmd/analysis`：`GET/PUT /api/risk/manual-order-params`（GET 已认证、PUT admin 双闸）；响应含逐参数 `effective_value/effective_source/stored_value/governance_value/seed_value/applicable/effective_hint` 与最近审计；启动装载库覆盖（读失败拒绝启动），并逐项点名 `effective_source`。
+  4. 文档：`docs/openapi.yaml` 收录两端点与形状；`docs/SPEC.md` 补一节；`docs/ARCHITECTURE.md` §3 登记新表。
+- **④ 约束与非目标**：不改治理面 `parameter_bounds` 语义（治理优先保留）；不提供删除/清除覆盖接口；不写 env / 不改 yaml；不改 `CheckOrder` 职责；不把运行期写面接到「让未接线的门变适用」；回测侧记账口径固定为启动值（ADR-055 §5.4）。
+- **⑤ 验收**：ADR-055 §10 的判据全绿（`pkg/risk` 三条、`cmd/analysis` 八条、`pkg/storage` 两条 `-tags=integration`）；破坏验证三改三红（去治理优先 / 去冻结比例分支 / 去 append-only 触发器）；`go build ./...`、`go vet ./...`、`gofmt -l .`、`go test ./pkg/risk/... ./cmd/analysis/... -count=1` 通过；`openapi.yaml` 可解析且含新路径。
+- **⑥ 边界**：仅 `pkg/risk`、`pkg/storage`、`cmd/analysis` 与上述三份文档；ui 施工在 `tellurion-ui` 的 `UI-V2-W5-V42-RISK-PARAMS-ENTRY`，不在本条。
+- **依赖顺序**：ADR-055 ✅ → 本条（core）→ ui 条（消费端点）。真栈（真 PG + 真 JWT + 真 ADT 取数）未跑时如实标 🔶。
 
 > ✅ 2026-12-16 `CORE-V2-W5-V35-COOLDOWN-PRODUCER` · 已并入 `CORE-V2-W5-LIVE-FILL-FEED`（母单补合并记录；子条从活跃列表移除）；原文与重开条件见 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-V2-W5-V35-COOLDOWN-PRODUCER)。
 

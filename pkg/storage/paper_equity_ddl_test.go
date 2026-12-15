@@ -66,12 +66,14 @@ func TestPaperEquitySchemaDDLShape(t *testing.T) {
 // （quant.run_analysis_artifacts 的 created_at 索引）。
 // 2026-12-16（CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST）：最新迁移换成 Migration 089
 // （quant.idempotency_keys 的 created_at 索引）。
+// 2026-12-16（CORE-V2-W5-V42-RISK-PARAMS-EDITABLE / ADR-055）：最新迁移换成
+// Migration 090（quant.risk_param_changes 的只增触发器）。
 func TestNewestMigrationIsLast(t *testing.T) {
 	t.Parallel()
 
 	stmts := allMigrationStatements()
 	last := stmts[len(stmts)-1]
-	wantNewest := IdempotencyKeysSchemaDDL[len(IdempotencyKeysSchemaDDL)-1]
+	wantNewest := ManualOrderRiskParamsSchemaDDL[len(ManualOrderRiskParamsSchemaDDL)-1]
 	if last != wantNewest {
 		t.Errorf("迁移序列的最后一条不是最新迁移（got %q，want %q）—— 新迁移只能追加在最末尾，"+
 			"插入中部会让存量库账本指纹整体错位（CORE-MIGRATION-REPLAY-GUARD 拒绝启动）", last, wantNewest)
