@@ -20,7 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"tellurion/pkg/risk"
+	"tellurion/pkg/domain"
 )
 
 // CooldownSchemaDDL 是 Migration 080：冷静期状态行 + 只增事件。
@@ -86,13 +86,13 @@ var CooldownSchemaDDL = []string{
 	FOR EACH ROW EXECUTE FUNCTION quant.risk_cooldown_events_reject_mutation()`,
 }
 
-var _ risk.CooldownStore = (*PostgresStore)(nil)
+var _ domain.CooldownStore = (*PostgresStore)(nil)
 
 // LoadCooldowns 读取某个 scope 下的全部冷却状态。
 //
 // 空结果 = 该 scope 从未触发过冷却（不是错误）；只有查询失败才返回 error，
 // 调用方不得把 error 当成「没有冷却」（`Restore` 会把它折成 unknown）。
-func (s *PostgresStore) LoadCooldowns(ctx context.Context, scope string) ([]risk.CooldownRecord, error) {
+func (s *PostgresStore) LoadCooldowns(ctx context.Context, scope string) ([]domain.CooldownRecord, error) {
 	if s == nil || s.pool == nil {
 		return nil, fmt.Errorf("storage: LoadCooldowns: connection pool is not configured")
 	}
@@ -111,10 +111,10 @@ func (s *PostgresStore) LoadCooldowns(ctx context.Context, scope string) ([]risk
 	}
 	defer rows.Close()
 
-	var out []risk.CooldownRecord
+	var out []domain.CooldownRecord
 	for rows.Next() {
 		var (
-			rec      risk.CooldownRecord
+			rec      domain.CooldownRecord
 			fired    *time.Time
 			until    *time.Time
 			released *time.Time
@@ -134,7 +134,7 @@ func (s *PostgresStore) LoadCooldowns(ctx context.Context, scope string) ([]risk
 		if released != nil {
 			rec.LastReleasedAt = *released
 		}
-		rec.LastReleaseKind = risk.CooldownReleaseKind(kind)
+		rec.LastReleaseKind = domain.CooldownReleaseKind(kind)
 		out = append(out, rec)
 	}
 	if err := rows.Err(); err != nil {
@@ -147,7 +147,7 @@ func (s *PostgresStore) LoadCooldowns(ctx context.Context, scope string) ([]risk
 //
 // 与熔断 trip 的差别：冷却在**已冷却**时再次触发是新事实（又亏了一次、窗口续期），
 // 所以不幂等跳过；`until_trading_day` 取旧值与新值的较大者（冷却只能延长）。
-func (s *PostgresStore) RecordCooldownTrigger(ctx context.Context, ev risk.CooldownTriggerEvent) error {
+func (s *PostgresStore) RecordCooldownTrigger(ctx context.Context, ev domain.CooldownTriggerEvent) error {
 	if s == nil || s.pool == nil {
 		return fmt.Errorf("storage: RecordCooldownTrigger: connection pool is not configured")
 	}
@@ -203,7 +203,7 @@ func (s *PostgresStore) RecordCooldownTrigger(ctx context.Context, ev risk.Coold
 //
 // kind 区分 `release`（人工放行，必须带操作人与理由）与 `expired`（窗口自然到期，
 // 由恢复/读面流程写入）。两者都不允许无痕：actor/reason 为空即拒绝。
-func (s *PostgresStore) RecordCooldownRelease(ctx context.Context, ev risk.CooldownReleaseEvent) error {
+func (s *PostgresStore) RecordCooldownRelease(ctx context.Context, ev domain.CooldownReleaseEvent) error {
 	if s == nil || s.pool == nil {
 		return fmt.Errorf("storage: RecordCooldownRelease: connection pool is not configured")
 	}
@@ -214,7 +214,7 @@ func (s *PostgresStore) RecordCooldownRelease(ctx context.Context, ev risk.Coold
 		return fmt.Errorf("storage: RecordCooldownRelease: actor/reason 必填（解除必须留痕：谁/何时/为什么）")
 	}
 	kind := ev.Kind
-	if kind != risk.CooldownReleaseManual && kind != risk.CooldownReleaseExpired {
+	if kind != domain.CooldownReleaseManual && kind != domain.CooldownReleaseExpired {
 		return fmt.Errorf("storage: RecordCooldownRelease: 未知解除类别 %q（只接受 release / expired）", ev.Kind)
 	}
 	at := ev.At

@@ -83,7 +83,7 @@ var orderGates = []Gate{
 // 而不是两张私有表：调用方（HTTP 层、审计、测试）需要同一份真相，各读一张表
 // 迟早分叉。由 `TestGateMustBeRegisteredConstant` 把「登记集合」逐字钉住。
 func RegisteredGates() []Gate {
-	out := make([]Gate, 0, len(gateOrderSteps)+len(orderGates))
+	out := make([]Gate, 0, len(GateOrderSteps())+len(orderGates))
 	for _, step := range GateOrderSteps() {
 		out = append(out, step.Gate)
 	}

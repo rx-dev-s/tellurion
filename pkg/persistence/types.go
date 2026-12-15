@@ -9,13 +9,14 @@
 //
 // 除了行形状，本包还承载**两侧必须同源**的少量身份规则（`GateOrderIdentity`
 // 的可比性判定）：规则复制两份就等于两份真相，而这份规则恰好卡在一个
-// 反向导入会成环的位置上（`pkg/storage` ⇸ `pkg/backtest`）。
+// 反向导入会成环的位置上（`pkg/storage` ⇸ `pkg/backtest`）。身份本体现住
+// `pkg/domain`（2026-12-15 下沉），本包只做转发，不再反向 import `pkg/risk`。
 package persistence
 
 import (
 	"time"
 
-	"tellurion/pkg/risk"
+	"tellurion/pkg/domain"
 )
 
 // RunProvenanceRecord 是 quant.run_provenance 的一行。
@@ -118,20 +119,20 @@ func (g GateOrderIdentity) Empty() bool {
 
 // RequireComparable 判定「按当前实现重算」是否可比。
 //
-// 版本或摘要任何一处与当前实现不一致（含身份缺失）⇒ `risk.ErrGateOrderIncomparable`。
+// 版本或摘要任何一处与当前实现不一致（含身份缺失）⇒ `domain.ErrGateOrderIncomparable`。
 // 拒绝重算，不是「按新顺序再跑一遍」：两份顺序不同的数字不可直接比较，静默重跑
 // 会把不可比洗成可比。
 func (g GateOrderIdentity) RequireComparable() error {
-	return risk.RequireGateOrder(g.Version, g.Hash)
+	return domain.RequireGateOrder(g.Version, g.Hash)
 }
 
 // CurrentGateOrderIdentity 是**本进程当前实现**的闸门顺序身份。
 //
-// 写入一条新结论时，它给出的就是这份结论真实的身份（唯一来源 `pkg/risk`，
+// 写入一条新结论时，它给出的就是这份结论真实的身份（唯一来源 `pkg/domain`，
 // 不手抄字串）。它不是「没想清楚时的默认值」：签名仍然强制每条写入路径
 // 显式传参，这里只是把「当前实现」这件事收敛到一处。
 func CurrentGateOrderIdentity() GateOrderIdentity {
-	return GateOrderIdentity{Version: risk.GateOrderVersion, Hash: risk.GateOrderHash()}
+	return GateOrderIdentity{Version: domain.GateOrderVersion, Hash: domain.GateOrderHash()}
 }
 
 // 结果面上门序身份的可读状态（读面口径）。

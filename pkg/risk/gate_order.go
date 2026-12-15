@@ -30,125 +30,58 @@ package risk
 // 「不可比」——不许静默按新顺序重跑出数（那会让两份不同顺序的数字看起来可比）。
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
+
+	"tellurion/pkg/domain"
 )
 
-// GateClass 是闸门语义类别（否决 / 裁剪）。
-type GateClass string
+// 闸门顺序身份（类型 / 常量 / 渲染 / 摘要 / 校验）住在 `pkg/domain`：
+// 结果面的写入门径（pkg/storage / pkg/persistence）与回测 provenance 必须
+// 用**同一条**可比性规则，而存储层不能反向 import 裁决层（`pkg/risk`）。
+// 这里保留同名别名/薄包装，既有调用点（含测试与 pkg/backtest）零改动。
+
+type (
+	GateClass = domain.GateClass
+	Gate      = domain.Gate
+	GateStep  = domain.GateStep
+)
 
 const (
-	// GateClassVeto 是否决类：命中即拒，不产出权重。
-	GateClassVeto GateClass = "veto"
-	// GateClassClip 是裁剪类：只能收紧，单调只减。
-	GateClassClip GateClass = "clip"
+	// GateClassVeto / GateClassClip 语义见 domain.GateClass。
+	GateClassVeto = domain.GateClassVeto
+	GateClassClip = domain.GateClassClip
+
+	// 六道闸门的标识见 domain.Gate。
+	GateFreshness = domain.GateFreshness
+	GateBreaker   = domain.GateBreaker
+	GateCooldown  = domain.GateCooldown
+	GateTurnover  = domain.GateTurnover
+	GateBounds    = domain.GateBounds
+	GateLiquidity = domain.GateLiquidity
+
+	// GateOrderVersion 是本实现的闸门顺序版本。
+	GateOrderVersion = domain.GateOrderVersion
 )
-
-// Gate 是闸门标识（拒绝时必须点名是哪一道）。
-type Gate string
-
-const (
-	// GateFreshness 是输入新鲜度闸门（预测/行情过期即拒）。
-	GateFreshness Gate = "freshness"
-	// GateBreaker 是熔断接管闸门。
-	GateBreaker Gate = "breaker"
-	// GateCooldown 是冷静期闸门。
-	GateCooldown Gate = "cooldown"
-	// GateTurnover 是日度换手预算闸门。
-	GateTurnover Gate = "turnover"
-	// GateBounds 是参数硬边界闸门（权重上限 / 杠杆上限 / 版本缺失）。
-	GateBounds Gate = "bounds"
-	// GateLiquidity 是流动性闸门（ADT 未知 / 参与率截断到 0）。
-	GateLiquidity Gate = "liquidity"
-)
-
-// GateStep 是闸门在**整链**里的位置（Position 为 0 基全局序号）。
-type GateStep struct {
-	Class    GateClass
-	Gate     Gate
-	Position int
-}
-
-// gateOrderSteps 是**唯一**的顺序定义：别处不许再排一遍。
-//
-// 改它的代价：`GateOrderHash` 变 ⇒ golden 用例红；`GateOrderVersion` 必须同时升，
-// 否则「同版本不同顺序」无法审计。
-var gateOrderSteps = []GateStep{
-	{Class: GateClassVeto, Gate: GateFreshness, Position: 0},
-	{Class: GateClassVeto, Gate: GateBreaker, Position: 1},
-	{Class: GateClassVeto, Gate: GateCooldown, Position: 2},
-	{Class: GateClassClip, Gate: GateTurnover, Position: 3},
-	{Class: GateClassClip, Gate: GateBounds, Position: 4},
-	{Class: GateClassClip, Gate: GateLiquidity, Position: 5},
-}
-
-// GateOrderSteps 返回整链的副本（调用方不得通过它改顺序）。
-func GateOrderSteps() []GateStep {
-	out := make([]GateStep, len(gateOrderSteps))
-	copy(out, gateOrderSteps)
-	return out
-}
-
-// GateStepsInClass 返回某一类闸门，顺序仍是整链的相对顺序。
-func GateStepsInClass(class GateClass) []GateStep {
-	var out []GateStep
-	for _, step := range gateOrderSteps {
-		if step.Class == class {
-			out = append(out, step)
-		}
-	}
-	return out
-}
-
-// GateOrderVersion 是本实现的闸门顺序版本。
-//
-// 什么时候必须升：任何「会让同一份输入走过不同顺序」的改动 —— 调换两道、增删一道、
-// 把某道门在两类之间搬动。升版本之后旧 run 与新 run **不可直接比较**。
-const GateOrderVersion = "gate-order-v1"
-
-// RenderGateOrder 返回顺序的规范化渲染：每行 `<class>/<gate>@<position>`，`\n` 连接，
-// 无空格、无尾随换行。规则写死，改渲染规则等于改 hash 口径，必须升版本。
-func RenderGateOrder() string {
-	var b strings.Builder
-	for i, step := range gateOrderSteps {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		fmt.Fprintf(&b, "%s/%s@%d", step.Class, step.Gate, step.Position)
-	}
-	return b.String()
-}
-
-// GateOrderHash 返回顺序身份的内容摘要：sha256(version + "\n" + render)，hex。
-func GateOrderHash() string {
-	sum := sha256.Sum256([]byte(GateOrderVersion + "\n" + RenderGateOrder()))
-	return hex.EncodeToString(sum[:])
-}
 
 // ErrGateOrderIncomparable 是「顺序版本不可比」的哨兵错误。
-//
-// 为什么不是普通 error：调用方（重算入口 / provenance 校验）必须能判定「这不是
-// 数据坏了，是口径变了」，从而拒绝出数而不是重试。
-var ErrGateOrderIncomparable = errors.New(
-	"risk: 闸门顺序不可比 —— 记录的 gate_order_version 与当前实现不一致，禁止按新顺序重算")
+var ErrGateOrderIncomparable = domain.ErrGateOrderIncomparable
+
+// GateOrderSteps 返回整链的副本（调用方不得通过它改顺序）。
+func GateOrderSteps() []GateStep { return domain.GateOrderSteps() }
+
+// GateStepsInClass 返回某一类闸门，顺序仍是整链的相对顺序。
+func GateStepsInClass(class GateClass) []GateStep { return domain.GateStepsInClass(class) }
+
+// RenderGateOrder 返回顺序的规范化渲染。
+func RenderGateOrder() string { return domain.RenderGateOrder() }
+
+// GateOrderHash 返回顺序身份的内容摘要。
+func GateOrderHash() string { return domain.GateOrderHash() }
 
 // RequireGateOrder 校验记录的顺序身份与当前实现一致；不一致即「不可比」。
 func RequireGateOrder(version, hash string) error {
-	if version == "" || hash == "" {
-		return fmt.Errorf("%w（记录缺少 gate_order_version/gate_order_hash：%q/%q）",
-			ErrGateOrderIncomparable, version, hash)
-	}
-	if version != GateOrderVersion {
-		return fmt.Errorf("%w（记录 %q，当前 %q）", ErrGateOrderIncomparable, version, GateOrderVersion)
-	}
-	if hash != GateOrderHash() {
-		return fmt.Errorf("%w（记录 hash %s，当前 %s —— 版本号没换但顺序被改过）",
-			ErrGateOrderIncomparable, hash, GateOrderHash())
-	}
-	return nil
+	return domain.RequireGateOrder(version, hash)
 }
 
 // ── 适用闸门集：按订单来源显式声明 ──────────────────────────────────
@@ -332,7 +265,7 @@ func (p GatePreset) Validate() error {
 		lastPos = step.Position
 	}
 	lastPos = -1
-	for _, step := range gateOrderSteps {
+	for _, step := range GateOrderSteps() {
 		at, ok := declared[step.Gate]
 		if !ok {
 			if strings.TrimSpace(p.NotEvaluated[step.Gate]) == "" {
@@ -407,7 +340,7 @@ func (p GatePreset) Applies(gate Gate) bool {
 
 // knownGate 报告 gate 是整链里的闸门。
 func knownGate(gate Gate) bool {
-	for _, step := range gateOrderSteps {
+	for _, step := range GateOrderSteps() {
 		if step.Gate == gate {
 			return true
 		}
