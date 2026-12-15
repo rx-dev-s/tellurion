@@ -198,9 +198,14 @@ func resultHasDetail(result json.RawMessage) bool {
 // 仍是「后写覆盖先写」（与既有 ON CONFLICT 语义一致），守卫拦的是「跨版本
 // 覆盖」这一类，不是写写竞争。
 func (s *PostgresStore) requireRecomputable(ctx context.Context, runID string) error {
-	const q = `SELECT gate_order_version, gate_order_hash FROM run.backtest_results WHERE run_id = $1`
+	return requireRecomputableWith(ctx, s.pool, runID)
+}
+
+// requireRecomputableWith 是 requireRecomputable 的可注入连接版本（池或事务）。
+func requireRecomputableWith(ctx context.Context, q rowQuerier, runID string) error {
+	const sql = `SELECT gate_order_version, gate_order_hash FROM run.backtest_results WHERE run_id = $1`
 	var version, hash string
-	err := s.pool.QueryRow(ctx, q, runID).Scan(&version, &hash)
+	err := q.QueryRow(ctx, sql, runID).Scan(&version, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // 首写：没有旧结论可覆盖。
 	}
@@ -220,6 +225,15 @@ func (s *PostgresStore) requireRecomputable(ctx context.Context, runID string) e
 // 保留首次写入时间，`updated_at` 刷新。`completed` / `invalid` 必须带载荷；
 // `failed` 允许载荷为空并携带 error_message。
 func (s *PostgresStore) SaveBacktestResult(ctx context.Context, rec *BacktestResultRecord) (*BacktestResultRecord, error) {
+	return saveBacktestResultWith(ctx, s.pool, rec)
+}
+
+// saveBacktestResultWith 是结果面写入的唯一实现（池 / 事务共用）。
+//
+// 幂等落库（CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST）要求「写键与写结果行同一事务」，
+// 因此把校验、门序守卫与 INSERT 收在这一处；两条写入路径（`SaveBacktestResult`
+// 与 `SaveBacktestResultOnce`）不得各自复制一份 SQL。
+func saveBacktestResultWith(ctx context.Context, q rowQuerier, rec *BacktestResultRecord) (*BacktestResultRecord, error) {
 	if rec == nil {
 		return nil, fmt.Errorf("SaveBacktestResult: nil record")
 	}
@@ -254,11 +268,11 @@ func (s *PostgresStore) SaveBacktestResult(ctx context.Context, rec *BacktestRes
 		return nil, fmt.Errorf("SaveBacktestResult: result is required for result_status %q", rec.ResultStatus)
 	}
 	// 覆盖写 = 重算：旧结论的门序与当前实现不可比时拒绝，不静默出新数。
-	if err := s.requireRecomputable(ctx, rec.RunID); err != nil {
+	if err := requireRecomputableWith(ctx, q, rec.RunID); err != nil {
 		return nil, err
 	}
 
-	const q = `
+	const query = `
 		INSERT INTO run.backtest_results (run_id, result_status, result, error_message, locked_params_verification, gate_order_version, gate_order_hash, finished_at)
 		VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7,now())
 		ON CONFLICT (run_id) DO UPDATE SET
@@ -277,7 +291,7 @@ func (s *PostgresStore) SaveBacktestResult(ctx context.Context, rec *BacktestRes
 		          gate_order_version, gate_order_hash
 	`
 	var out BacktestResultRecord
-	err := s.pool.QueryRow(ctx, q, rec.RunID, rec.ResultStatus, payload, rec.ErrorMessage,
+	err := q.QueryRow(ctx, query, rec.RunID, rec.ResultStatus, payload, rec.ErrorMessage,
 		rec.LockedParamsVerification, gateOrder.Version, gateOrder.Hash, resultHasDetail(rec.Result)).Scan(
 		&out.RunID, &out.ResultStatus, &out.Result, &out.ErrorMessage,
 		&out.CreatedAt, &out.UpdatedAt, &out.FinishedAt, &out.DetailPurgedAt,

@@ -209,10 +209,17 @@ func newBacktestMonitorHandler(
 	}
 }
 
-func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineRegistry *contracts.EngineRegistry, jobService *backtest.JobService, marketRouter *contracts.MarketRouter, tasks *orchestrationworker.Client, provenanceReader backtestProvenanceReader, logger zerolog.Logger, strategyAssetGate *wiring.StrategyAssetGate) {
+func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineRegistry *contracts.EngineRegistry, jobService *backtest.JobService, marketRouter *contracts.MarketRouter, tasks *orchestrationworker.Client, provenanceReader backtestProvenanceReader, logger zerolog.Logger, strategyAssetGate *wiring.StrategyAssetGate, idemPersist ...syncIdempotencyPersister) {
 	// CORE-V2-V40-BACKTEST-IDEMPOTENCY：`Idempotency-Key` 的进程内记录表。
 	// 每条路由一棵（= 每个服务实例一份）；能力边界见 backtest_idempotency.go 文件头。
 	idemStore := newIdempotencyStore(defaultIdempotencyTTL, time.Now)
+	// CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST：可选库表（quant.idempotency_keys）。
+	// 未装配（测试 / 最小装配）⇒ 退回纯内存边界；装配后跨重启/多副本的判重由库表承担。
+	// 用可变参数接：既有调用点（含大量用例）不必逐个改签名。
+	var syncIdem syncIdempotencyPersister
+	if len(idemPersist) > 0 {
+		syncIdem = idemPersist[0]
+	}
 
 	api := router.Group("/api/backtest")
 	{
@@ -557,6 +564,37 @@ func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineR
 				caliber["universe_ref"] = runIdentity.UniverseRef
 				caliber["label_ref"] = runIdentity.LabelRef
 				idemStore.run(c, idemKey, backtestModeSync, caliber, func() *idempotencyOutcome {
+					fingerprint := fingerprintOf(caliber)
+					// CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST：库表幂等（装配时）。先查库，
+					// 命中即回放原 run —— 重启后 / 另一个副本刚写过的同键请求不重跑。
+					// 内存表仍是第一道闸（同进程并发在 run() 里已收敛成一个 owner）。
+					if idemKey != "" && syncIdem != nil {
+						existing, lookupErr := syncIdem.GetSyncIdempotencyKey(baseCtx, idemKey)
+						if lookupErr != nil {
+							logger.Error().Err(lookupErr).Str("idempotency_key", idemKey).
+								Msg("failed to read persisted idempotency key")
+							httpserver.FailCause(c, http.StatusInternalServerError,
+								"failed to read persisted idempotency record", lookupErr)
+							return nil
+						}
+						if existing != nil {
+							if existing.Fingerprint != fingerprint {
+								httpserver.FailCode(c, http.StatusConflict, idempotencyConflictCode,
+									fmt.Sprintf("%s %q was already used by a different backtest submission; "+
+										"refusing to treat these as the same run (persisted record differs)",
+										idempotencyKeyHeader, idemKey))
+								return nil
+							}
+							// 重放：同一个 run、原字节响应，标记走响应头（body 是冻结契约）。
+							c.Header(idempotencyReplayHeader, "true")
+							return &idempotencyOutcome{
+								status: http.StatusOK,
+								runID:  existing.RunID,
+								render: func(bool) []byte { return existing.Response },
+							}
+						}
+					}
+
 					ctx, cancel := context.WithTimeout(baseCtx, syncBacktestRunBudget)
 					defer cancel()
 					// ADR-054 D5：回测业务 span —— 只放对账要用的身份，不放价格序列。
@@ -592,13 +630,50 @@ func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineR
 					}
 					span.SetAttributes(attribute.String("backtest.run_id", result.ID),
 						attribute.String("backtest.status", result.Status))
-					if saveErr := jobService.SaveSyncResult(c.Request.Context(), result); saveErr != nil {
-						logger.Warn().Err(saveErr).Str("backtest_id", result.ID).Msg("Failed to persist backtest result to DB")
-					}
 					body, marshalErr := json.Marshal(result)
 					if marshalErr != nil {
 						httpserver.FailCause(c, http.StatusInternalServerError, "failed to encode response", marshalErr)
 						return nil
+					}
+
+					if idemKey != "" && syncIdem != nil {
+						// 写键与写结果行同一事务：失败整体回滚（无「有键无 run」）。
+						resultStatus := contracts.StatusCompleted
+						if result.Status == contracts.StatusInvalid {
+							resultStatus = contracts.StatusInvalid
+						}
+						saved, won, saveErr := syncIdem.SaveSyncResultWithIdempotencyKey(
+							ctx, result.ID, resultStatus, body,
+							persistence.LockedParamsVerified, persistence.CurrentGateOrderIdentity(),
+							idemKey, backtestModeSync, fingerprint)
+						if saveErr != nil {
+							logger.Error().Err(saveErr).Str("backtest_id", result.ID).
+								Str("idempotency_key", idemKey).
+								Msg("failed to persist idempotent backtest result")
+							// 调用方要的是「可重放的幂等结论」；没能落库就不能回 200 冒充成功，
+							// 否则重启后同键会再跑一次，而这次已经声称幂等。
+							httpserver.FailCause(c, http.StatusInternalServerError,
+								"failed to persist idempotent backtest result", saveErr)
+							return nil
+						}
+						if !won {
+							// 并发首写落败 / 另一个副本先写：按赢家的结论回放，不写第二行。
+							if saved.Fingerprint != fingerprint {
+								httpserver.FailCode(c, http.StatusConflict, idempotencyConflictCode,
+									fmt.Sprintf("%s %q was already used by a different backtest submission; "+
+										"refusing to treat these as the same run (persisted record differs)",
+										idempotencyKeyHeader, idemKey))
+								return nil
+							}
+							c.Header(idempotencyReplayHeader, "true")
+							return &idempotencyOutcome{
+								status: http.StatusOK,
+								runID:  saved.RunID,
+								render: func(bool) []byte { return saved.Response },
+							}
+						}
+					} else if saveErr := jobService.SaveSyncResult(c.Request.Context(), result); saveErr != nil {
+						logger.Warn().Err(saveErr).Str("backtest_id", result.ID).Msg("Failed to persist backtest result to DB")
 					}
 					// 同步 body 是冻结契约（BacktestResponse），不能加
 					// `idempotent_replay` 字段；重放标记走 `Idempotent-Replay` 头。

@@ -511,7 +511,13 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 	if gateErr != nil {
 		deps.Logger.Fatal().Err(gateErr).Msg("strategy asset gate wiring failed")
 	}
-	registerBacktestRoutes(router, deps.Engine, deps.EngineRegistry, deps.JobService, deps.MarketRouter, deps.TaskClient, provenanceReader, deps.Logger, strategyAssetGate)
+	// CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST：同步腿幂等键落库（quant.idempotency_keys）。
+	// 未接库（最小装配 / 用例）时不传，handler 退回进程内存边界。
+	var syncIdem syncIdempotencyPersister
+	if deps.Store != nil && deps.Store.DB() != nil {
+		syncIdem = newSyncIdempotencyStore(deps.Store)
+	}
+	registerBacktestRoutes(router, deps.Engine, deps.EngineRegistry, deps.JobService, deps.MarketRouter, deps.TaskClient, provenanceReader, deps.Logger, strategyAssetGate, syncIdem)
 	// QT-78：R2 分析产物读面（core 自持 quant.run_analysis_artifacts）。
 	// 与上面同款：未接库时路由照常注册、请求时 503。
 	var artifactReader analysisArtifactReader

@@ -4053,21 +4053,28 @@ When an execution port is attached, the engine can run in "paper trading" mode w
 - **未产出 run 的失败不占用键**：校验失败 / 编排拒绝 / 引擎报错时键被释放，
   调用方可以拿同一个键改对参数重试；否则一个坏请求会把这个键永久钉死。
 - **存储与能力边界（如实）**：
-  - **同步腿**（legacy 兼容腿，带 `Deprecation` 头）：只有**进程内内存表**
-    （`cmd/analysis/backtest_idempotency.go`，24h TTL，在飞记录不淘汰）。
-    适用边界 = 单实例 core + 进程存活期。**重启丢记录、多副本各自一份**，这两种情况下
-    同键会再跑一次。它没有跨进程的唯一键可借（不经过编排）。
+  - **同步腿**（legacy 兼容腿，带 `Deprecation` 头）：**进程内内存表 + 库表**
+    （`cmd/analysis/backtest_idempotency.go` 与 `pkg/storage/idempotency_keys.go`，
+    `CORE-V2-V40-IDEMPOTENCY-KEYS-PERSIST` 2026-12-16）。装配了 PG 时，内存表只做
+    同进程并发的第一道闸；跨重启 / 多副本的判重落 `quant.idempotency_keys`
+    （Migration 089：`key` 主键 + 口径指纹 + `run_id` + `response` + `created_at`），
+    写键与写 `run.backtest_results` 在**同一事务**里提交（`SaveBacktestResultOnce`）——
+    任一失败整体回滚，不出现「有键无 run」或「有 run 无键」。命中即按存下的
+    `response` 原字节回放并带 `Idempotent-Replay: true`；并发首写由主键唯一约束收敛，
+    落败方读回赢家的 run、不写第二行。带键请求若落库失败 ⇒ **500**，不拿 200 冒充
+    「已幂等」。未装配库（测试 / 最小装配）⇒ 退回纯内存边界（24h TTL、进程存活期）。
+    已知残留：无 TTL 清理作业（`created_at` 已留作定位依据）；内存表仍在，进程内
+    过期语义与库表长期保留不一致 —— 这是有意的（库表不淘汰，重放不因进程运行时长失效）。
   - **异步腿**：内存表只负责「同进程内不重复提交 + 逐字段 409」；跨重启/多副本的判重
     由**编排侧**承担 —— core 把键命名空间化成 `core-backtest:<key>` 后透传，编排的
     `run.backtest_jobs.idempotency_key` 唯一索引 + `request_hash` 决定「重放」还是
     「409 `idempotency_conflict`」，core 原样映射回来。
-  - **什么时候必须换成库表唯一键**（换的判据，不是「以后有空再说」）：
-    ① core 变成多副本（同步腿的判重立刻失效，而同步腿是既有调用方还在用的那条）；
-    ② 要求「重启后同键仍返回原 run」（内存表做不到）；
-    ③ 幂等键需要审计留痕（谁在什么时候用了哪个键、对应哪个 run）。
-    实现形态：`run.idempotency_keys(key PRIMARY KEY, caliber_fingerprint, run_id,
-    response, created_at)`，与建 run 在**同一事务**里提交 —— 两段提交的窗口里崩一次
-    就会留下「有键无 run」或「有 run 无键」，那是比没有幂等更坏的状态。
+  - **换成库表唯一键的判据（历史记录，②③ 已由 2026-12-16 落库满足）**：
+    ① core 变成多副本（共享同一 PG 时，库表唯一键即为跨副本判重）；
+    ② 要求「重启后同键仍返回原 run」；
+    ③ 幂等键需要审计留痕（谁在什么时候用了哪个键、对应哪个 run —— 现为 `key` +
+    `run_id` + `created_at`，调用方身份仍不入表）。
+    实现形态即 Migration 089 的 `quant.idempotency_keys`，与建 run **同一事务**提交。
   - **残留（不在本单改）**：`locked_params` 不进 `run_spec`，所以「重启后同键 +
     run_spec 相同但 `locked_params` 不同」编排侧看不见，会被当作同一次。关闭它依赖
     `CORE-V2-V40-LOCKED-PARAMS-RECORD`（锁定值随 run 持久化 + 执行期复验）。
