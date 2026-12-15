@@ -19,7 +19,7 @@ func TestOHLCVDataProvider_GetSymbolsReturnsCopy(t *testing.T) {
 		t.Fatalf("want 2 symbols, got %d", len(syms))
 	}
 	syms[0] = "TAMPERED"
-	syms = append(syms, "INJECTED")
+	_ = append(syms, "INJECTED")
 
 	again := p.GetSymbols()
 	if again[0] != "000001.SZ" {
