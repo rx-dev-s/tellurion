@@ -49,13 +49,16 @@ func summaryOnlyPayload() map[string]any {
 	return map[string]any{"total_return": 0.2, "max_drawdown": 0.08}
 }
 
-// ensureRetentionMirrors 建两张「编排/上层真实引用表」的最小形状镜像。
+// ensureRetentionMirrors 建三张「编排/上层真实引用表」的最小形状镜像。
 // core 迁移不创建它们；有库测试里建出来，才能验证按真实表判引用/运行中。
 func ensureRetentionMirrors(t *testing.T, ctx context.Context, store *PostgresStore) {
 	t.Helper()
 	_, err := store.pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS run.run_artifacts (run_id text PRIMARY KEY)`)
 	require.NoError(t, err)
 	_, err = store.pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS run.backtest_jobs (id text PRIMARY KEY, status text NOT NULL)`)
+	require.NoError(t, err)
+	// 内核模块表（契约样本里有、core 迁移不建）：存在才被引用探测检查。
+	_, err = store.pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS quant.portfolio_snapshot (run_id text PRIMARY KEY)`)
 	require.NoError(t, err)
 }
 
@@ -64,12 +67,13 @@ func cleanupRetentionFixtures(t *testing.T, ctx context.Context, store *Postgres
 	for _, q := range []string{
 		`DELETE FROM run.backtest_results WHERE run_id LIKE '` + retentionFixturePrefix + `%'`,
 		`DELETE FROM quant.run_provenance WHERE run_id LIKE '` + retentionFixturePrefix + `%'`,
+		`DELETE FROM quant.run_analysis_artifacts WHERE run_id LIKE '` + retentionFixturePrefix + `%'`,
 	} {
 		_, err := store.pool.Exec(ctx, q)
 		require.NoError(t, err)
 	}
 	// 镜像表可能尚未创建；用 to_regclass 守卫，避免 cleanup 因缺表报错。
-	for _, tbl := range []string{"run.run_artifacts", "run.backtest_jobs"} {
+	for _, tbl := range []string{"run.run_artifacts", "run.backtest_jobs", "quant.portfolio_snapshot"} {
 		var oid *string
 		require.NoError(t, store.pool.QueryRow(ctx, `SELECT to_regclass($1)::text`, tbl).Scan(&oid))
 		if oid == nil {
@@ -270,4 +274,145 @@ func TestRunRetention_SaveSetsFinishedAt(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, saved.FinishedAt, "SaveBacktestResult 必须写 finished_at")
 	assert.Nil(t, saved.DetailPurgedAt, "新结果行不应有清理痕迹")
+}
+
+// ── CORE-ANALYSISARTIFACT-RETENTION ─────────────────────────────────
+//
+// quant.run_analysis_artifacts 按 created_at 保留 365 天：到期产物与结果行 /
+// provenance 同事务清理；先删到期产物再复核引用（避免「产物自身指向 run」的
+// 引用死锁）；已发布（run.run_artifacts）与被引用、未到期的产物不删。
+
+func insertRetentionArtifact(t *testing.T, ctx context.Context, store *PostgresStore, runID, kind string, createdAt time.Time) {
+	t.Helper()
+	_, err := store.pool.Exec(ctx, `
+		INSERT INTO quant.run_analysis_artifacts
+			(run_id, kind, dataset_hash, artifact_hash, payload, created_at)
+		VALUES ($1, $2, 'dh', 'ah', '{}'::jsonb, $3)
+		ON CONFLICT (run_id, kind) DO UPDATE SET created_at = EXCLUDED.created_at`,
+		runID, kind, createdAt)
+	require.NoError(t, err)
+}
+
+func retentionArtifactCount(t *testing.T, ctx context.Context, store *PostgresStore, runID string) int {
+	t.Helper()
+	var n int
+	err := store.pool.QueryRow(ctx,
+		`SELECT count(*) FROM quant.run_analysis_artifacts WHERE run_id = $1`, runID).Scan(&n)
+	require.NoError(t, err)
+	return n
+}
+
+func TestRunRetention_AnalysisArtifactTier(t *testing.T) {
+	store, ctx := setUp(t)
+	cleanupRetentionFixtures(t, ctx, store)
+	t.Cleanup(func() { cleanupRetentionFixtures(t, context.Background(), store) })
+	ensureRetentionMirrors(t, ctx, store)
+
+	now := retentionNow()
+	day := 24 * time.Hour
+	old := now.Add(-400 * day)   // 已过 365 天
+	fresh := now.Add(-300 * day) // 未过 365 天
+
+	// 每条结果都已完成 400 天（summary 到期）；载荷只用汇总，不触发明细档。
+	for _, id := range []string{"art-expired", "art-fresh", "art-published", "art-kernelref", "art-mixed", "art-none"} {
+		insertRetentionResult(t, ctx, store, retentionFixturePrefix+id, "completed", old, summaryOnlyPayload())
+		insertRetentionProvenance(t, ctx, store, retentionFixturePrefix+id, old)
+	}
+
+	insertRetentionArtifact(t, ctx, store, retentionFixturePrefix+"art-expired", "portfolio-snapshot", old)
+	insertRetentionArtifact(t, ctx, store, retentionFixturePrefix+"art-fresh", "portfolio-snapshot", fresh)
+	insertRetentionArtifact(t, ctx, store, retentionFixturePrefix+"art-published", "portfolio-snapshot", old)
+	insertRetentionArtifact(t, ctx, store, retentionFixturePrefix+"art-kernelref", "portfolio-snapshot", old)
+	insertRetentionArtifact(t, ctx, store, retentionFixturePrefix+"art-mixed", "portfolio-snapshot", old)
+	insertRetentionArtifact(t, ctx, store, retentionFixturePrefix+"art-mixed", "factor-exposures", fresh)
+
+	// 已发布：编排侧产物身份指针（run.run_artifacts）。
+	_, err := store.pool.Exec(ctx, `INSERT INTO run.run_artifacts (run_id) VALUES ($1)`, retentionFixturePrefix+"art-published")
+	require.NoError(t, err)
+	// 其他真实引用表：内核模块表存在即检查。
+	_, err = store.pool.Exec(ctx, `INSERT INTO quant.portfolio_snapshot (run_id) VALUES ($1)`, retentionFixturePrefix+"art-kernelref")
+	require.NoError(t, err)
+
+	report, err := store.ReapBacktestResults(ctx, RetentionConfig{Now: func() time.Time { return now }})
+	require.NoError(t, err)
+
+	// 到期且无引用：产物、结果、provenance 全部删除。
+	assert.Equal(t, 0, retentionArtifactCount(t, ctx, store, retentionFixturePrefix+"art-expired"))
+	assert.False(t, rowExists(t, ctx, store, "run.backtest_results", retentionFixturePrefix+"art-expired"))
+	assert.False(t, rowExists(t, ctx, store, "quant.run_provenance", retentionFixturePrefix+"art-expired"))
+	// 无产物：结果 + provenance 照常删。
+	assert.False(t, rowExists(t, ctx, store, "run.backtest_results", retentionFixturePrefix+"art-none"))
+	// 未到期产物：整条 run 保留（产物仍算引用）。
+	assert.True(t, rowExists(t, ctx, store, "run.backtest_results", retentionFixturePrefix+"art-fresh"))
+	assert.Equal(t, 1, retentionArtifactCount(t, ctx, store, retentionFixturePrefix+"art-fresh"))
+	// 已发布 / 被引用：整条 run 与产物保留。
+	assert.True(t, rowExists(t, ctx, store, "run.backtest_results", retentionFixturePrefix+"art-published"))
+	assert.Equal(t, 1, retentionArtifactCount(t, ctx, store, retentionFixturePrefix+"art-published"))
+	assert.True(t, rowExists(t, ctx, store, "run.backtest_results", retentionFixturePrefix+"art-kernelref"))
+	assert.Equal(t, 1, retentionArtifactCount(t, ctx, store, retentionFixturePrefix+"art-kernelref"))
+	// 到期 + 未到期混合：未到期那条算引用，到期那条也不能被半删（外层即跳过）。
+	assert.True(t, rowExists(t, ctx, store, "run.backtest_results", retentionFixturePrefix+"art-mixed"))
+	assert.Equal(t, 2, retentionArtifactCount(t, ctx, store, retentionFixturePrefix+"art-mixed"))
+
+	assert.Equal(t, 2, report.SummaryRuns, "只应删 art-expired 与 art-none")
+	assert.Equal(t, 4, report.Skipped, "art-fresh / art-published / art-kernelref / art-mixed 被跳过")
+	assert.Equal(t, 1, report.ArtifactRuns)
+	assert.Equal(t, 1, report.ArtifactRows)
+}
+
+// TestRunRetention_AnalysisArtifactTxFailureRollsBack 钉住「先删 artifact 后
+// 事务中途失败」时整笔回滚：刚删的到期产物必须随结果行一起恢复。
+//
+// 用 ONLY FOR 该 run 的 provenance 删除触发器制造真实 SQL 失败（不是靠改坏
+// 判定绕过去），触发器在同用例内创建 / 清理。
+func TestRunRetention_AnalysisArtifactTxFailureRollsBack(t *testing.T) {
+	store, ctx := setUp(t)
+	cleanupRetentionFixtures(t, ctx, store)
+	t.Cleanup(func() { cleanupRetentionFixtures(t, context.Background(), store) })
+	ensureRetentionMirrors(t, ctx, store)
+
+	now := retentionNow()
+	old := now.Add(-400 * 24 * time.Hour)
+	runID := retentionFixturePrefix + "art-txfail"
+	insertRetentionResult(t, ctx, store, runID, "completed", old, summaryOnlyPayload())
+	insertRetentionProvenance(t, ctx, store, runID, old)
+	insertRetentionArtifact(t, ctx, store, runID, "portfolio-snapshot", old)
+
+	_, err := store.pool.Exec(ctx, `
+		CREATE OR REPLACE FUNCTION quant.retention_fail_prov() RETURNS trigger AS $$
+		BEGIN
+			IF OLD.run_id = '`+runID+`' THEN
+				RAISE EXCEPTION 'forced retention tx failure';
+			END IF;
+			RETURN OLD;
+		END; $$ LANGUAGE plpgsql`)
+	require.NoError(t, err)
+	_, err = store.pool.Exec(ctx, `CREATE TRIGGER retention_fail_prov BEFORE DELETE ON quant.run_provenance
+		FOR EACH ROW EXECUTE FUNCTION quant.retention_fail_prov()`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = store.pool.Exec(bg, `DROP TRIGGER IF EXISTS retention_fail_prov ON quant.run_provenance`)
+		_, _ = store.pool.Exec(bg, `DROP FUNCTION IF EXISTS quant.retention_fail_prov()`)
+	})
+
+	_, err = store.ReapBacktestResults(ctx, RetentionConfig{Now: func() time.Time { return now }})
+	require.Error(t, err, "provenance 删除失败必须向上返回，不能假装成功")
+
+	// 整笔事务回滚：结果行与刚删的到期产物都应恢复。
+	assert.True(t, rowExists(t, ctx, store, "run.backtest_results", runID), "事务失败后结果行必须回滚保留")
+	assert.Equal(t, 1, retentionArtifactCount(t, ctx, store, runID), "事务失败后到期产物必须随事务回滚恢复")
+}
+
+func TestRunRetention_AnalysisArtifactIndexExists(t *testing.T) {
+	store, ctx := setUp(t)
+	var exists bool
+	err := store.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM pg_indexes
+			WHERE schemaname = 'quant' AND tablename = 'run_analysis_artifacts'
+			  AND indexname = 'idx_run_analysis_artifacts_created_at'
+		)`).Scan(&exists)
+	require.NoError(t, err)
+	assert.True(t, exists, "Migration 088 的 created_at 索引必须真实存在")
 }
