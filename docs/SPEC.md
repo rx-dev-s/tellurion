@@ -3292,11 +3292,13 @@ POST /api/sync/schedules          - Create a schedule
 > 启动接线由 `cmd/data/wiring_guard_test.go` 钉住）；`is_running=true` 且计数为 0 =
 > 正常启动、确实没有 active 排程。三个旧字段未改名、未改语义（纯增量；消费方见 ui 仓 A-08）。
 
-> **类型清单以代码为准**：`pkg/sync/types/types.go` 的 `JobType` 常量
-> （`stocks` / `ohlcv` / `ohlcv_all` / `fundamental` / `fundamentals` /
+> **类型清单以代码为准**：`job_type` 的权威实现已在数据服务仓（`tellurion-data:internal/sync`，
+> `job_type` = data_type，见该仓 `docs/api-schema.md` §4）。core 的 `pkg/sync/types`
+> 已于 2026-12-16（`CORE-SYNC-MIGRATE-TO-DATA`）随整包退役，下列 15 个常量是它退场时的
+> 历史清单（`stocks` / `ohlcv` / `ohlcv_all` / `fundamental` / `fundamentals` /
 > `dividends` / `splits` / `calendar` / `factor` / `factors` /
 > `factor_attribution` / `factor_ic` / `index_constituents` / `capital_flow` /
-> `top_list`，2026-10-25 实测 15 个）。`POST /api/sync/jobs` 是**类型化创建门**
+> `top_list`，2026-10-25 实测 15 个），**不再指导今天的行为**。`POST /api/sync/jobs` 是**类型化创建门**
 > —— params 在门口校验，打错类型当场 400，而不是排一个注定失败的后台任务。
 >
 > `capital_flow`（DATA-10，2026-10-16）是第一条走**多源 Registry 链**而不是
