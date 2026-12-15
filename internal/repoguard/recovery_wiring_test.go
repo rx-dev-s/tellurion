@@ -45,8 +45,10 @@ package repoguard
 //     the declaring file no longer declares the function, the guard goes red
 //     rather than silently guarding a name that no longer exists.
 //   - It says nothing about whether the call is reachable at runtime. Only a
-//     test that drives the real startup path can show that (pkg/sync has one:
-//     TestWorkerPool_StartRecoversInterruptedJob).
+//     test that drives the real startup path can show that. Both historical
+//     entries had such a test (backtest queue: graceful-shutdown + startup legs;
+//     pkg/sync: TestWorkerPool_StartRecoversInterruptedJob) — both were deleted
+//     with their packages, and the table is now intentionally empty (see below).
 
 import (
 	"fmt"
@@ -79,23 +81,18 @@ var recoveryCallSites = []struct {
 	funcName string
 	why      string
 }{
-	{
-		declFile: "pkg/sync/queue.go",
-		callSite: "pkg/sync/worker.go:Start",
-		funcName: "CleanupStaleRunning",
-		why: "AUD-50: the sync worker pool only dequeues `pending`, so a row left " +
-			"`running` by a restart is invisible forever. WorkerPool.Start must call " +
-			"it before launching any worker — hanging it there is what makes the " +
-			"recovery impossible to forget.",
-	},
-	// SVC-ORCH-G3 收尾腿（2026-11-09）：backtest 的 CleanupStaleRunning 随
-	// pkg/backtest/job 的本地队列整条退役 —— core 不再持有异步作业生命周期
-	// （在途作业归编排服务的租约），本表不再守它。若将来 core 重建本地队列，
-	// AUD-50 的接线必须重新指名。
-	// SVC-CORE-DATA-RETIRE：SetRunningCanceller 的生产接线点
-	// （cmd/data/sync_handlers.go:NewSyncHandler）随 cmd/data 整包退役，
-	// pkg/sync 目前没有 HTTP 入口（已登记进 package_wiring 的 unwiredPackages）。
-	// 数据服务恢复 / 重建时，这条 AUD-49 的接线必须重新指名，不能悄悄消失。
+	// ⚠️ 本表当前**有意为空**：历史上两条 AUD-50 接线（backtest 本地队列的
+	// `CleanupStaleRunning`、sync worker pool 的 `CleanupStaleRunning` ←
+	// `WorkerPool.Start`）都随包整体退役了（SVC-ORCH-G3 2026-11-09 /
+	// CORE-SYNC-MIGRATE-TO-DATA 2026-12-16）。core 今天不持有任何异步作业
+	// 生命周期：在途作业归编排服务的租约、同步作业归 tellurion-data 的
+	// `internal/sync`（租约 + reaper + `RunningRegistry`，见 data 仓
+	// `DATA-SYNC-CANCEL-EQUIV` 的用例）。
+	//
+	// 留着这张空表而不是删掉整个文件，是因为它守的那类缺陷（「写好了但没人
+	// 从该调的地方调」）还会再出现：core 一旦重建本地队列，必须在这里重新
+	// 指名 declFile 与 file:function，不能靠注释自律。`TestProductionCallSiteWalkerSeesTheTree`
+	// 仍然钉住遍历器本身（否则「找不到调用点」会变成假的）。
 }
 
 func TestRecoveryFunctionsAreCalledFromTheRightPlace(t *testing.T) {

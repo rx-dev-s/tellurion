@@ -96,7 +96,7 @@ type unwiredPackage struct {
 //	pkg/id                            工具 · ULID 生成器           core   删除（2026-12-15，原消费者已退役）
 //	pkg/strategy/monitor              工具 · 策略健康监测          core   保留；消费者在 agent 仓
 //	pkg/mining                        工具 · 挖掘流水线            core   保留；等 AI 线执行入口
-//	pkg/sync                          工具 · 同步作业队列          core   保留；数据服务重建时重新接线
+//	pkg/sync                          工具 · 同步作业队列          core   删除（2026-12-16，语义已由 data 承接）
 //
 // 交易三包不是工具：`auction`（集合竞价）、`margin`（两融）、`options`（期权）
 // 都属交易能力，零 HTTP 入口、用户不可达，且当前阶段不做实盘 / 不扩交易品种。
@@ -142,14 +142,12 @@ var unwiredPackages = map[string]unwiredPackage{
 	// 「当前无人用」的包）删掉条目，2026-12-01。
 	// 2026-11-08（SVC-CORE-DATA-RETIRE）：pkg/sync 的生产导入者是 cmd/data
 	// 的同步 handler（NewSyncHandler 注册 workerPool.Cancel），该目录已整删。
-	// 包本体与用例保留（AUD-49 的 SetRunningCanceller 语义仍成立），但当前
-	// 没有任何 HTTP 入口能触发它 —— 重建数据服务时必须重新接线。
-	"tellurion/pkg/sync": {
-		Reason:          "同步作业队列 / worker pool；唯一生产入口 cmd/data 已随 SVC-CORE-DATA-RETIRE 退役",
-		Owner:           "core+data",
-		ExpiresOn:       "2027-06-30",
-		WiringCondition: "tellurion-data 迁移单 CORE-SYNC-MIGRATE-TO-DATA 解除后迁出或删除；到期未接则删",
-	},
+	// 2026-12-16（CORE-SYNC-MIGRATE-TO-DATA）：包本体与用例已整目录删除，
+	// 语义由 tellurion-data 的 internal/sync 承接 —— 评估结论 = 原本**不覆盖**
+	// （① running 作业取消不了 ② 没有 SetRunningCanceller 等价物），两条缺口
+	// 在 data `DATA-SYNC-CANCEL-EQUIV` 补齐（`RunningRegistry` + `CancelJob`
+	// 放开 running）之后才退场。它不能只从本表删掉：不留反证，第二个同步队列
+	// 会被悄悄写回来。故本条目移入 retiredPackages（见下）。
 	// 2026-12-01（V2.0 W0）：V2.0 能力先写、W1/W2 接线（V-10 / V-19 / V-01）。
 	// 两个包都是设计 §1 在 W0 明确要求「先落地最小切片」的能力：
 	//   - pkg/state（V-10.P1~P3 / V-23.P2）：状态模型 + 纯转移 + InfoSet；
@@ -229,6 +227,13 @@ var retiredPackages = map[string]string{
 	// 因子计算的唯一 owner 是数据服务仓；core 只经 HTTP 读。
 	"tellurion/pkg/data":        "数据面（connector / ETL / 因子计算）已退役，owner 迁至数据服务仓；core 不得再持有实现或 DDL/写点（SVC-CORE-DATA-RETIRE）",
 	"tellurion/pkg/data/source": "多源同步 / ETL 管线已退役，随 pkg/data 整目录删除（SVC-CORE-DATA-RETIRE）",
+	// 2026-12-16（CORE-SYNC-MIGRATE-TO-DATA）：同步作业队列 / worker pool 整目录
+	// 退役。唯一生产入口 cmd/data 已于 2026-11-08 删除，此后它零生产导入者；语义
+	// owner 是 tellurion-data 的 internal/sync（同包承接作业队列 / 租约 / 排程，并在
+	// `DATA-SYNC-CANCEL-EQUIV` 补齐了 `SetRunningCanceller` 的等价物 —— 退场前该语义
+	// 一度是缺口）。重开条件 = data 的作业层被废弃且 core 重新需要进程内同步队列，
+	// 届时按 data 的租约模型重写，而不是复活本包。
+	"tellurion/pkg/sync": "同步作业队列 / worker pool；生产入口 cmd/data 已退役（2026-11-08），语义由 tellurion-data:internal/sync 承接（CORE-SYNC-MIGRATE-TO-DATA，2026-12-16）",
 	// 2026-11-10（SVC-CORE-BROKER-RETIRE 步骤 B）：交易通道实现整套退役。
 	"tellurion/pkg/trading/broker/xtp": "XTP 券商适配已删除；core 的唯一真实通道是 broker HTTP（pkg/brokerhttp），券商适配 owner 在 tellurion-broker 仓",
 	// 2026-11-13（CORE-STOCKSTATE-DISPOSITION，主任裁决 B）：证券状态 / 退市整理期

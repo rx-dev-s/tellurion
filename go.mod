@@ -9,7 +9,6 @@ require (
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/ory/dockertest/v3 v3.12.0
 	github.com/prometheus/client_golang v1.23.2
-	github.com/robfig/cron/v3 v3.0.1
 	github.com/rs/zerolog v1.33.0
 	github.com/ruoxizhnya/tellurion-contracts v0.34.0
 	github.com/ruoxizhnya/tellurion-kit v0.9.1
