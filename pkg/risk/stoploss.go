@@ -80,7 +80,7 @@ func (slc *StopLossChecker) CalculateATR(ohlcv []domain.OHLCV) (float64, error) 
 	// 1-year daily backtest).
 	var ring [256]float64
 	useStack := need+1 <= len(ring)
-	buf := ring[:0]
+	var buf []float64
 	if useStack {
 		buf = ring[:need+1]
 	} else {

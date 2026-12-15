@@ -87,15 +87,6 @@ func getLatestPrice(data []domain.OHLCV) float64 {
 // Callers in this package now use those helpers directly.
 // The wrapper is kept removed — see git log for the migration.
 
-// calculateCV computes the coefficient of variation (stdDev / mean).
-// Returns 0 if mean is 0.
-func calculateCV(stdDev, mean float64) float64 {
-	if mean == 0 {
-		return 0
-	}
-	return stdDev / mean
-}
-
 // extractClosePrices extracts closing prices from a slice of OHLCV.
 func extractClosePrices(bars []domain.OHLCV) []float64 {
 	prices := make([]float64, len(bars))
@@ -103,28 +94,6 @@ func extractClosePrices(bars []domain.OHLCV) []float64 {
 		prices[i] = bar.Close
 	}
 	return prices
-}
-
-// isInTopN checks if a symbol is in the top N results.
-// results should be a slice of structs with a symbol field.
-// This is a generic helper that uses a comparator function.
-type symbolRanker interface {
-	symbol() string
-	score() float64
-}
-
-// checkInTopN checks if the given symbol exists in the results slice up to topN items.
-func checkInTopN(symbol string, results []string, topN int) bool {
-	n := len(results)
-	if n > topN {
-		n = topN
-	}
-	for i := 0; i < n; i++ {
-		if results[i] == symbol {
-			return true
-		}
-	}
-	return false
 }
 
 // safeDivide performs division with zero-check.
@@ -138,17 +107,6 @@ func safeDivide(numerator, denominator float64) float64 {
 
 // clampFloat restricts a float64 value to the range [min, max].
 func clampFloat(value, min, max float64) float64 {
-	if value < min {
-		return min
-	}
-	if value > max {
-		return max
-	}
-	return value
-}
-
-// clampInt restricts an int value to the range [min, max].
-func clampInt(value, min, max int) int {
 	if value < min {
 		return min
 	}

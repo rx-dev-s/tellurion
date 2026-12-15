@@ -660,7 +660,6 @@ func buildScreenFundamentalsQuery(filters domain.ScreenFilters, date *time.Time,
 	if filters.MarketCap_min != nil {
 		conditions = append(conditions, fmt.Sprintf("(st.market_cap IS NULL OR st.market_cap >= $%d)", argIdx))
 		args = append(args, *filters.MarketCap_min)
-		argIdx++
 	}
 
 	if len(conditions) > 0 {
