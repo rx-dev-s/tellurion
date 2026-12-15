@@ -69,6 +69,12 @@ func TestP2A_MonitorWired(t *testing.T) {
 	require.NotZero(t, report.Performance.Observations)
 	require.False(t, report.ComputedAt.IsZero(), "结论必须带计算时间")
 
+	// CORE-V2-P2A-B：P1d 冻结并填值前没有 champion 基线 —— 读面必须显式
+	// unavailable + baseline_missing，不得用滚动历史窗伪造，也不得当 pass。
+	require.Equal(t, MonitorBaselineUnavailable, report.Baseline.Status)
+	require.Equal(t, BaselineReasonMissing, report.Baseline.Reason)
+	require.Empty(t, report.Baseline.IdentityHash)
+
 	// CORE-RISK-TREND-MULTIPLIER-CAP-ORDER：仓位裁剪记账必须挂在读面上。
 	// 本夹具的 regime 逐日回落 {sideways, medium}，基数 0.15 撞单票上限
 	// 0.10 ⇒ 趋势乘数在结果里不可观测，cap_binding 必须如实带出 ——

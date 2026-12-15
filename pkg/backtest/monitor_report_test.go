@@ -93,6 +93,29 @@ func TestBuildRunMonitorReport_DriftDegrades(t *testing.T) {
 	require.Equal(t, "high", report.Drift.Severity)
 }
 
+func TestBuildRunMonitorReport_BaselineMissingIsNotPass(t *testing.T) {
+	// CORE-V2-P2A-B：P1d 冻结并填值前没有 champion 基线。此时 run 级监控
+	// 仍可以是 ok（本 run 的 regime / drift / 指标都算出来了），但基线一条
+	// 必须是显式的 unavailable + baseline_missing —— 不得当成 pass。
+	report := buildRunMonitorReport("run-monitor-test", regimeDays(40), flatEquity(41),
+		newStubDetector(nil, nil), time.Now())
+
+	require.Equal(t, btstate.MonitorStatusOK, report.Status)
+	require.Equal(t, btstate.MonitorBaselineUnavailable, report.Baseline.Status,
+		"没有 champion 基线时必须显式 unavailable，不得当成 pass")
+	require.Equal(t, btstate.BaselineReasonMissing, report.Baseline.Reason)
+	require.Empty(t, report.Baseline.IdentityHash, "没对照就没有基线身份")
+	require.NotContains(t, report.Unavailable, btstate.BaselineReasonMissing,
+		"基线缺失是独立轴，不得改写 run 级 status（否则 P1d 前所有 run 恒 monitor_unavailable）")
+}
+
+func TestMissingMonitorBaseline(t *testing.T) {
+	baseline := MissingMonitorBaseline()
+	require.Equal(t, btstate.MonitorBaselineUnavailable, baseline.Status)
+	require.Equal(t, btstate.BaselineReasonMissing, baseline.Reason)
+	require.Empty(t, baseline.IdentityHash)
+}
+
 func TestBuildRunMonitorReport_ImprovementIsNotDegradation(t *testing.T) {
 	detector := newStubDetector([]*monitor.DriftResult{{
 		DriftDetected: true,

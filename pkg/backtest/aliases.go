@@ -193,6 +193,8 @@ type (
 	// RunMonitorReport 是 P2a-a 监控读面的载荷（CORE-V2-P2A-A）。
 	// 只做别名：读面与测试都从父包引用，不直接 import 子包。
 	RunMonitorReport = state.RunMonitorReport
+	// BaselineSummary 是 P2a-b 的 champion 基线对照结论。
+	BaselineSummary = state.BaselineSummary
 )
 
 // P2a-a 三态状态常量，re-export 自 state（单一实现）。
@@ -200,6 +202,14 @@ const (
 	MonitorStatusOK          = state.MonitorStatusOK
 	MonitorStatusDegraded    = state.MonitorStatusDegraded
 	MonitorStatusUnavailable = state.MonitorStatusUnavailable
+)
+
+// P2a-b 基线对照三态与缺失原因，re-export 自 state（单一实现）。
+const (
+	MonitorBaselineOK          = state.MonitorBaselineOK
+	MonitorBaselineDegraded    = state.MonitorBaselineDegraded
+	MonitorBaselineUnavailable = state.MonitorBaselineUnavailable
+	BaselineReasonMissing      = state.BaselineReasonMissing
 )
 
 // DefaultStateStoreCapacity re-exported from state/.

@@ -154,6 +154,10 @@ type monitorReportSource interface {
 //
 // 契约 DTO（BacktestResponse）不新增字段、数据库不新增列 —— 监控结论只在
 // 这个独立读面上，避免跨仓 parity 被一份运行时观测带偏。
+//
+// CORE-V2-P2A-B：三种回答都带 `baseline`。没有 champion 基线（P1d 未填值）时
+// 恒为 `unavailable` + `baseline_missing` —— 缺失不得当成 pass，也不得用滚动
+// 历史窗伪造基线（周报口径见 docs/monitor-weekly-report.md）。
 func newBacktestMonitorHandler(
 	source monitorReportSource,
 	lookupJob func(context.Context, string) (*backtest.Job, error),
@@ -171,6 +175,7 @@ func newBacktestMonitorHandler(
 				"regime":      report.Regime,
 				"drift":       report.Drift,
 				"performance": report.Performance,
+				"baseline":    report.Baseline,
 				"unavailable": report.Unavailable,
 			})
 			return
@@ -196,6 +201,9 @@ func newBacktestMonitorHandler(
 			"status":      backtest.MonitorStatusUnavailable,
 			"computed_at": now().UTC(),
 			"reason":      reason,
+			// 连监控结论都没有时，基线对照同样没做：显式给出「缺失」，
+			// 不让读面把「没跑」看成「对照通过」（CORE-V2-P2A-B）。
+			"baseline":    backtest.MissingMonitorBaseline(),
 			"unavailable": []string{reason},
 		})
 	}

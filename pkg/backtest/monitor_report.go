@@ -31,6 +31,18 @@ const driftEvidenceDomain = "tellurion.monitor.drift_evidence/v1"
 // pkg/strategy/monitor 的用例钉住一致）。
 const monitorAnnualization = 252.0
 
+// MissingMonitorBaseline 返回「没有 champion 基线」的唯一显式表达（CORE-V2-P2A-B）。
+//
+// 读面与周报都必须用它表达缺失：Status=unavailable + Reason=baseline_missing，
+// 不得写成 ok/pass，也不得由滚动历史窗或上一次 run 顶替。
+// P1d 冻结并填值后，基线结论的产出点另立（不得在本函数里伪造值）。
+func MissingMonitorBaseline() st.BaselineSummary {
+	return st.BaselineSummary{
+		Status: st.MonitorBaselineUnavailable,
+		Reason: st.BaselineReasonMissing,
+	}
+}
+
 // buildRunMonitorReport 汇总一次 run 的 regime 分布、漂移结论与滚动指标。
 //
 // detector 为 nil 表示装配层没接漂移检测器 —— 如实记 `drift_detector_not_configured`，
@@ -43,7 +55,12 @@ func buildRunMonitorReport(
 	detector monitor.DriftDetector,
 	now time.Time,
 ) *st.RunMonitorReport {
-	report := &st.RunMonitorReport{ComputedAt: now.UTC()}
+	report := &st.RunMonitorReport{
+		ComputedAt: now.UTC(),
+		// P1d 冻结并填值前没有任何诚实基线可用：恒记「缺失」。
+		// 不用滚动历史窗 / 上一次 run 伪造基线 —— 那会把「没对照」洗成「对照通过」。
+		Baseline: MissingMonitorBaseline(),
+	}
 
 	report.Regime = summarizeRegime(regimeObs)
 	if len(regimeObs) == 0 {

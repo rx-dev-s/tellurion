@@ -562,6 +562,12 @@ paths:
         that has not finished, `persisted_run_has_no_monitor_evidence` for a run
         known only from the job store). The frozen BacktestResponse DTO is not
         extended — this surface is additive.
+
+        CORE-V2-P2A-B adds `baseline` (champion comparison, independent of the
+        run-level `status`). Without a frozen champion baseline it is
+        `unavailable` with `reason=baseline_missing` — never `ok`; a rolling
+        historical window is never used as a substitute baseline. See
+        `docs/monitor-weekly-report.md` for the weekly rollup rules.
       operationId: getBacktestMonitor
       parameters:
         - $ref: '#/components/parameters/BacktestId'
@@ -572,7 +578,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [backtest_id, status]
+                required: [backtest_id, status, baseline]
                 properties:
                   backtest_id:
                     type: string
@@ -650,6 +656,33 @@ paths:
                         type: number
                       consecutive_losses:
                         type: integer
+                  baseline:
+                    type: object
+                    description: >-
+                      CORE-V2-P2A-B. Champion baseline comparison, an axis independent of
+                      the run-level `status` (baseline `unavailable` does not turn a
+                      computed run into `monitor_unavailable`). Without a frozen champion
+                      baseline `status` is `unavailable` with `reason=baseline_missing` —
+                      never `ok`. Missing baseline must not be read as "passed"; a rolling
+                      historical window is never used as a substitute.
+                    required: [status]
+                    properties:
+                      status:
+                        type: string
+                        enum: [ok, degraded, unavailable]
+                        description: >-
+                          `ok` / `degraded` require a real champion baseline and a non-empty
+                          `identity_hash`; `unavailable` means "not compared", never "passed".
+                      reason:
+                        type: string
+                        description: >-
+                          Present when `status=unavailable`. Currently `baseline_missing`
+                          (P1d has not frozen / filled a champion baseline yet).
+                      identity_hash:
+                        type: string
+                        description: >-
+                          Identity hash of the compared champion (`sha256:<hex>`). Empty when
+                          there is no baseline — no comparison, no identity.
                   process:
                     type: object
                     description: >-
