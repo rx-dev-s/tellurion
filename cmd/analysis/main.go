@@ -322,6 +322,18 @@ func main() {
 	alertCtx, stopAlert := context.WithCancel(context.Background())
 	go alertLoop.Start(alertCtx)
 
+	// CORE-RISK-SNAPSHOT-RELOAD：运行期快照热刷新（默认关闭）。
+	//
+	// 与 alertLoop / retention / recon 同一套生命周期口径：每个后台组件都有
+	// cancel 路径，且都在内核关停之前停 —— 本循环只发 HTTP 与换一个原子指针，
+	// 不碰 store，但按同一口径排在 gracefulShutdown 之前。
+	var stopRiskSnapshot context.CancelFunc
+	if reloader := ak.Wiring.RiskSnapshotReloader; reloader != nil {
+		var reloadCtx context.Context
+		reloadCtx, stopRiskSnapshot = context.WithCancel(context.Background())
+		go reloader.Start(reloadCtx)
+	}
+
 	// CORE-RESULT-RETENTION：结果面保留期清理（明细 90 天 / 汇总与
 	// provenance 365 天）。默认启用，可用 result_retention.enabled=false
 	// 或 RESULT_RETENTION_ENABLED=false 临时停；dry_run 只输出候选不写库。
@@ -366,6 +378,11 @@ func main() {
 	// 先停再关连接池。Start 对 cancel 的响应是 select ctx.Done，最多
 	// 一个在途评估完成后退出。
 	stopAlert()
+	// 快照轮询只发 HTTP + 换原子指针（不碰连接池），同样在关停段显式收口：
+	// 一个在途 resolve 最坏在 resolve_timeout 内返回，cancel 后不再开新的 tick。
+	if stopRiskSnapshot != nil {
+		stopRiskSnapshot()
+	}
 
 	// ─── 内核关停（K1 切片 3；时序裁决继承切片 2）─────────────────────
 	// 必须早于 gracefulShutdown：后者 phase 4 会 store.Close() 关掉连接池，

@@ -107,6 +107,7 @@ database:
 #   strategy_asset.resolve_url   STRATEGY_ASSET_RESOLVE_URL   http://localhost:8090
 #   risk_service.resolve_url     RISK_SERVICE_RESOLVE_URL     http://localhost:8089
 #   risk_service.events_url      RISK_SERVICE_EVENTS_URL      （启用时必填，无默认）
+#   risk_service.snapshot_reload_interval  RISK_SERVICE_SNAPSHOT_RELOAD_INTERVAL  "0s"（= 关闭热刷新）
 #
 # 启动期逐项解析主机名（pkg/bootstrap.ValidateServiceEndpoint）：宿主机上留着
 # 容器 DNS 会在**启动时**报错并点名该注入哪个 env，而不是等第一条业务请求在
@@ -213,6 +214,30 @@ risk_service:
   resolve_url: "http://localhost:8089"
   resolve_token: ""
   resolve_timeout: "10s"
+  # CORE-RISK-SNAPSHOT-RELOAD（方案 B）：运行期快照热刷新，**默认关闭**。
+  #
+  # 为什么是轮询：risk 今天没有「快照已更新」的推送端点，而
+  # `POST /api/risk/resolve {"ruleset":"latest"}` 本身是**内容寻址**的
+  # （从当前 active revisions 构建快照，active 集没变 ⇒ 同一个 risk_rules_hash），
+  # 所以「按间隔拉一次 + 比 hash」在无变化时零成本，有变化时拿到的是一份完整自洽的快照。
+  #
+  #   "0s"（默认）  关闭：限额只在启动期按上面的 resolve_* 加载一次（行为与接线前一致）
+  #   > 0          按该间隔轮询（Go duration，如 30s / 5m）；下限 1s，更小直接拒起
+  #
+  # 换来的是什么：hash 变了 ⇒ 整份快照原子换进**订单报送前的同步裁决闸门**
+  # （`risk.StandardRiskEngine` 的 CheckOrder，手工单与 ExecEngine.Submit 共用）——
+  # 读侧只会看到旧或新，不存在半份规则。
+  #
+  # 失败语义（硬约束）：非 200 / 超时 / 解析失败 / hash 不符 / 换出被拒 ⇒ **保留旧快照**
+  # 并打 error 日志（带 consecutive_failures 与当前生效 hash）；绝不清空 policy、
+  # 绝不退回 `risk.BuiltinPolicy()`。启动期仍按原口径 fail-closed（取不到即拒起）。
+  #
+  # ⚠️ 口径边界（不是遗漏）：只换「订单裁决」这一层。`RiskManager` 的 14 个限额
+  # （仓位计算 / 止损 / regime）与手工单硬边界 `ManualOrderBounds` 仍是**启动期快照** ——
+  # 换它们等于让一个正在跑的 run 中途换数值口径，需另立单（见 docs/TASKS.md 重开条件）。
+  #
+  # env 覆盖：RISK_SERVICE_SNAPSHOT_RELOAD_INTERVAL
+  snapshot_reload_interval: "0s"
   # QT-42 X3c 的 core 腿（告警生产侧接线）：把 pkg/alert 的 detector 告警按
   # POST /api/risk/events 回传，risk 的 monitor/alerts 与 monitor/evaluate 因此
   # 不再是空集。events_enabled=false ⇒ 不注册通道（本部署视为未接入 risk 服务）。
