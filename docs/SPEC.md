@@ -1585,8 +1585,8 @@ Candidate（公式文本 + 来源留痕）
 | ② 防偷看 | 沙箱与治理求值只读**预加载快照**（`Snapshot`，只读适配器，无运行时查询入口）；快照缺字段一律 NaN（缺失≠0） | `TestSnapshot_MissingFieldIsNaN` |
 | ③ 可比 | 同一公式 + 同一快照两次求值逐点相等（NaN 感知） | `TestEvaluateOnSnapshot_BilateralComparability` |
 
-沙箱的隔离边界就是表达式 DSL 本身（无 IO、无循环、算子白名单）——不复用
-`pkg/sandbox/runner`（那是跑 Go **代码**的进程隔离，公式不编译不执行任意代码）。
+沙箱的隔离边界就是表达式 DSL 本身（无 IO、无循环、算子白名单）——core 不再持有
+Go **代码**的进程隔离 runner（`pkg/sandbox/runner` 已于 2026-12-15 退役），公式不编译、不执行任意代码。
 安全约束不放宽：闸门一条不少、`Lookback ≤ DefaultMaxEvalBars(4096)`、求值 panic 兜底。
 挖掘产物是「已有因子名的新公式版本」（改公式=新哈希），**不动态新增因子名**
 ——名册仍是冻结协议（`ParseFactorType`）。
