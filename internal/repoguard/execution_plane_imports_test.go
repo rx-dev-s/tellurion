@@ -131,6 +131,73 @@ func TestExecutionPlaneImports(t *testing.T) {
 	require.Positive(t, scannedImps, "一条 import 都没读到 —— 解析面坏了")
 }
 
+// storagePersistenceRoots 是「结果面写入门径 + 共享行形状」的两个根。
+//
+// 2026-12-15（CORE-DEAD-CODE-CLEANUP-2026-12 第 4 件）：闸门顺序身份与冷静期
+// 端口下沉 `pkg/domain` 后，`pkg/storage` / `pkg/persistence` 的生产代码不得
+// 再反向 import `pkg/risk`（适配器/叶子包 → 裁决层是层次倒置）。测试文件不在
+// 此判据内：它们可以直接构造 risk 类型做对照，不构成生产依赖。
+var storagePersistenceRoots = []string{
+	"pkg/storage",     // PG 适配器：实现 domain 端口
+	"pkg/persistence", // backtest / storage 共享行形状的叶子包
+}
+
+// TestStoragePersistenceDoNotImportRisk 守住层次倒置的回归。
+//
+// 判据只有一条：两个根的生产 `.go`（不含 `_test.go`）里不出现 `tellurion/pkg/risk`。
+// 身份规则住在 `pkg/domain`，存储层用 domain 的端口与函数；若有人再把它 import
+// 回来，这里变红而不是等下一次架构评审才发现。
+func TestStoragePersistenceDoNotImportRisk(t *testing.T) {
+	t.Parallel()
+
+	root := repoRoot(t)
+
+	var (
+		scannedFiles int
+		violations   []string
+	)
+	for _, relRoot := range storagePersistenceRoots {
+		dir := filepath.Join(root, filepath.FromSlash(relRoot))
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("扫描根 %q 不存在（%v）—— 改名前请先更新 storagePersistenceRoots", relRoot, err)
+			continue
+		}
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+				return nil
+			}
+			rel := fileRel(root, path)
+			if rel == "" {
+				return nil
+			}
+			imports := allImports(t, path)
+			if imports == nil {
+				return nil
+			}
+			scannedFiles++
+			for _, imp := range imports {
+				if imp == "tellurion/pkg/risk" || strings.HasPrefix(imp, "tellurion/pkg/risk/") {
+					violations = append(violations, rel+" -> "+imp)
+				}
+			}
+			return nil
+		})
+		require.NoError(t, err)
+	}
+
+	sort.Strings(violations)
+	assert.Empty(t, violations,
+		"存储层不得反向 import 裁决层（pkg/risk）：闸门顺序身份与冷静期端口住在 "+
+			"pkg/domain；需要新规则时先下沉形状，而不是把依赖拧回去：\n%s",
+		strings.Join(violations, "\n"))
+
+	// 正向腿：两个根的生产文件足够多，零命中才说明依赖方向真的干净。
+	scan.RequireScanned(t, scannedFiles, 10, "Go 文件（storage/persistence → risk 扫描）")
+}
+
 // TestExecutionPlaneImportMatcher 锁住判据本身：精确包 / 子包命中，
 // 近似名（`pkg/aiclient`、`pkg/backtesting`）不命中。
 func TestExecutionPlaneImportMatcher(t *testing.T) {
