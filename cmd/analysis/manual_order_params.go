@@ -29,7 +29,10 @@ import (
 	"math"
 	"strings"
 
+	"github.com/rs/zerolog"
 	"github.com/spf13/viper"
+
+	"tellurion/pkg/storage"
 )
 
 const (
@@ -95,4 +98,53 @@ func resolveTurnoverAccount(v *viper.Viper, brokerAccountID string) (string, boo
 // positiveFinite 是 (0,+∞) 的有限值判定（NaN / ±Inf 都不算）。
 func positiveFinite(v float64) bool {
 	return v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+// logManualOrderRiskParamSources 逐参数点名启动期的生效来源（ADR-055 D2）。
+//
+// 启动日志是运维面回答「这个值从哪来」的唯一读面：治理面 / 库覆盖 / 配置种子 /
+// 未登记必须分得清，否则读者会把种子默认值当成治理裁决。
+func logManualOrderRiskParamSources(
+	logger zerolog.Logger,
+	seeds manualOrderRiskParams,
+	governanceCap float64,
+	latest map[string]storage.RiskParamChange,
+) {
+	turnoverSource := "not_registered"
+	if override := storedRiskParamValue(latest, storage.RiskParamKeyTurnoverDailyFraction); override != nil {
+		turnoverSource = "runtime_override"
+	} else if seeds.DailyFraction > 0 {
+		turnoverSource = "config_seed"
+	}
+	participationSource := "not_registered"
+	storedCap := storedRiskParamValue(latest, storage.RiskParamKeyLiquidityParticipationCap)
+	switch {
+	case governanceCap > 0:
+		participationSource = "governance"
+	case storedCap != nil:
+		participationSource = "runtime_override"
+	case seeds.ParticipationCap > 0:
+		participationSource = "config_seed"
+	}
+	effective := effectiveManualOrderRiskParams(seeds, governanceCap, latest)
+	logger.Info().
+		Float64("daily_fraction", effective.DailyFraction).
+		Str("daily_fraction_source", turnoverSource).
+		Float64("participation_cap", effective.ParticipationCap).
+		Str("participation_cap_source", participationSource).
+		Str("turnover_config_key", riskTurnoverDailyFractionKey).
+		Str("participation_config_key", riskLiquidityParticipationCapKey).
+		Msg("manual-order risk params resolved (ADR-055: governance > runtime_override > config_seed > not_registered)")
+	if governanceCap > 0 && storedCap != nil && *storedCap != governanceCap {
+		logger.Warn().
+			Float64("governance_participation_cap", governanceCap).
+			Float64("runtime_participation_cap", *storedCap).
+			Msg("参与率上限以治理面登记值为准；库内运行期覆盖已保存但不生效（治理面优先，ADR-055 D2）")
+	}
+	if participationSource == "config_seed" {
+		logger.Warn().
+			Float64("participation_cap", seeds.ParticipationCap).
+			Str("config_key", riskLiquidityParticipationCapKey).
+			Msg("参与率上限使用配置种子默认值（治理面未登记、库内无覆盖）—— 默认值是保守取值，不是治理裁决")
+	}
 }

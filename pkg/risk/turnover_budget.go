@@ -22,10 +22,35 @@ package risk
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
 )
+
+// ErrTurnoverDayFrozen 表示当日账已按**另一份权益或口径**冻结。
+//
+// 账本契约（`quant.turnover_budget_days`）：同日重开只在权益与 daily_fraction
+// 逐位一致时幂等。口径在运行期可换（ADR-055），因此「今天已经按旧口径开过账」
+// 是正常情形而不是故障 —— 读面把冻结值带回来（`TurnoverDayFrozenError`），
+// 闸门据此当日沿用冻结口径、新口径自下一交易日起生效。
+var ErrTurnoverDayFrozen = errors.New("risk: 当日换手账已按另一份权益或口径冻结")
+
+// TurnoverDayFrozenError 携带账本读回的冻结值（权益 / 日度比例 / 已用）。
+//
+// 只用于「口径变了但当日账仍是合法的旧口径」这一种情形：权益不一致仍然按
+// 既有语义拒绝（重启改权益不得放大当日额度），不在本错误里放行。
+type TurnoverDayFrozenError struct {
+	Reading TurnoverDayReading
+}
+
+func (e *TurnoverDayFrozenError) Error() string {
+	return fmt.Sprintf("risk: 当日换手账已冻结（%s：权益 %.2f × 日度比例 %.4g，已用 %.2f）",
+		e.Reading.Day.Format("2006-01-02"), e.Reading.Equity, e.Reading.DailyFraction, e.Reading.Used)
+}
+
+// Unwrap 让调用方可以用 errors.Is(err, ErrTurnoverDayFrozen) 判定。
+func (e *TurnoverDayFrozenError) Unwrap() error { return ErrTurnoverDayFrozen }
 
 // ErrTurnoverBudgetExceeded 表示剩余预算连 1 股都放不下（拒绝而不是静默丢单）。
 var ErrTurnoverBudgetExceeded = fmt.Errorf("risk: 当日换手预算已用尽 —— 该笔参数包不可执行（V-35.P3）")
@@ -68,6 +93,40 @@ func NewTurnoverBudget(dailyFraction float64) (*TurnoverBudget, error) {
 
 // DailyFraction 返回生效比例。
 func (b *TurnoverBudget) DailyFraction() float64 { return b.dailyFraction }
+
+// RetargetDailyFraction 在「本预算还没有为 day 开账」时切换日度口径（ADR-055 §5.2）。
+//
+// 为什么需要它：日度比例可以在运行期被换出，但 `quant.turnover_budget_days` 的契约是
+// 「同日开账冻结权益与口径」。若当日已开账还换口径，下一次 EnsureDay 必然
+// `ErrDayAlreadyOpened` ⇒ 当天所有手工单被拒。因此切换只在**新交易日**成立；
+// 当日已开账且口径不同 ⇒ 拒绝（不追溯当日）。
+func (b *TurnoverBudget) RetargetDailyFraction(day time.Time, fraction float64) error {
+	if b == nil {
+		return fmt.Errorf("risk: 缺换手预算 —— 未装配不等于无约束")
+	}
+	if day.IsZero() {
+		return fmt.Errorf("risk: 换手口径切换需要显式的交易日（零值会被读成 0001-01-01）")
+	}
+	if !positive(fraction) || fraction > 1 {
+		return fmt.Errorf("risk: 日度换手比例必须落在 (0,1]，得到 %v", fraction)
+	}
+	if b.initialized {
+		if sameBudgetDay(b.day, day) {
+			if b.dailyFraction == fraction {
+				return nil
+			}
+			return fmt.Errorf("%w（当日口径已冻结为 %.10g，本次 %.10g）",
+				ErrTurnoverBudgetMismatch, b.dailyFraction, fraction)
+		}
+		if budgetDate(day).Before(budgetDate(b.day)) {
+			return fmt.Errorf("%w（当前预算是 %s，切换目标是更早的 %s）",
+				ErrTurnoverBudgetMismatch,
+				budgetDate(b.day).Format("2006-01-02"), budgetDate(day).Format("2006-01-02"))
+		}
+	}
+	b.dailyFraction = fraction
+	return nil
+}
 
 // Reset 开启一个新的交易日：清空已用额度并记录当日权益。
 //

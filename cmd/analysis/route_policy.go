@@ -48,6 +48,11 @@ var analysisRoutePolicy = authz.Policy{
 		// factor_returns / ic_analysis，是系统级批处理（耗时以分钟计），
 		// 属管理面；读面三条 GET 不在本表（只读面只受认证约束）。
 		"POST /api/factor-analytics/compute",
+
+		// ADR-055：两个手工单风险参数的写面。改的是**下单前的风险上限**
+		// （换手强度 / 参与率），与治理面同级，属管理面 —— 不放给 trader，
+		// 否则「能下单的人能改自己的风控上限」。
+		"PUT /api/risk/manual-order-params",
 	},
 
 	// ── ReadOnlyPOST：POST 承载查询/计算，不改变任何状态 ──
@@ -111,6 +116,9 @@ var analysisRoutePolicy = authz.Policy{
 		// 归属裁决（2026-11-12）：基本面读面读回 core 自己的
 		// public.stock_fundamentals（只读、不写库），与选股读面同档。
 		"GET /api/fundamental/:symbol",
+		// ADR-055：两个手工单风险参数的读面（生效值 / 来源 / 覆盖 / 审计）。
+		// 与上面的读面同档：已认证即可；写面另在 Admin 档。
+		"GET /api/risk/manual-order-params",
 	},
 
 	// ── Service：服务间调用（裁-17，第五档）──

@@ -669,6 +669,11 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 		cooldownObserver CooldownStopLossObserver
 		adtSource        risk.ADTSource
 		adtCaliber       risk.ADTCaliber
+		// 两个手工单风险参数的种子值与治理面登记值（ADR-055）：配置面 handler 要
+		// 用它们同屏展示「生效值 / 来源 / 治理值 / 种子」，因此提到 switch 外。
+		riskParams                 manualOrderRiskParams
+		governanceParticipationCap float64
+		paramsErr                  error
 	)
 	stdGate, gateOK := deps.RiskGate.(*risk.StandardRiskEngine)
 	switch {
@@ -689,29 +694,30 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 		}
 		// 两个手工单风险参数的后端默认值（CORE-V2-W5-V42-MANUAL-ORDER-SOURCES，
 		// 2026-12-16）：日换手强度与参与率上限。显式非法值 ⇒ 装配期失败。
-		riskParams, paramsErr := resolveManualOrderRiskParams(deps.Viper)
+		riskParams, paramsErr = resolveManualOrderRiskParams(deps.Viper)
 		if paramsErr != nil {
 			deps.Logger.Fatal().Err(paramsErr).Msg("manual-order risk parameter assembly failed")
 		}
-		// 参与率上限：治理面 `parameter_bounds.participation_cap` 登记时**治理面优先**；
-		// 未登记时才使用后端配置默认值（`risk.liquidity.participation_cap`），并明示
-		// 这是保守默认值而非治理裁决 —— 否则读者会把默认值当成风控主任定的上限。
-		switch {
-		case manualBounds.ParticipationCap == 0 && riskParams.ParticipationCap > 0:
-			manualBounds.ParticipationCap = riskParams.ParticipationCap
-			deps.Logger.Warn().
-				Float64("participation_cap", riskParams.ParticipationCap).
-				Str("config_key", riskLiquidityParticipationCapKey).
-				Str("source", "backend_config_default").
-				Msg("参与率上限使用后端配置默认值（治理面 parameter_bounds.participation_cap 未登记）—— 默认值是保守取值，不是治理裁决；登记后以治理面为准")
-		case manualBounds.ParticipationCap > 0 && riskParams.ParticipationCap > 0 &&
-			manualBounds.ParticipationCap != riskParams.ParticipationCap:
-			deps.Logger.Info().
-				Float64("governance_participation_cap", manualBounds.ParticipationCap).
-				Float64("config_participation_cap", riskParams.ParticipationCap).
-				Str("config_key", riskLiquidityParticipationCapKey).
-				Msg("参与率上限以治理面登记值为准；后端配置默认值不生效")
+		// 治理面登记的参与率（运行时覆盖不得越过它，ADR-055 D2）。
+		governanceParticipationCap = manualBounds.ParticipationCap
+		// 唯一真相在库（ADR-055 D1）：yaml/env 已降为种子默认值，库内最新覆盖优先。
+		// 读不到库 ⇒ 拒绝启动（读不到不等于用种子值 —— 风险参数悄悄回落种子是可被
+		// 利用的扩大敞口）。
+		var riskParamChanges map[string]storage.RiskParamChange
+		if deps.Store != nil {
+			loaded, loadErr := deps.Store.LatestRiskParamChanges(context.Background())
+			if loadErr != nil {
+				deps.Logger.Fatal().Err(loadErr).
+					Msg("manual-order risk params unreadable — 读不到不等于用种子默认值，拒绝启动（ADR-055 D1）")
+			}
+			riskParamChanges = loaded
 		}
+		effectiveRiskParams := effectiveManualOrderRiskParams(riskParams, governanceParticipationCap, riskParamChanges)
+		// 参与率上限：治理面 `parameter_bounds.participation_cap` 登记时**治理面优先**；
+		// 未登记时才用库覆盖，再未覆盖才用配置种子，并明示来源 —— 否则读者会把默认值
+		// 当成风控主任定的上限。
+		manualBounds.ParticipationCap = effectiveRiskParams.ParticipationCap
+		logManualOrderRiskParamSources(deps.Logger, riskParams, governanceParticipationCap, riskParamChanges)
 		chainCfg := risk.OrderChainConfig{Bounds: manualBounds}
 		var applicable []risk.Gate
 		// 流动性门（V-34）：适用性由治理面决定 —— `parameter_bounds.participation_cap`
@@ -802,7 +808,7 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 		// 只接读面会让当日已用永远为 0，只接写面则门不知道额度。
 		turnoverWired := false
 		if deps.Viper != nil {
-			fraction := riskParams.DailyFraction
+			fraction := effectiveRiskParams.DailyFraction
 			account, accountExplicit := resolveTurnoverAccount(deps.Viper, os.Getenv(brokerAccountIDEnv))
 			switch {
 			case fraction == 0 && !accountExplicit:
@@ -918,6 +924,16 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 			Str("pending_prerequisite", "CORE-V2-W5-V42-MANUAL-ORDER-SOURCES").
 			Msg("order gate chain wired for manual orders (bounds + cooldown adjudicated; breaker adjudicates takeover state only; freshness/turnover/liquidity adjudicate only when their producers/config are wired; otherwise not_evaluated, never pass)")
 	}
+	// 两个手工单风险参数的可编辑配置面（ADR-055）：GET 已认证可读、PUT admin 双闸。
+	// store 未装配时端点仍注册但返回 503 —— 「读不到」不渲染成「种子值生效」。
+	var riskParamsStore riskParamStore
+	if deps.Store != nil {
+		riskParamsStore = deps.Store
+	}
+	newManualOrderRiskParamsHandler(
+		riskParamsStore, orderChain, riskParams, governanceParticipationCap,
+		deps.AuthSvc, deps.Logger,
+	).RegisterRoutes(router)
 	NewExecutionHandler(deps.ExecutionTrader, deps.Logger, deps.EmergencyToken,
 		WithExecutionAuth(deps.AuthSvc), WithExecutionRiskGate(deps.RiskGate),
 		WithExecutionReferenceQuote(deps.QuoteReader),

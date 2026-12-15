@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync/atomic"
 	"time"
 )
 
@@ -76,9 +77,18 @@ type OrderChainConfig struct {
 }
 
 // OrderChain 是闸门链的执行器（状态机：冷静期 / 熔断 / 换手预算）。
+//
+// ⚠️ 含 `atomic.Pointer`，**禁止值拷贝**（拷贝会让两个实例各自换出参数）。
 type OrderChain struct {
-	bounds    Bounds
-	freshness FreshnessConfig
+	// runtimeParams 是两个手工单风险参数的当前生效值（ADR-055）。
+	//
+	// 为什么是原子指针而不是普通字段：`Evaluate` 在每笔订单报送 broker 之前
+	// 被调用，而管理面可以在运行期换值。热路径直接读可变字段就是数据竞争；
+	// 换出只有全有 / 全无两种结果，不存在半份参数。
+	// 零值（nil）= 本链未装配运行期参数 ⇒ 读侧回落到 `bounds` / `budget` 的构造值。
+	runtimeParams atomic.Pointer[ManualOrderRiskParams]
+	bounds        Bounds
+	freshness     FreshnessConfig
 	// sessionFreshness 非 nil 时，新鲜度门改由交易时钟判据裁决（与 freshness 互斥）。
 	sessionFreshness *SessionFreshnessConfig
 	cooldown         *CooldownState
@@ -202,7 +212,88 @@ func NewOrderChain(cfg OrderChainConfig) (*OrderChain, error) {
 		}
 		chain.presets[preset.Source] = preset
 	}
+	// 运行期参数的初始值 = 装配期生效值（ADR-055）。初始值非法与配置非法同口径：
+	// 宁可起不来，也不要让一条「已经生效但过不了校验」的链跑起来。
+	initial := ManualOrderRiskParams{
+		DailyFraction:    cfg.TurnoverDailyFraction,
+		ParticipationCap: cfg.Bounds.ParticipationCap,
+	}
+	if err := initial.Validate(); err != nil {
+		return nil, err
+	}
+	chain.runtimeParams.Store(&initial)
 	return chain, nil
+}
+
+// ManualOrderRiskParams 返回当前生效的两个手工单风险参数（值拷贝）。
+//
+// 未装配运行期参数的临时链（`ClipToBudget` 构造的裁剪链）回落到构造值 ——
+// 那条路径不经过手工单入口，也不接受运行期换值。
+func (c *OrderChain) ManualOrderRiskParams() ManualOrderRiskParams {
+	if c == nil {
+		return ManualOrderRiskParams{}
+	}
+	if p := c.runtimeParams.Load(); p != nil {
+		return *p
+	}
+	var fraction float64
+	if c.budget != nil {
+		fraction = c.budget.DailyFraction()
+	}
+	return ManualOrderRiskParams{DailyFraction: fraction, ParticipationCap: c.bounds.ParticipationCap}
+}
+
+// ApplyManualOrderRiskParams 原子换出两个风险参数（ADR-055 的热生效唯一写入口）。
+//
+// 语义与 `StandardRiskEngine.ApplyPolicy` 同款：先 `Validate`，再整份替换；
+// 失败**不改**当前参数（读侧继续用旧值，与库里最新一行保持一致）。
+// 本方法只改数值，不改适用集 —— 门是否接线是启动期部署事实（ADR-055 §5.3）。
+func (c *OrderChain) ApplyManualOrderRiskParams(p ManualOrderRiskParams) error {
+	if c == nil {
+		return errors.New("risk: ApplyManualOrderRiskParams 需要非 nil 的 OrderChain")
+	}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	c.runtimeParams.Store(&p)
+	return nil
+}
+
+// GateWired 报告某道门是否在本链装配（启动期部署事实，运行期不变）。
+func (c *OrderChain) GateWired(gate Gate) bool {
+	if c == nil {
+		return false
+	}
+	return c.configured[gate]
+}
+
+// participationCap 返回当前生效的参与率上限（0 = 未登记 ⇒ 流动性门不适用）。
+func (c *OrderChain) participationCap() float64 {
+	if c == nil {
+		return 0
+	}
+	if p := c.runtimeParams.Load(); p != nil && p.ParticipationCap > 0 {
+		return p.ParticipationCap
+	}
+	return c.bounds.ParticipationCap
+}
+
+// turnoverFractionFor 返回某次裁决应使用的日度换手比例（ADR-055 §5.2）。
+//
+// 当日账已开账 ⇒ 沿用**开账时冻结**的比例（`quant.turnover_budget_days` 的契约：
+// 同日重开只在权益与口径逐位一致时幂等）。运行期换值不追溯当日 —— 追溯的后果是
+// `ErrDayAlreadyOpened`，等于把当天所有手工单拒掉。新交易日才用新值。
+func (c *OrderChain) turnoverFractionFor(decisionTime time.Time) float64 {
+	if c.budget != nil && c.budget.initialized && sameBudgetDay(c.budget.day, decisionTime) {
+		return c.budget.DailyFraction()
+	}
+	if p := c.runtimeParams.Load(); p != nil && p.DailyFraction > 0 {
+		return p.DailyFraction
+	}
+	if c.budget != nil {
+		return c.budget.DailyFraction()
+	}
+	return 0
 }
 
 // Bounds 返回生效的硬边界（审计 / 装配日志用）。
@@ -578,6 +669,7 @@ func (c *OrderChain) runGate(ctx context.Context, gate Gate, req OrderChainReque
 		*clipDone = true
 	case GateLiquidity:
 		// 适用集里出现流动性门 ⇒ 参与率上限已登记（v0.22.0 的 participation_cap）。
+		// 运行期可换值（ADR-055）：上限取当前生效值，不是构造期快照。
 		// ADT 不可判时按来源分两种结论（2026-12-01 裁决，三种状态不得混成一个）：
 		//   - 策略 run：ADT 是它的取数口算好传进来的，未知 ⇒ **reject**（V-34：
 		//     未知流动性不得视为无约束）；
@@ -592,9 +684,12 @@ func (c *OrderChain) runGate(ctx context.Context, gate Gate, req OrderChainReque
 			}
 			return gateResult{status: GateStatusNotEvaluated,
 				reason: fmt.Sprintf("参与率上限已登记（participation_cap=%v），但本链没有 %s 的 ADT 读数（取数口未接线）—— "+
-					"流动性门不可判（not_evaluated），不当作「额度无限」", c.bounds.ParticipationCap, req.Symbol)}, nil
+					"流动性门不可判（not_evaluated），不当作「额度无限」", c.participationCap(), req.Symbol)}, nil
 		}
-		reason, err := state.applyLiquidity(c.bounds)
+		// 运行期换出的参与率交给裁剪状态（`Bounds` 的其余字段仍来自构造期快照）。
+		effectiveBounds := c.bounds
+		effectiveBounds.ParticipationCap = c.participationCap()
+		reason, err := state.applyLiquidity(effectiveBounds)
 		if err != nil {
 			return splitClipFailure(err)
 		}
@@ -607,11 +702,11 @@ func (c *OrderChain) runGate(ctx context.Context, gate Gate, req OrderChainReque
 		if req.ADTAsOf.IsZero() {
 			return gateResult{status: GateStatusNotEvaluated,
 				reason: fmt.Sprintf("参与率已按 ADT=%v×%v 校验/裁剪，但读数没有基准日（as-of 缺失）—— 说不出算的是哪一天，不记 pass",
-					req.ADT, c.bounds.ParticipationCap)}, nil
+					req.ADT, c.participationCap())}, nil
 		}
 		return gateResult{status: GateStatusPass,
 			reason: fmt.Sprintf("participation=%v@adt=%v@asof=%s",
-				c.bounds.ParticipationCap, req.ADT, req.ADTAsOf.UTC().Format("2006-01-02"))}, nil
+				c.participationCap(), req.ADT, req.ADTAsOf.UTC().Format("2006-01-02"))}, nil
 	default:
 		return gateResult{}, fmt.Errorf("risk: 未知闸门 %q —— 认不出的门不得跳过得过", gate)
 	}
@@ -748,14 +843,48 @@ func (c *OrderChain) judgeTurnoverLedger(ctx context.Context, req OrderChainRequ
 	if c.budget.initialized && sameBudgetDay(c.budget.day, decisionTime) {
 		equity = c.budget.equity
 	}
+	// 日度比例取「当前生效值」（ADR-055 §5.2）：当日账已开账 ⇒ 沿用开账时冻结的
+	// 比例；未开账的新交易日才用运行期换出的新值。这里先按规则选口径，并在
+	// 「预算还没为当日开账」时把预算口径切到新值 —— 否则下面的 Restore 会以
+	// 「比例与冻结口径不一致」拒掉整个新交易日。
+	fraction := c.turnoverFractionFor(decisionTime)
+	if c.budget.initialized && sameBudgetDay(c.budget.day, decisionTime) {
+		fraction = c.budget.DailyFraction()
+	} else if retargetErr := c.budget.RetargetDailyFraction(decisionTime, fraction); retargetErr != nil {
+		return gateResult{status: GateStatusReject, reason: fmt.Sprintf(
+			"risk: 换手口径切换失败（账户 %s / %s）：%v —— 拒绝放行（V-35.P3）",
+			c.turnoverAccountID, budgetDate(decisionTime).Format("2006-01-02"), retargetErr)}
+	}
 	account := c.turnoverAccountID
 	tradeDay := budgetDate(decisionTime).Format("2006-01-02")
 	reading, err := c.turnoverLedger.EnsureDay(ctx, TurnoverDayRequest{
 		AccountID:     account,
 		TradeDate:     decisionTime,
 		Equity:        equity,
-		DailyFraction: c.budget.DailyFraction(),
+		DailyFraction: fraction,
 	})
+	// 当日账已按旧口径冻结（运行期改值的正常情形）：当日沿用冻结口径，不拒单。
+	// 权益不一致仍按既有语义拒绝（重启换权益不得放大当日额度），所以只在
+	// 「同一天 + 同一权益 + 冻结口径不同」时回退重试一次。
+	var frozen *TurnoverDayFrozenError
+	if err != nil && errors.As(err, &frozen) &&
+		sameBudgetDay(frozen.Reading.Day, decisionTime) &&
+		frozen.Reading.Equity == equity &&
+		frozen.Reading.DailyFraction > 0 &&
+		frozen.Reading.DailyFraction != fraction {
+		if retargetErr := c.budget.RetargetDailyFraction(decisionTime, frozen.Reading.DailyFraction); retargetErr != nil {
+			return gateResult{status: GateStatusReject, reason: fmt.Sprintf(
+				"risk: 换手口径回退到当日冻结值失败（账户 %s / %s）：%v —— 拒绝放行（V-35.P3）",
+				account, budgetDate(decisionTime).Format("2006-01-02"), retargetErr)}
+		}
+		fraction = frozen.Reading.DailyFraction
+		reading, err = c.turnoverLedger.EnsureDay(ctx, TurnoverDayRequest{
+			AccountID:     account,
+			TradeDate:     decisionTime,
+			Equity:        equity,
+			DailyFraction: fraction,
+		})
+	}
 	if err != nil {
 		return gateResult{status: GateStatusReject, reason: fmt.Sprintf(
 			"risk: 换手账不可用（账户 %s / %s）：%v —— 未开账、读不到、日历不含当日都不是「没有额度限制」，拒绝放行（V-35.P3）",

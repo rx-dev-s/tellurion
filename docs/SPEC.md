@@ -2829,6 +2829,38 @@ GET  /risk_metrics                  - legacy alias
 
 > **Source**: `cmd/analysis/handlers_risk.go` — `RiskHandler.RegisterRoutes`
 
+### 3.1 手工单风险参数配置面（ADR-055）✅ *Implemented — 2026-12-16*
+
+`risk.turnover.daily_fraction`（默认 0.2）与 `risk.liquidity.participation_cap`
+（默认 0.1）的唯一真相在 `quant.risk_param_changes`（只增：每个键的最新一行 =
+当前运行时覆盖，同时就是审计）；yaml/env 降为**种子默认值**。
+
+```
+GET  /api/risk/manual-order-params     - 生效值 / 来源 / 覆盖 / 治理值 / 种子 + 最近审计（已认证）
+PUT  /api/risk/manual-order-params     - 写入并热换出（admin）
+     {"changes":[{"key":"risk.liquidity.participation_cap","value":0.2,
+                  "expected_value":0.1}],"reason":"...","source":"api"}
+```
+
+- **优先级**（读面 `effective_source`）：治理面 `parameter_bounds.participation_cap`
+  （仅参与率）> `runtime_override`（本表最新行）> `config_seed`（yaml/env）>
+  `not_registered`（缺键 ⇒ `effective_value=null`，不是 0；对应门不适用）。
+  治理面已登记时写运行时值仍保存，但 `effective_source=governance`，UI 同屏两值。
+- **生效时机**：参与率**即时**（`atomic.Pointer` 整份换出，与 `StandardRiskEngine.policy`
+  同类）；日度比例当日换手账未开账则立即、已开账则自**下一交易日**起（当日账冻结
+  权益与口径）。研究/回测侧成交记账仍取启动期装配值，改变需重启。
+- **失败语义**：非法值 / 未知键 `400`；门未接线 `409 gate_not_applicable`（不存死旋钮）；
+  `expected_value` 与库内最新值不一致 `409 stale_value`；存储未装配/读不到 `503`；
+  启动期读库失败**拒绝启动**（读不到不等于用种子值）。
+- **审计**：who（JWT subject:role；open-access 写 `anonymous-open-access`）/ when /
+  old / new / source / reason / `X-Request-ID` 与写入同事务落在同一张表；不进订单账
+  （`quant.order_ledger` 记订单事件，参数变更不是裁决）。回滚 = 用旧值再写一行。
+- 判据：`pkg/risk.TestManualOrderRuntimeParams_*`、`cmd/analysis.TestManualOrderRiskParamsAPI_*`、
+  `pkg/storage.TestIntegration_RiskParamChanges_*`（`-tags=integration`）。
+
+> **Source**: `cmd/analysis/handlers_manual_order_risk_params.go`、`pkg/storage/risk_params.go`；
+> 裁决见 [`docs/design/adr-055-manual-order-risk-params.md`](design/adr-055-manual-order-risk-params.md)。
+
 ### 4. Execution API (/api/execution/* on :8085) ✅ *Implemented — P1-15 (ODR-021)*
 > **Status**: LiveTrader interface defined. **2026-11-10（SVC-CORE-BROKER-RETIRE）**：进程内 MockTrader / 订单存储 / XTP 适配已删除，`/api/execution/*` 的执行面是 broker HTTP（`pkg/brokerhttp`，`BROKER_URL` 缺失即装配失败）。券商适配 owner 在 `tellurion-broker`。Merged from standalone execution-service(8084) per ODR-021 (P1-15, 2026-06-12).
 

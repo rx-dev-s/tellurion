@@ -217,6 +217,8 @@ func truncateAll(t *testing.T, ctx context.Context, store *PostgresStore) {
 		// F9（ODR-078 D8）：订单账本只追加，测试间必须清空，否则
 		// ListLatestOrders 会读到上一个用例的事件。
 		"quant.order_ledger",
+		// ADR-055：风险参数流水只增，测试间必须清空（否则「最新一行」串用例）。
+		"quant.risk_param_changes",
 	}
 	for _, tbl := range tables {
 		_, err := store.pool.Exec(ctx, fmt.Sprintf("TRUNCATE TABLE %s RESTART IDENTITY CASCADE", tbl))
