@@ -204,7 +204,7 @@ verified-by: 2026-12-16 QA 前置复核（只改文档，零代码）：`CORE-S1
 > **2026-12-16 主任追加口径（覆盖此前「部署配置项」表述）**：`daily_fraction` 与 `participation_cap` 都走 **config/env**，由**后端配置提供默认值**，改配置即可生效；前端 UI 后置为**独立后续项**，单独登记，不进本条待决策清单。默认值由**实现单**落地；本条在实现单落地前保持**未完成**，不标 ✅。
 
 - **① 目标**：让 HTTP 手工单在 `risk.SourceManualOrder` 下逐门有真实输入；把可调阈值/比例收成**后端默认值 + config/env 覆盖**，部署方改配置即可生效，不依赖改代码。
-- **② 现状（2026-12-16）**：四条输入腿（接口/取数口/写入口）已落地；`daily_fraction` 与 `participation_cap` 的「后端默认值 + config/env 生效」已由本批实现单收口（见下方施工记录 2026-12-16 第七笔）⇒ 后端腿 ✅，本条不标 ✅（真栈未复跑、UI 后续项未收口）。
+- **② 现状（2026-12-16）**：四条输入腿（接口/取数口/写入口）已落地；`daily_fraction` 与 `participation_cap` 的「后端默认值 + config/env 生效」已由本批实现单收口（见下方施工记录 2026-12-16 第七笔）⇒ 后端腿 ✅；QA 真栈已复跑（同笔 ⑤）⇒ 本条不标 ✅ 只剩 UI 后续项未收口。
   - **新鲜度（V-42）**：取数口与 as-of 生产者已接；阈值当前由部署配置给出，后续实现单统一到后端默认值 + config/env。
   - **熔断（V-36）/ 冷静期（V-35.P1）**：接管态与持久化读面已接；外部成交回报流仍缺，残余指向 `CORE-V2-W5-LIVE-FILL-FEED`。
   - **换手（V-35.P3）**：账本读写与成交侧写入口已接；`daily_fraction` 目标走 config/env，后端默认值由实现单落地。
@@ -213,7 +213,7 @@ verified-by: 2026-12-16 QA 前置复核（只改文档，零代码）：`CORE-S1
 - **④ 约束与非目标**：不把逐笔 / 逐 bar 裁决做成远程调用；不伪造不可判输入来凑 pass；不在本条改 `CheckOrder` 的职责边界；UI 不在本条施工。
 - **⑤ 验收（实现单）**：改 config/env 的 `daily_fraction` / `participation_cap` 后无需改代码即生效；默认值有文档与判据；破坏验证 = 去掉默认值或覆盖逻辑 ⇒ 对应用例红。
 - **⑥ 边界**：后端配置与默认值归 core；UI 为独立后续项；触发源/取数口归属见原条（权益曲线归组合状态机，ADT 口径归 `pkg/backtest`，时戳归行情面）。
-- **开工/完成条件**：实现单已交付上述默认值与 config/env 覆盖（后端腿 ✅）；本条不转 ✅ —— 真栈复跑（🔶 未验证）与 UI 后续项收口后才转 ✅。
+- **开工/完成条件**：实现单已交付上述默认值与 config/env 覆盖（后端腿 ✅）且 QA 真栈已复跑；本条不转 ✅ —— UI 后续项收口后才转 ✅。
 
 > **2026-12-16 第七笔（后端腿）：两个手工单风险参数改为「后端配置默认值 + 改配置即生效」，UI 后置。**
 > ① **换手日度比例**：`risk.turnover.daily_fraction: 0.2`（权益比例，(0,1]）登记在
@@ -222,7 +222,8 @@ verified-by: 2026-12-16 QA 前置复核（只改文档，零代码）：`CORE-S1
 > 换手门**声明适用**：读账本 + 惰性开账 ⇒ pass/reject；账读不到/未开账/超限都拒（strict 不裁剪）。
 > ② **参与率上限**：`risk.liquidity.participation_cap: 0.1`（(0,1]）登记在同一文件；
 > 治理面 `parameter_bounds.participation_cap` 登记时**治理面优先**，后端默认值只在未登记时生效
-> （启动 WARN 点名 `source=backend_config_default`，不把默认值冒充治理裁决）。默认配置下流动性门
+> （启动 WARN 点名 `participation_cap_source=config_seed`，换手为 `daily_fraction_source=config_seed`；
+> 来源词表以 ADR-055 D2 为准，不把默认值冒充治理裁决）。默认配置下流动性门
 > 声明适用：有 ADT ⇒ pass/reject（超限按设计裁剪，裁后不足 1 股才拒），取不到 ADT ⇒
 > `not_evaluated` 点名缺读数。
 > ③ **依据与影响**：设计原先写「不写默认值」，本笔按 2026-12-16 主任指令改为「后端配置给默认值」；
@@ -239,9 +240,18 @@ verified-by: 2026-12-16 QA 前置复核（只改文档，零代码）：`CORE-S1
 > `_TurnoverAccount`（账户解析）、`TestManualOrderDefaults_OverLimitRejected`（默认值下换手超限拒单、
 > 流动性超限裁剪 + 裁后不足 1 股拒单）；`e2e/v2` 的 `checkManualOrderChainAdjudicatedByBounds`
 > 与 golden 同步改为「换手/流动性可判（pass/reject），退回『未配置/未登记』即红」。
-> ⑤ **🔶 未验证**：本机无隔离栈，`e2e/v2/TestManualOrderChain_RealStack` 未执行（仍 skip）；
-> 真实栈 evaluated 计数未复跑（预期 2–5，取决于 as-of 与 ADT 取数）。启动日志
-> `turnover_status` / `account_from_config` 与参与率 `source=backend_config_default` 未在真栈上读过。
+> ⑤ **真栈复核（2026-12-16，QA 隔离栈）**：`e2e/v2/TestManualOrderChain_RealStack` 对隔离 core
+> （commit `8c3bb48` + 隔离库 `env_v42_manual_1216` + 真 risk 快照 / broker / data-service）PASS；
+> 真实响应 `verdict=adjudicated`、`evaluated=5`、`not_evaluated=1`（熔断接管态），换手 `pass`、
+> 流动性 `pass`（ADT 读取成功）。启动日志实读：`daily_fraction=0.2` / `daily_fraction_source=config_seed`、
+> `participation_cap=0.1` / `participation_cap_source=config_seed` + WARN、`account_from_config=false`
+> （env 覆盖 `RISK_TURNOVER_DAILY_FRACTION=0.3` / `RISK_LIQUIDITY_PARTICIPATION_CAP=0.05` 生效，
+> 显式 `RISK_TURNOVER_ACCOUNT_ID=mock` 时 `account_from_config=true`，`daily_fraction_source=config_seed`）。
+> 破坏验证（隔离副本，不碰共享树）：删两键 ⇒ 启动 `turnover_status=not_configured`、`gates_evaluated=4`，
+> e2e 转红；`daily_fraction=1.5` ⇒ 装配期 `exit 1` 拒绝启动。证据：QA 主机
+> `~/qa-evidence/2026-12-16/09-core-v42-manual-order-sources/`。
+> **仍未验证**：`turnover_status=account_unresolved` 在真实装配下不可达（broker 构造要求
+> `BROKER_ACCOUNT_ID` 非空，账户回退来源恒存在；只有单测覆盖）；长回测换手记账耗时/行数增长未实测。
 > ⑥ **未完成（指向后续单，不伪装完成）**：熔断阈值触发、冷静期**触发侧**与换手账的外部成交
 > 仍缺成交回报流 —— 归 `CORE-V2-W5-LIVE-FILL-FEED`；换手账的「当日已用」只累计本服务确认的成交，
 > 外部成交不入账，因此默认配置下换手 pass 仍只说明「本服务记的成交没超限」。

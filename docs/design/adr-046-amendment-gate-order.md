@@ -443,7 +443,8 @@ pass 点名三要素 / 显式非法值装配失败）；契约腿 `risk/paramete
 **优先级与三态**（不得混成一个）：
 
 - `participation_cap`：治理面 `parameter_bounds.participation_cap` 登记时**治理面优先**；
-  未登记时才用配置默认值，并在启动 WARN 点名 `source=backend_config_default`（默认值不是治理裁决）。
+  未登记时才用配置默认值，并在启动 WARN 点名 `participation_cap_source=config_seed`
+  （换手为 `daily_fraction_source=config_seed`；来源词表以 ADR-055 D2 为准，默认值不是治理裁决）。
 - 键不存在 ⇒ 该参数为 0（本部署未登记）⇒ 对应门不声明适用，reason 点名「未配置/未登记」
   —— 删键是「关掉这道门」，不是「无约束」。
 - 键存在但值非法（≤0 / >1 / NaN / Inf）⇒ **装配期失败**，不静默回落默认值。
