@@ -148,9 +148,11 @@ func StrategyRunPreset() GatePreset {
 // 单票权重上限都被 `CheckOrder` 使用（`PortfolioReader` + `Policy`），handler 用
 // `quantity × 参考价 / 权益` 折出目标权重即可。装配口径见 `ManualOrderBounds`。
 //
-// 其余五道仍不适用，原因逐条写清「缺的是触发源/取数口，不是补一个默认值」，
-// 并指向 P0 前置单 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES`。补上任何一条之后，
-// 改动必须同时改这里、golden 用例与 ADR 台账。
+// 其余五道在**本默认装配**下不适用，原因逐条写清「缺的是触发源/取数口」，
+// 并指向 P0 前置单 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES`。装配层真的装上源
+// （或 2026-12-16 起由后端配置默认值提供换手日度比例 / 参与率上限）时，经
+// `ManualOrderPresetWith` 声明适用；补上任何一条之后，改动必须同时改这里、
+// golden 用例与 ADR 台账（ADR-046 补篇 §12.6）。
 func ManualOrderPreset() GatePreset {
 	var boundsStep GateStep
 	for _, step := range GateOrderSteps() {

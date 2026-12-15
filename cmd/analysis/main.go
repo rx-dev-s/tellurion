@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -667,6 +668,31 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 			// 拿不到权重上限或版本 ⇒ 不许装配这道门（宁可起不来，也不要悄悄判不了）。
 			deps.Logger.Fatal().Err(boundsErr).Msg("manual-order bounds assembly failed")
 		}
+		// 两个手工单风险参数的后端默认值（CORE-V2-W5-V42-MANUAL-ORDER-SOURCES，
+		// 2026-12-16）：日换手强度与参与率上限。显式非法值 ⇒ 装配期失败。
+		riskParams, paramsErr := resolveManualOrderRiskParams(deps.Viper)
+		if paramsErr != nil {
+			deps.Logger.Fatal().Err(paramsErr).Msg("manual-order risk parameter assembly failed")
+		}
+		// 参与率上限：治理面 `parameter_bounds.participation_cap` 登记时**治理面优先**；
+		// 未登记时才使用后端配置默认值（`risk.liquidity.participation_cap`），并明示
+		// 这是保守默认值而非治理裁决 —— 否则读者会把默认值当成风控主任定的上限。
+		switch {
+		case manualBounds.ParticipationCap == 0 && riskParams.ParticipationCap > 0:
+			manualBounds.ParticipationCap = riskParams.ParticipationCap
+			deps.Logger.Warn().
+				Float64("participation_cap", riskParams.ParticipationCap).
+				Str("config_key", riskLiquidityParticipationCapKey).
+				Str("source", "backend_config_default").
+				Msg("参与率上限使用后端配置默认值（治理面 parameter_bounds.participation_cap 未登记）—— 默认值是保守取值，不是治理裁决；登记后以治理面为准")
+		case manualBounds.ParticipationCap > 0 && riskParams.ParticipationCap > 0 &&
+			manualBounds.ParticipationCap != riskParams.ParticipationCap:
+			deps.Logger.Info().
+				Float64("governance_participation_cap", manualBounds.ParticipationCap).
+				Float64("config_participation_cap", riskParams.ParticipationCap).
+				Str("config_key", riskLiquidityParticipationCapKey).
+				Msg("参与率上限以治理面登记值为准；后端配置默认值不生效")
+		}
 		chainCfg := risk.OrderChainConfig{Bounds: manualBounds}
 		var applicable []risk.Gate
 		// 流动性门（V-34）：适用性由治理面决定 —— `parameter_bounds.participation_cap`
@@ -748,30 +774,35 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 					Msg("manual-order cooldown gate wired: state restored from quant.risk_cooldown_state (V-35.P1)")
 			}
 		}
-		// 换手（V-35.P3）：账户与日度比例都是**部署事实**，两个键都没配 ⇒ 门不适用
-		// （reason 点名「未配置」）；只配一个 / 配了缺账本或日历 ⇒ 拒绝启动。
+		// 换手（V-35.P3）：日度比例来自后端配置默认值
+		// （`risk.turnover.daily_fraction`，2026-12-16）；账户优先取部署事实
+		// `risk.turnover.account_id`，未配置时取订单实际报送账户
+		// `BROKER_ACCOUNT_ID`。账户与比例任一缺失 ⇒ 门不声明适用并点名缺口；
+		// 显式非法值 / 只配一半 / 配了缺账本或日历 ⇒ 拒绝启动。
 		// 配齐则同时接「读面」（EnsureDay 当日已用）与「写面」（成交后记账）——
 		// 只接读面会让当日已用永远为 0，只接写面则门不知道额度。
 		turnoverWired := false
 		if deps.Viper != nil {
-			accountSet := deps.Viper.IsSet("risk.turnover.account_id")
-			fractionSet := deps.Viper.IsSet("risk.turnover.daily_fraction")
-			if accountSet || fractionSet {
-				if !accountSet || !fractionSet {
-					deps.Logger.Fatal().
-						Bool("account_id_set", accountSet).
-						Bool("daily_fraction_set", fractionSet).
-						Msg("risk.turnover 只配了一半 —— account_id 与 daily_fraction 必须同时给出（只配一个会让人以为换手门在判）")
-				}
-				account := strings.TrimSpace(deps.Viper.GetString("risk.turnover.account_id"))
-				fraction := deps.Viper.GetFloat64("risk.turnover.daily_fraction")
-				if account == "" {
-					deps.Logger.Fatal().Msg("risk.turnover.account_id 为空 —— 换手是账户级口径，空账户不得当默认账户")
-				}
-				if !(fraction > 0 && fraction <= 1) {
-					deps.Logger.Fatal().Float64("daily_fraction", fraction).
-						Msg("risk.turnover.daily_fraction 必须落在 (0,1] —— 配置非法直接拒绝启动")
-				}
+			fraction := riskParams.DailyFraction
+			account, accountExplicit := resolveTurnoverAccount(deps.Viper, os.Getenv(brokerAccountIDEnv))
+			switch {
+			case fraction == 0 && !accountExplicit:
+				deps.Logger.Info().
+					Str("turnover_status", "not_configured").
+					Msg("manual-order turnover gate not declared applicable: risk.turnover.daily_fraction 未配置（未配置 ≠ 无额度限制）")
+			case fraction == 0:
+				deps.Logger.Fatal().
+					Bool("account_id_set", true).
+					Msg("risk.turnover.account_id 已配置但没有 risk.turnover.daily_fraction —— 账户与日度比例必须同时给出（只配一个会让人以为换手门在判）")
+			case account == "" && accountExplicit:
+				deps.Logger.Fatal().Msg("risk.turnover.account_id 为空 —— 换手是账户级口径，空账户不得当默认账户")
+			case account == "":
+				deps.Logger.Warn().
+					Str("turnover_status", "account_unresolved").
+					Str("config_key", riskTurnoverAccountIDKey).
+					Str("fallback_env", brokerAccountIDEnv).
+					Msg("manual-order turnover gate not declared applicable: 日度比例已配置，但账户身份未知（risk.turnover.account_id 未配置且 BROKER_ACCOUNT_ID 为空）")
+			default:
 				if deps.Store == nil || deps.TradingCalendar == nil {
 					deps.Logger.Fatal().
 						Bool("store_wired", deps.Store != nil).
@@ -799,6 +830,7 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 				turnoverWired = true
 				deps.Logger.Info().
 					Str("account_id", account).
+					Bool("account_from_config", accountExplicit).
 					Float64("daily_fraction", fraction).
 					Msg("manual-order turnover gate wired: read face (quant.turnover_*) + fill recorder both attached")
 			}
