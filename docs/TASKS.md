@@ -39,7 +39,7 @@ verified-by: 2026-12-15 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 立单并补接�
 - **⑥ 边界**：只改本仓 `cmd/analysis`、`pkg/{backtest,marketdata,observability,strategy,sandbox,testutil,id,storage,persistence,risk,domain}`、`internal/repoguard`、`docs/TASKS.md`（+ 归档）；超出即另立单。
 - **施工记录（逐件回写）**：
   1. ✅ 2026-12-15 零风险死壳：`setup.go` 三个 shim 与未用别名、`observability` 七个 request-id 符号（保留 `HTTPTransport` 只留指标）、`realtime_provider.go`、`strategy` 兼容区 + `LoadPlugins`（`ListStrategies` 调用点改 `GlobalList`，删两条只测兼容区的用例）、9 个零调用 `WithXxx`（`provenanceOff` 随之删除，repoguard 白名单同步）。证据：grep 零调用、`go build/vet`、`gofmt`、`pkg/{backtest,strategy,marketdata,observability}` + `internal/repoguard` 全绿；`cmd/analysis` 仅既有环境红 `TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv`（main 同红）。
-  2. ⬜ 待做：`pkg/sandbox/runner` + `pkg/sandbox/staticcheck` retire。
+  2. ✅ 2026-12-15 `pkg/sandbox/runner` + `pkg/sandbox/staticcheck` retire：grep 生产/测试零导入（仅注释与白名单）；删包、从 `unwiredPackages` 摘除并写入 `retiredPackages`（module path 单段 ⇒ agent 仓物理上无法依赖 core），同步 `docs/SPEC.md` / `docs/design/qt-decoupling/target-module-topology.md` / `pkg/mining/sandbox.go` 的失效引用。证据：`go build/vet`、`gofmt`、`internal/repoguard` 全绿。
   3. ⬜ 待做：`pkg/testutil` / `pkg/id` 删除；白名单到期字段；`pkg/sync` blocked 迁移单。
   4. ⬜ 待做：gate order 身份下沉 `pkg/domain` + 扫描扩围。
   5. ⬜ 待做：`StandardRiskEngine` panic 桩改组合 + 未接线桩分类。

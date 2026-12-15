@@ -81,10 +81,8 @@ import (
 //	包                                性质                        owner  去留 / 重开
 //	pkg/api                           工具 · API 版本化中间件      core   保留；服务统一改成 /api/v1 时接线
 //	pkg/alert/systemalert             工具 · 运维告警             core   保留；运维告警链路落地时接线
-//	pkg/testutil                      工具 · DB 集成测试底座       core   保留；有 DB 集成套件时使用
-//	pkg/id                            工具 · ULID 生成器           core   保留；订单域重建时优先复用
-//	pkg/sandbox/runner                工具 · copilot 构建沙箱      core   保留；消费者在 agent 仓，经 module 依赖
-//	pkg/sandbox/staticcheck           工具 · LLM 代码静态检查      core   保留；同上
+//	pkg/testutil                      工具 · DB 集成测试底座       core   删除（2026-12-15，零真实 import）
+//	pkg/id                            工具 · ULID 生成器           core   删除（2026-12-15，原消费者已退役）
 //	pkg/strategy/monitor              工具 · 策略健康监测          core   保留；消费者在 agent 仓
 //	pkg/mining                        工具 · 挖掘流水线            core   保留；等 AI 线执行入口
 //	pkg/sync                          工具 · 同步作业队列          core   保留；数据服务重建时重新接线
@@ -102,10 +100,10 @@ var unwiredPackages = map[string]string{
 	// pkg/id 的唯一消费者消失。broker 通道的 client_order_id 由
 	// pkg/brokerhttp 自己生成；ULID 生成器保留为订单域重建的候选。
 	"tellurion/pkg/id": "ULID 生成器；原消费者（进程内订单存储）已随 SVC-CORE-BROKER-RETIRE 删除，当前无调用者",
-	// AI 拆仓阶段 2：消费者随 pkg/ai 迁往 tellurion-agent 仓，core 侧
-	// 不再有导入者。包本体留在 core（通用基础设施），agent 经 module 依赖使用。
-	"tellurion/pkg/sandbox/runner":      "copilot build 沙箱 runner；消费者（cmd/ai 的 adapter）已随 AI 拆仓迁入 agent 仓",
-	"tellurion/pkg/sandbox/staticcheck": "LLM 生成代码的 staticcheck 校验；消费者已随 AI 拆仓迁入 agent 仓",
+	// 2026-12-15（CORE-DEAD-CODE-CLEANUP-2026-12 第 2 件）：AI 拆仓后 sandbox
+	// runner / staticcheck 在 core 内零导入者；原理由「消费者在 agent 仓、经
+	// module 依赖」与 AGENTS §0 硬规则 1 矛盾（module path 单段，任何仓无法
+	// require core），故退役并从本表删除。见 retiredPackages 同两条。
 	// 2026-12-01（CORE-V2-W5-V30-P5P6）：pkg/sandbox **根包**已从本表移除 ——
 	// WASM 宿主的 on-bar 取数已改走 sandbox.Frame（as-of 截断），越权路径写
 	// sandbox.pit_audit_log（pkg/sandbox/wasm/pit_wiring.go），因此它有了生产
@@ -206,6 +204,13 @@ var retiredPackages = map[string]string{
 	"tellurion/pkg/backtest/auction": "集合竞价撮合（9:15-9:25 / 14:57-15:00）从未接入回测引擎；重开 = 回测口径需要真实竞价成交（不是日频开盘价近似）时，按当时的引擎接口重写并补针",
 	"tellurion/pkg/trading/margin":   "融资融券账户 / 可融券判定从未接入任何链路，且当前不做实盘；重开 = broker ADR-0003 的 P1~P5 满足并启动两融业务时，按该 ADR 重建",
 	"tellurion/pkg/strategy/options": "期权定价（Black-Scholes / 二叉树）从未接入策略层，core 只做 A 股股票策略；重开 = ROADMAP 明确纳入期权策略时另立设计，不在 core 预先复活实现",
+	// 2026-12-15（CORE-DEAD-CODE-CLEANUP-2026-12 第 2 件）：AI 拆仓后这两个包
+	// 在 core 内零导入者，原白名单理由「消费者在 agent 仓、经 module 依赖」与
+	// AGENTS §0 硬规则 1 矛盾——core 的 module path 是单段 `tellurion`，任何仓
+	// 都无法 `require` 它，agent 物理上不可能 import 到这两个包。真实消费者
+	// 只在 agent 仓自己的实现里（或已不存在），故退役、不留在 core。
+	"tellurion/pkg/sandbox/runner":      "copilot build 沙箱 runner；AI 拆仓后 core 零导入者，且 module path 单段使 agent 仓无法依赖 core——退役（2026-12-15）",
+	"tellurion/pkg/sandbox/staticcheck": "LLM 生成代码的 staticcheck 校验；同上，core 零导入者且跨仓 module 依赖物理不可能——退役（2026-12-15）",
 }
 
 func TestEveryPackageHasAConsumer(t *testing.T) {

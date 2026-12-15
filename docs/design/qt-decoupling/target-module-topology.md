@@ -63,7 +63,7 @@
 | httpserver | errors | ✅ | gin 骨架，非业务 |
 | auth · authz | authz→auth | ✅ | 认证授权是横切 |
 | clock | 自身子包 | ✅ | 时间语义原语 |
-| sandbox/staticcheck · sandbox/runner | — | ✅ | 编译期静态门与进程沙箱，AI 侧与入库侧共用 |
+| ~~sandbox/staticcheck · sandbox/runner~~ | — | — | 2026-12-15 退役：AI 拆仓后 core 零导入者；module path 单段，agent 仓物理上无法依赖 core |
 | **fees · marketimpact** | 零依赖 | ❌ **留 core** | **零依赖 ≠ 该进 kit**：它们是 A 股费率与冲击模型，是**业务规则**不是工具 |
 | ~~domain~~ | fees | **✅ 独立 module（ADR-D24）** | 领域值对象；需先解 `domain → fees` 耦合（fees 仍留 core） |
 | sandbox/wasm (wazero runtime) | — | ❌ 留 core | 需逐 bar 喂数据，必须在引擎进程内（ADR-027 §2.6.1） |

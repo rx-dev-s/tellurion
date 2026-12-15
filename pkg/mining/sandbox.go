@@ -47,7 +47,7 @@ type Attestation struct {
 
 // Sandbox 是公式候选的验证沙箱。
 //
-// 与 pkg/sandbox/runner（进程隔离跑 **Go 代码**）的分工：挖掘产物是**公式
+// 与进程隔离沙箱（core 已退役的 `pkg/sandbox/runner`）的分工：挖掘产物是**公式
 // 文本**不是代码，不会编译、不会执行任意 Go——它的隔离边界就是 expression
 // DSL 本身（无 IO、无循环、算子白名单）。故本沙箱复用表达引擎的解析器 +
 // L1 闸门作为安全边界，再加「有界求值」，而不是去开子进程编译公式。
