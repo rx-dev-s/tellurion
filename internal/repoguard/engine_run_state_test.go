@@ -152,6 +152,12 @@ var engineFieldWhitelist = []string{
 	// run 账本」的装配期闸门；真正的权威判定仍在写入口按阶段现算。
 	// 与 modelDecider / portfolioChainMode 同型，故不进 engineSeedFields。
 	"authorityPhase",
+	// CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE（E-V31-3 / I-V31.P5）：名单 PIT 视图是
+	// **装配期一次性**注入的只读依赖（SetBlacklistPIT）。它不可变（asOf + 名单内容），
+	// run 内只读：知识边界在 run 起点判一次，开仓前按公告时间/生效窗口判；
+	// 不持任何 run 私有的可变态 —— 与 riskRulesProvider / modelDecider 同型，
+	// 故不进 engineSeedFields。名单内容的解析仍属装配层（pkg/risk 端口）。
+	"blacklistPIT",
 	// 种子（run 各拷一份）
 	"cache", "factor", "fundamentals", "dailyBasic", "listing", "intraday",
 	// 进程级

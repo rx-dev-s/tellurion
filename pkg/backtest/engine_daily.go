@@ -513,6 +513,11 @@ func (e *Engine) processSignalsAndExecuteTrades(
 					Msg("Open skipped: risk cooldown in effect (V-35.P5) — reduce/close is not blocked")
 				continue
 			}
+			// I-V31.P5 / E-V31-3：治理黑名单只拦开仓/加仓（卖出/减仓放行，否则无法退出）。
+			// 判不了也拒绝（见 blacklistAdmitOpen）—— 名单提供了却读不出结论不是「没有名单」。
+			if !e.blacklistAdmitOpen(signal.Symbol, date, logger) {
+				continue
+			}
 			e.executeSignalTrade(ctx, state, algo, execAlgoDiag, fillDiag, signal, effectiveTarget, plan.prices, date, execOpts, tp, logger)
 		}
 	}
@@ -593,6 +598,11 @@ func (e *Engine) processSignalsFallback(
 					Time("date", date).
 					Str("reason", reason).
 					Msg("Open skipped: risk cooldown in effect (V-35.P5) — reduce/close is not blocked")
+				continue
+			}
+			// I-V31.P5 / E-V31-3：治理黑名单只拦开仓/加仓（卖出/减仓放行，否则无法退出）。
+			// 判不了也拒绝（见 blacklistAdmitOpen）—— 名单提供了却读不出结论不是「没有名单」。
+			if !e.blacklistAdmitOpen(signal.Symbol, date, logger) {
 				continue
 			}
 			e.executeSignalTrade(ctx, state, algo, execAlgoDiag, fillDiag, signal, effectiveTarget, plan.prices, date, execOpts, tp, logger)

@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"tellurion/pkg/risk"
 )
 
@@ -49,6 +51,47 @@ func (b *BlacklistPIT) AsOf() time.Time {
 		return time.Time{}
 	}
 	return b.asOf
+}
+
+// ListID 返回名单标识（审计/启动日志用；空视图返回空串）。
+func (b *BlacklistPIT) ListID() string {
+	if b == nil {
+		return ""
+	}
+	return b.list.ListID
+}
+
+// blacklistAdmitOpen 判断开仓/加仓是否被名单挡下（I-V31.P5 / E-V31-3）。
+//
+// 返回 false 的两种来源都必须拒绝并留日志：
+//   - 命中名单（blocked）：按公告时间 + 生效窗口；
+//   - 判不了（err）：视图不可用 / 决策时点早于 as_of / 名单被改坏。
+//
+// 未接线（视图 nil）⇒ 放行，行为与接线前逐位一致。
+func (e *Engine) blacklistAdmitOpen(symbol string, day time.Time, logger zerolog.Logger) bool {
+	view := e.BlacklistPIT()
+	if view == nil {
+		return true
+	}
+	reason, blocked, err := view.Blocked(symbol, day)
+	if err != nil {
+		logger.Error().
+			Str("symbol", symbol).
+			Time("date", day).
+			Err(err).
+			Msg("Open skipped: governance blacklist PIT is undecidable — fail-closed (V-31.P5)")
+		return false
+	}
+	if !blocked {
+		return true
+	}
+	logger.Info().
+		Str("symbol", symbol).
+		Time("date", day).
+		Str("reason", reason).
+		Str("list_id", view.ListID()).
+		Msg("Open skipped: symbol blocked by governance blacklist (V-31.P5) — reduce/close is not blocked")
+	return false
 }
 
 // Blocked 报告 symbol 在决策时点 `at` 是否被名单拦截。

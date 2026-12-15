@@ -127,6 +127,17 @@ type Engine struct {
 	// Pass nil (default) to fall back to HTTP-based risk service calls.
 	riskManager *risk.RiskManager
 
+	// blacklistPIT 是治理黑名单在本 run 时间轴上的 PIT 视图（I-V31.P5 / E-V31-3）。
+	//
+	// nil = 本部署未接线（行为与接线前逐位一致）。非 nil 时：
+	//   - run 起点先做知识边界校验：首个回放日早于名单 `as_of` ⇒ run 失败
+	//     （那份名单是后来才成立的，回灌即前视）；
+	//   - 每个开仓/加仓前按公告时间 + 生效窗口拦截；卖出/减仓不受限（否则无法退出）。
+	//
+	// 与 riskManager 同一把锁：run 期间写装配字段会把 -race 变成真实数据竞争。
+	// 名单内容的来源（按 `list_version_hash` 解析）由装配层提供，本引擎只消费视图。
+	blacklistPIT *BlacklistPIT
+
 	// portfolioChainMode / portfolioChain 是 V3 组合链的生产入口（V3A-01 / R1-1）。
 	//
 	// 零值 = 未接线（等价 off），行为与接线前逐位一致。`shadow` 只计算目标组合
@@ -1469,6 +1480,19 @@ func (e *Engine) runBacktestInternal(ctx context.Context, state *BacktestState) 
 	}
 
 	logger.Info().Int("trading_days", len(tradingDays)).Msg("Retrieved trading days")
+
+	// I-V31.P5 / E-V31-3：名单 PIT 的知识边界在 run 起点定论。
+	//
+	// 名单的 `as_of` 是这份内容成立的时点；回放里出现早于它的决策日 = 拿后来
+	// 才成立的名单回测过去（事后回灌）。这时必须**失败**，不能「按这份名单拦截」
+	// —— 后者会产出一份看起来合理的净值曲线，却是用未来信息算的。
+	// 用交易日而不是 StartDate 判：StartDate 落在周末/节假日时不会误伤。
+	if view := e.BlacklistPIT(); view != nil && tradingDays[0].Before(view.AsOf()) {
+		return nil, apperrors.New(apperrors.ErrCodeInvalidInput, fmt.Sprintf(
+			"governance blacklist PIT: first replay day %s precedes list %q as_of %s — 事后名单不得回灌（V-31.P5）",
+			tradingDays[0].Format("2006-01-02"), view.ListID(), view.AsOf().Format(time.RFC3339))).
+			WithOperation("RunBacktest")
+	}
 
 	// V-35.P3：换手记账的成交侧接线。日历 = 本 run 的交易日集合（数据面给出，
 	// 不新造）；账户 = `backtest:<runID>`（研究成交不写实盘账户）。未接线 ⇒ nil，
@@ -2889,6 +2913,28 @@ func (e *Engine) GetRiskManager() *risk.RiskManager {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.riskManager
+}
+
+// SetBlacklistPIT 接线治理黑名单的回测 PIT 视图（I-V31.P5 / E-V31-3）。
+//
+// 传 nil = 关闭（默认，行为与接线前逐位一致）。视图由装配层按快照
+// `governance_blacklist.list_version_hash` 解析名单后构造（`NewBlacklistPIT`）；
+// 引擎不持有名单来源、不做内容寻址 —— 那两件事的唯一入口在 `pkg/risk`。
+//
+// 为什么是引擎级字段而不是 runContext 级：视图不可变（asOf + 名单内容），
+// 同一台 Engine 上并发 run 共用同一份名单快照是正确语义；反过来，把名单
+// 内容按 run 复制一份会让「这个 run 用的是哪版名单」有两个答案。
+func (e *Engine) SetBlacklistPIT(view *BlacklistPIT) {
+	e.mu.Lock()
+	e.blacklistPIT = view
+	e.mu.Unlock()
+}
+
+// BlacklistPIT 返回当前接线的名单 PIT 视图（nil = 未接线）。
+func (e *Engine) BlacklistPIT() *BlacklistPIT {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.blacklistPIT
 }
 
 // SetCooldownConfig 接线 V-35.P5 的冷静期（E-V35-3）：此后每个 run 都会用
