@@ -86,14 +86,13 @@
 | CORE-V3-M4-E2E | M4 回退语义与确定性端到端腿（T6 core 腿） | 2026-12-08 | 九、V3.0 M4 施工单（2026-12-08，已授权） | [原文](#task-CORE-V3-M4-E2E) |
 | CORE-V3-M4-MODEL-WIRING | M4 T4 生产接入（配置 → 宿主 → 引擎 / 日循环） | 2026-12-08 | 九、V3.0 M4 施工单（2026-12-08，已授权） | [原文](#task-CORE-V3-M4-MODEL-WIRING) |
 
-## 检索索引 · 2026-12-16 终局收口（7 条）
+## 检索索引 · 2026-12-16 终局收口（6 条）
 
 > 2026-12-16 主任终局收口（10 项评审 1–8 条）的 core 腿。关闭项保留重开条件；并入项在母单补记录。
 > 检索：`grep -n "<任务ID>" docs/archive/tasks-archive-2026-12.md`。
 
 | ID | 标题 | 最终落点 | 原分区 | 原文 |
 |---|---|---|---|---|
-| CORE-V2-W5-V42-MANUAL-ORDER-SOURCES | 手工单剩余四道闸门的输入腿（触发源/取数口） | 实现已落 + 部署配置项 + 指针（不标全绿） | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-W5-V42-MANUAL-ORDER-SOURCES) |
 | CORE-V2-GATES-UNWIRED | 四条孤立门禁未接线（agent 表达式对拍已收口） | 已知边界（长期登记，不占施工槽） | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-GATES-UNWIRED) |
 | CORE-AI-GEN-WASM-CARRIER | AI 生成源码的载体口径收敛（C1–C6 已落地；⑤ 压测票池受数据面限制） | 收口（⑤ 写数据面重开条件） | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-AI-GEN-WASM-CARRIER) |
 | CORE-V2-V40-LOCKED-PARAMS-RECORD | 锁定值的持久化与执行侧复验 | 收口（(b) 已交付；(a) 继续冻结） | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-V40-LOCKED-PARAMS-RECORD) |
@@ -2089,28 +2088,14 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 
 ---
 
-## 三十三、2026-12-16 主任终局收口（10 项评审 1–8 条，core 腿）
+## 三十三、2026-12-16 主任终局收口（10 项评审 1–8 条，core 腿；1 条改回活跃层）
 
 > 来源：主任 2026-12-16 决定。本批只改台账与文档，零业务代码（唯一例外：`cmd/analysis/main.go`、
-> `pkg/risk/order_chain.go` 的过期注释按第 1 条订正；`config/analysis-service.yaml` 的注释示例同步）。
-> 收口原则：关闭项保留重开条件；并入项在母单补记录；**不把部署配置项写成「已完成」，不把不可判写成通过**。
-> 过期表述按 2026-12-15 接线事实订正：ADT 取数口已接（`wiring.NewADTSource`）、新鲜度阈值已在本部署登记
-> 为 `4h/72h`（仍是部署期决策，不写代码默认值）。
-
-<a id="task-CORE-V2-W5-V42-MANUAL-ORDER-SOURCES"></a>
-
-### CORE-V2-W5-V42-MANUAL-ORDER-SOURCES · 手工单剩余四道闸门的输入腿（触发源/取数口）[P0] ✅ 2026-12-16 收口
-
-- **最终落点**：实现已落 + 部署配置项 + 指针。四条输入腿 2026-12-15 全部落地；能真判的门由真实输入决定，剩余是部署配置与外部成交回报流，**不标全绿**。
-- **逐门现状**：
-  - **硬边界（V-33）**：与 `CheckOrder` 同一份限额，`verdict=adjudicated`。
-  - **新鲜度（V-42）**：`ReferenceQuoteReader` + `SessionFreshnessConfig` 已接；`risk.freshness.max_trading_age` / `max_wall_age` 本部署登记 `4h/72h`（部署期决策，不写代码默认值）；持仓行 `broker_position` 无时戳时仍 `not_evaluated` 并点名「不可判」。
-  - **熔断（V-36）**：只裁决接管态；阈值触发缺权益时序观测生产者 → 指向 `CORE-V2-W5-LIVE-FILL-FEED`。
-  - **冷静期（V-35.P1）**：持久化读面已接；触发侧写入口已接（`wiring.CooldownStopLossProducer`），外部成交回报流仍缺 → 指向 `CORE-V2-W5-LIVE-FILL-FEED`。
-  - **换手（V-35.P3）**：账本读/写面与 `wiring.TurnoverFillProducer` 已接；`risk.turnover.account_id` / `daily_fraction` 属**部署配置**，未配置 ⇒ 门保持 `not_evaluated` 并点名「未配置」，不为凑绿编账户或比例。
-  - **流动性（V-34）**：`participation_cap` 已登记时才声明适用，`wiring.NewADTSource` 已接 ADT 取数口（口径/算法唯一在 `pkg/backtest`）；本次读数缺失或无 as-of ⇒ `not_evaluated`；未登记 ⇒ 不在适用集，不 503。
-- **订正（2026-12-16）**：条目原文中「没有 ADT 取数口」「阈值未配置 ⇒ 不适用」等表述已过期，按上表订正；`cmd/analysis/main.go` 与 `pkg/risk/order_chain.go` 的对应注释同步（只改注释，不改运行行为；缺读数时的 reason 文案沿用 2026-12-01 措辞）。
-- **重开条件**：① 任一门的真实生产者出现（权益曲线观测、带时戳行情快照、外部成交回报流）；② 出现第一个生产 `Blend` 生产者；③ 实盘通道开启前的门禁评审要求手工单逐门可评。任一成立即重开，另立施工单。
+> `pkg/risk/order_chain.go` 的过期注释订正；`config/analysis-service.yaml` 的注释示例同步）。
+> **同日追加口径**：`CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 改为「后端配置提供默认值、改配置即可生效，
+> 前端 UI 后置为独立后续项」；该条**保持未完成（等实现单）**，已改回活跃层，不在本节条目内。
+> 收口原则：关闭项保留重开条件；并入项在母单补记录；**不把不可判写成通过，不把未完成项标 ✅**。
+> 过期表述按 2026-12-15 接线事实订正：ADT 取数口已接（`wiring.NewADTSource`）、新鲜度阈值已在本部署登记为 `4h/72h`。
 
 <a id="task-CORE-V2-GATES-UNWIRED"></a>
 
