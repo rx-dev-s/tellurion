@@ -75,6 +75,7 @@ func sampleReport() *btstate.RunMonitorReport {
 			MaxDrawdown:   0.02,
 			WinRate:       0.45,
 		},
+		Baseline: backtest.MissingMonitorBaseline(),
 	}
 }
 
@@ -102,6 +103,31 @@ func TestBacktestMonitorSurface_WithReport(t *testing.T) {
 	require.True(t, ok, "读面缺少 drift 结论：%v", body)
 	require.Equal(t, true, drift["available"])
 	require.Equal(t, true, drift["detected"])
+
+	// CORE-V2-P2A-B：没有 champion 基线时 baseline 必须是显式 unavailable，
+	// 且带 baseline_missing 原因 —— 不得省略，也不得写成 ok。
+	baseline, ok := body["baseline"].(map[string]any)
+	require.True(t, ok, "读面缺少 baseline 结论：%v", body)
+	require.Equal(t, "unavailable", baseline["status"])
+	require.Equal(t, "baseline_missing", baseline["reason"])
+	require.NotContains(t, baseline, "identity_hash", "没对照就没有基线身份")
+}
+
+func TestBacktestMonitorSurface_NoReportStillDeclaresBaselineMissing(t *testing.T) {
+	handler := newBacktestMonitorHandler(
+		fakeMonitorSource{report: nil, found: true},
+		func(context.Context, string) (*backtest.Job, error) { return nil, nil },
+		time.Now,
+	)
+
+	rec := serveMonitorRequest(t, handler, "run-2b")
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	body := decodeMonitorBody(t, rec)
+	baseline, ok := body["baseline"].(map[string]any)
+	require.True(t, ok, "没有监控结论时也必须显式声明基线缺失：%v", body)
+	require.Equal(t, "unavailable", baseline["status"])
+	require.Equal(t, "baseline_missing", baseline["reason"])
 }
 
 func TestBacktestMonitorSurface_StateWithoutReport(t *testing.T) {

@@ -137,6 +137,38 @@ type HMMEstimateSummary struct {
 	ProvenanceError string `json:"provenance_error,omitempty"`
 }
 
+// 基线对照的三态（CORE-V2-P2A-B）。
+//
+// 与 run 级 `Status` 是两条独立的轴：run 级回答「本 run 的监控算出来了没、
+// 有没有不利漂移」，baseline 回答「和冻结的 champion 比，这次是好还是差」。
+// 没有 champion 基线时只能是 `unavailable` —— **它不是 pass**，也不得用
+// 滚动历史窗 / 上一次 run 伪造基线（周报口径见 docs/monitor-weekly-report.md）。
+const (
+	// MonitorBaselineOK 表示有 champion 基线，且本次 run 未劣于基线。
+	MonitorBaselineOK = "ok"
+	// MonitorBaselineDegraded 表示有 champion 基线，且本次 run 劣于基线。
+	MonitorBaselineDegraded = "degraded"
+	// MonitorBaselineUnavailable 表示**没法对照**（没有 champion 基线）。
+	MonitorBaselineUnavailable = "unavailable"
+)
+
+// BaselineReasonMissing 是「没有 champion 基线」的原因码。
+//
+// P1d 冻结并填值之前，本仓没有任何诚实基线可用；这个原因码是读面与周报
+// 区分「没对照」与「对照通过」的唯一依据。
+const BaselineReasonMissing = "baseline_missing"
+
+// BaselineSummary 是一次 run 的 champion 基线对照结论（CORE-V2-P2A-B）。
+//
+// 恒有值：没有 champion 基线时 Status=unavailable 且 Reason=baseline_missing，
+// IdentityHash 为空 —— 没对照就没有基线身份。可用状态下 IdentityHash 是所
+// 对照 champion 的身份 hash（`internal/champion` 的 `sha256:<hex>`）。
+type BaselineSummary struct {
+	Status       string `json:"status"`
+	Reason       string `json:"reason,omitempty"`
+	IdentityHash string `json:"identity_hash,omitempty"`
+}
+
 // SizingSummary 是一次 run 的仓位裁剪记账（CORE-RISK-TREND-MULTIPLIER-CAP-ORDER）。//
 // 为什么必须进监控面：趋势乘数（bull 1.1 / bear 0.7）在 medium/low 波动档会被
 // 单票上限截断；只报最终权重的话，「乘数生效」与「乘数被上限吃掉」两种 run
@@ -209,6 +241,9 @@ type RunMonitorReport struct {
 	HMM HMMEstimateSummary `json:"hmm"`
 	// Sizing 是本 run 的仓位裁剪记账。由 run 收尾时填（engine.go 的
 	// runBacktestInternal）；零值 = 本 run 没有产出任何 sizing 结果。
-	Sizing      SizingSummary `json:"sizing"`
-	Unavailable []string      `json:"unavailable,omitempty"`
+	Sizing SizingSummary `json:"sizing"`
+	// Baseline 是 champion 基线对照结论（CORE-V2-P2A-B）。P1d 冻结并填值前
+	// 恒为 `unavailable` + `baseline_missing`：读面据此区分「没对照」与「对照通过」。
+	Baseline    BaselineSummary `json:"baseline"`
+	Unavailable []string        `json:"unavailable,omitempty"`
 }

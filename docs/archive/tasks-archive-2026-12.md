@@ -5,7 +5,7 @@
 
 ---
 
-## 检索索引（2026-12-15 全量归档 · 69 条）
+## 检索索引（2026-12-15 全量归档 · 70 条）
 
 > 本节只索引 §三十二 的活跃台账全量归档；§三十 / §三十一 是施工记录与跨仓收口，各自标题下的表格已可检索。检索：`grep -n "<任务ID或commit>" docs/archive/tasks-archive-2026-12.md`。
 
@@ -51,6 +51,7 @@
 | CORE-V2-P1C-DELISTED-UNIVERSE | P1c 回测 universe 含退市标的的证据 | 2026-11-30 | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-P1C-DELISTED-UNIVERSE) |
 | CORE-V2-P1D-A-CHAMPION-IDENTITY | P1d 的机制半边：身份口径与冻结清单骨架 | 2026-11-30 | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-P1D-A-CHAMPION-IDENTITY) |
 | CORE-V2-P2A-A-MONITOR-SKELETON | P2a 的接线骨架：drift 实现 + run 收尾汇总 + 只读监控面 | 2026-11-30 | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-P2A-A-MONITOR-SKELETON) |
+| CORE-V2-P2A-B-MONITOR-BASELINE | P2a-b：基线缺失三态（`baseline_missing`）与周报口径 | 2026-12-15 | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-P2A-B-MONITOR-BASELINE) |
 | X-PROBE-CANONICAL-HEALTHZ | 探针名统一为 `/healthz`（core + agent） | 2026-11-30 | 四、跨仓批次（X-，本仓为协调伞） | [原文](#task-X-PROBE-CANONICAL-HEALTHZ) |
 | X-COVERAGE-FLOOR | 12 仓覆盖率门统一抬到实测低 5 点 | 2026-11-30 | 四、跨仓批次（X-，本仓为协调伞） | [原文](#task-X-COVERAGE-FLOOR) |
 | CORE-V2-KIT-V060-CAPABILITY | kit `v0.6.0` pin + 服务令牌 capability 重签口径（I-V02.P1 core 腿） | 2026-12-01 | 六、v2.0 V-06 / V-08 与依赖 pin 升级（2026-12-01） | [原文](#task-CORE-V2-KIT-V060-CAPABILITY) |
@@ -1068,6 +1069,20 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 - **⑤ 验收**（可机械执行）：① `go test ./pkg/backtest -run 'TestP2A_MonitorWired|TestP2A_MonitorFailureVisible' -count=1` 与 `go test ./cmd/analysis -run TestBacktestMonitorSurface -count=1` PASS；② 真 run 收尾后读面出现 `regime` 与 `drift` 两类结论字段、非空且带 `computed_at`；③ 失败腿：检测器报错 ⇒ 读面 `monitor_unavailable` + `drift_detector_error`（不静默、不返回旧值）；④ 破坏验证：摘掉 `SetMonitorReport` 调用 ⇒ `TestP2A_MonitorWired` 红；`monitorStatus` 直接返回 `ok` ⇒ 漂移降级用例红。
 - **⑥ 边界**：监控装配与读面在 core；压力检验归 `tellurion-analytics`；周报调度归 `tellurion-orchestration`。
 - **施工记录（2026-11-30）**：新增 `pkg/strategy/monitor/drift.go`（`TwoWindowDriftDetector`，零值可用）+ 9 条用例（含 1 条与 `StrategyMonitor.CheckStatus` 的合流用例，顺带覆盖此前零覆盖的 `Stop/Restart/SetWindowSize/String`）；新增 `pkg/backtest/state/monitor_report.go`（`RunMonitorReport` 三态 + 四段载荷）与 `state.go` 的 `SetMonitorReport`/`MonitorReport`（副本语义、冻结后拒写）；新增 `pkg/backtest/monitor_report.go`（`buildRunMonitorReport` 纯函数）与 `engine.go` 接线（日循环 `regimeObservations` → 收尾汇总 → 结构化日志 `monitor_status`）；新增 `cmd/analysis` 的 `newBacktestMonitorHandler`（三态 + 两种「没有」分开措辞）；`docs/openapi.yaml` 增 `/api/backtest/{id}/monitor`；`internal/repoguard` 两条白名单同步（`monitorDetector` 进 Engine 字段白名单；`pkg/strategy/monitor` 移出未接线包表 —— 它重新有了生产导入者，`internal/champion` 以 P1d-a 理由登记）。覆盖率：`drift.go` 100%、`pkg/strategy/monitor` 95.0%、`pkg/backtest` 82.5%、`pkg/backtest/state` 92.8%、新 handler 100%。**未覆盖**：真栈腿（一次真实 run 后读面出两类结论）+ 周报/基线对照口径 —— 前者因 `tellurion-next` 隔离栈被百次预跑占用，待预跑结束后补证；后者归 P2a-b。
+
+<a id="task-CORE-V2-P2A-B-MONITOR-BASELINE"></a>
+
+### CORE-V2-P2A-B-MONITOR-BASELINE · P2a-b：基线缺失三态与周报口径 [P2] ✅ 2026-12-15
+
+> 档 5（v2 门禁）· 来源：ODR-076 D3 的 P2a 拆分 b 段 · 依赖：无（不依赖 P1d 填值）
+
+- **① 目标**：monitor 读面把「没有 champion 基线」显式表达成 `unavailable` / `baseline_missing`，并给出周报口径；不得把缺失当 pass，也不得用滚动历史窗伪造基线。
+- **② 上下文（实测）**：`pkg/backtest/monitor_report.go` 的 run 收尾汇总已有 regime / drift / 性能三段；读面 `GET /api/backtest/:id/monitor` 只回这三段 + `unavailable`；`internal/champion` 的身份机制已落（P1d-a）但 `docs/v1-champion.md` 仍 `status: unfrozen`，没有任何可用基线值；P1d 填值归父单。
+- **③ 要求**：① `pkg/backtest/state` 增 `BaselineSummary`（`status` 三态 `ok` / `degraded` / `unavailable` + `reason` + `identity_hash`）并挂进 `RunMonitorReport`；② run 收尾恒填 `MissingMonitorBaseline()`（`unavailable` + `baseline_missing`，`identity_hash` 空）；③ HTTP 读面三种回答都带 `baseline`；④ 新增 `docs/monitor-weekly-report.md` 定义单 run 字段、三态、周级聚合与无基线表达；⑤ 不做调度、不填基线值、不改 contracts、不改 run 的逐 bar 热路径。
+- **④ 约束与非目标**：基线缺失是独立轴，不得改写 run 级 `status`（否则 P1d 前所有 run 恒 `monitor_unavailable`）；不得用滚动历史窗 / 上一次 run 顶替基线；不做周报聚合实现与调度（归 `tellurion-orchestration`）；不等 P1d。
+- **⑤ 验收**：`go test ./pkg/backtest -run 'TestBuildRunMonitorReport_BaselineMissingIsNotPass|TestMissingMonitorBaseline|TestP2A_MonitorWired' -count=1` PASS；`go test ./cmd/analysis -run TestBacktestMonitorSurface -count=1` PASS；读面 JSON 的 `baseline.status=unavailable` + `reason=baseline_missing` 在「有结论 / 无结论」两个分支都成立；破坏验证：把 `MissingMonitorBaseline()` 改成 `Status: MonitorBaselineOK` ⇒ 基线缺失用例红，逐字节还原后复绿。
+- **⑥ 边界**：core 的读面字段与口径文档；周报调度归 `tellurion-orchestration`；champion 身份与真实基线值归 `internal/champion` + `CORE-V2-P1D-FREEZE-V1`。
+- **施工记录（2026-12-15）**：`pkg/backtest/state/monitor_report.go` 增 `BaselineSummary`、三态常量与 `RunMonitorReport.Baseline`；`pkg/backtest/monitor_report.go` 增 `MissingMonitorBaseline()` 并在 run 收尾默认填缺失；`pkg/backtest/aliases.go` re-export；`cmd/analysis/handlers_backtest.go` 三处响应加 `baseline`；`docs/openapi.yaml` 补 `baseline` schema 与说明；新增 `docs/monitor-weekly-report.md` 并登记 `docs/README.md`；测试 3 条 + 两处断言。**未覆盖（如实）**：真实基线对照值（P1d 未填）、周报聚合实现与调度（归 orchestration）、真栈一次周报产出。
 
 **归档分组 · §四、跨仓批次（X-，本仓为协调伞）（2 条）**
 
