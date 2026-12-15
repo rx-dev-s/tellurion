@@ -670,8 +670,9 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 		chainCfg := risk.OrderChainConfig{Bounds: manualBounds}
 		var applicable []risk.Gate
 		// 流动性门（V-34）：适用性由治理面决定 —— `parameter_bounds.participation_cap`
-		// 登记了才声明适用。本链还没有 ADT 取数口，所以门会记 `not_evaluated` 并点名
-		// 缺读数（不阻塞下单）；**未登记（nil）时根本不进适用集**，也不 503 ——
+		// 登记了才声明适用；登记后由 `wiring.NewADTSource` 接上取数口（口径/算法唯一在
+		// `pkg/backtest`），本次取不到读数时门才记 `not_evaluated` 并点名缺读数
+		// （不阻塞下单）。**未登记（nil）时根本不进适用集**，也不 503 ——
 		// 治理面没登记一个值不等于停机。
 		if manualBounds.ParticipationCap != 0 {
 			// ADT 取数口（I-V34.P5）：口径与算法取自 `pkg/backtest`，这里只接
