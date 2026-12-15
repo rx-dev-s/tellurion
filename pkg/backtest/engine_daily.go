@@ -1054,9 +1054,7 @@ func (e *Engine) processStopLosses(
 ) []stopLossFill {
 	var stopLossed []stopLossFill
 
-	e.mu.RLock()
-	rm := e.riskManager
-	e.mu.RUnlock()
+	rm := e.riskManagerSnapshot()
 
 	if rm == nil {
 		return stopLossed

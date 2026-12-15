@@ -2193,9 +2193,7 @@ func (e *Engine) assessRegimeWithHMM(
 		}, nil
 	}
 
-	e.mu.RLock()
-	rm := e.riskManager
-	e.mu.RUnlock()
+	rm := e.riskManagerSnapshot()
 
 	if rm != nil {
 		assessment, err := rm.AssessRegimeWithHMM(ctx, allData, hmmSession)
@@ -2531,9 +2529,7 @@ func maxSignalComposite(group []domain.Signal, dir cdom.Direction) float64 {
 // Requires an in-process RiskManager (via SetRiskManager); the remote HTTP
 // risk-service fallback was removed in CORE-RISK-REMOTE-FALLBACK-DEAD.
 func (e *Engine) calculatePosition(ctx context.Context, rc *runContext, signal domain.Signal, portfolio *domain.Portfolio, regime *cdom.MarketRegime, currentPrice float64) (domain.PositionSize, error) {
-	e.mu.RLock()
-	rm := e.riskManager
-	e.mu.RUnlock()
+	rm := e.riskManagerSnapshot()
 
 	riskSignal := signalForRiskSizing(signal)
 
@@ -2565,9 +2561,7 @@ func (e *Engine) calculatePositionsBatch(
 	pricesCache map[string]float64,
 	marketDataCache map[string][]domain.OHLCV,
 ) (map[string]domain.PositionSize, error) {
-	e.mu.RLock()
-	rm := e.riskManager
-	e.mu.RUnlock()
+	rm := e.riskManagerSnapshot()
 
 	if rm != nil {
 		riskSignals := make([]domain.Signal, len(signals))
@@ -2684,9 +2678,7 @@ func (e *Engine) checkStopLosses(ctx context.Context, tracker *Tracker, prices m
 		return nil, nil
 	}
 
-	e.mu.RLock()
-	rm := e.riskManager
-	e.mu.RUnlock()
+	rm := e.riskManagerSnapshot()
 
 	if rm != nil {
 		// 持仓来自 map，遍历顺序随机 —— 定序后再交给风险管理器（P1-14）。
@@ -2713,9 +2705,7 @@ func (e *Engine) checkStopLossesWithATR(ctx context.Context, tracker *Tracker, p
 		return nil, nil
 	}
 
-	e.mu.RLock()
-	rm := e.riskManager
-	e.mu.RUnlock()
+	rm := e.riskManagerSnapshot()
 
 	if rm != nil {
 		// 持仓来自 map，遍历顺序随机 —— 定序后再交给风险管理器（P1-14）。
@@ -2906,6 +2896,19 @@ func (e *Engine) SetRiskManager(rm *risk.RiskManager) {
 // GetRiskManager returns the currently attached in-process RiskManager (P1-19).
 // Returns nil if not set.
 func (e *Engine) GetRiskManager() *risk.RiskManager {
+	return e.riskManagerSnapshot()
+}
+
+// riskManagerSnapshot 是引擎内部读 `e.riskManager` 的**唯一**入口。
+//
+// 为什么不直接在调用点写 `e.riskManager`：它是装配期注入、run 期间只读的字段，
+// 但写入发生在 `SetRiskManager`（持 `e.mu`）。调用点各自加锁/不加锁地直读，
+// 迟早会出现一次「有人少写两行锁」的数据竞争 —— 那正是 `-race` 会红而人眼
+// 看不出的形态（CORE-RISK-SNAPSHOT-RELOAD 把这些读点收成一个访问器）。
+//
+// 读到的指针在 run 期间不会变化（换风控 = 重新装配），所以拿到后可以放心在
+// 整个仓位计算 / 止损检查里复用同一个实例。
+func (e *Engine) riskManagerSnapshot() *risk.RiskManager {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.riskManager

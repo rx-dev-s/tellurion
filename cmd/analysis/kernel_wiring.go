@@ -78,6 +78,11 @@ type AnalysisWiring struct {
 	// RiskGate 是订单报送前的同步裁决闸门（P1a④）：手工下单与
 	// ExecEngine.Submit 共用。nil = 未装配（消费点必须 fail-closed 拒绝）。
 	RiskGate *risk.StandardRiskEngine
+	// RiskSnapshotReloader 是运行期快照热刷新（CORE-RISK-SNAPSHOT-RELOAD）。
+	//
+	// nil = 未启用（`risk_service.snapshot_reload_interval` 缺省 0，或本部署
+	// 未接 risk）——此时行为与接线前逐字节一致：限额只在启动期加载一次。
+	RiskSnapshotReloader *wiring.RiskSnapshotReloader
 	// PortfolioReader 是 RiskGate 与闸门链**共用的那一个**账户/参考价读取器
 	// （V-42.P4 新鲜度取数口）：两个消费点各建一个会让「同一个价」出现两份
 	// 取数结果（ADR-048 D1 的同源纪律）。
@@ -292,6 +297,26 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 	if gateErr != nil {
 		return nil, fmt.Errorf("kernel: 同步裁决闸门构造失败: %w", gateErr)
 	}
+
+	// CORE-RISK-SNAPSHOT-RELOAD（方案 B）：运行期快照轮询。
+	//
+	// 默认关闭（`risk_service.snapshot_reload_interval` 缺省 0）。开启后每间隔
+	// 调一次 risk 已有的 `POST /api/risk/resolve {"ruleset":"latest"}`：
+	// hash 没变就什么都不做，变了就整份换进上面这个闸门（原子，无半份规则）；
+	// 失败保留旧快照并打 error 日志，绝不清空、绝不退回出厂限额。
+	//
+	// 装配失败（间隔 < 1s / 开了却没有 resolve_url）⇒ 拒绝启动：这类配置不会
+	// 「以后自己好起来」，让它带着静默失效的开关对外服务才是更糟的选择。
+	snapshotReloader, reloadErr := wiring.NewRiskSnapshotReloader(v, riskGate, logger)
+	if reloadErr != nil {
+		return nil, fmt.Errorf("kernel: risk 快照热刷新装配失败: %w", reloadErr)
+	}
+	if snapshotReloader != nil {
+		logger.Info().
+			Str("risk_rules_hash", riskGate.Policy().RiskRulesHash).
+			Msg("risk snapshot hot reload configured (CORE-RISK-SNAPSHOT-RELOAD); " +
+				"RiskManager sizing limits and manual-order bounds still come from the startup snapshot")
+	}
 	readiness := govSource.Readiness(riskMod.Policy)
 	logger.Info().
 		Str("risk_policy_source", riskMod.Policy.Source).
@@ -314,18 +339,19 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 			"not_configured / no_core_hook 是如实登记的缺口，不是通过")
 
 	artifacts := &AnalysisWiring{
-		Engine:          strategyMod.Engine,
-		Provider:        dataMod.Provider,
-		Adapter:         dataMod.Adapter,
-		Router:          mdRouter,
-		RiskManager:     riskMod.RiskManager,
-		RiskPolicy:      riskMod.Policy,
-		RiskGate:        riskGate,
-		PortfolioReader: portfolioReader,
-		ExecutionTrader: execMod.Trader,
-		ExecutionPort:   execPort,
-		PITAuditSink:    pitAuditSink,
-		Model:           modelHost,
+		Engine:               strategyMod.Engine,
+		Provider:             dataMod.Provider,
+		Adapter:              dataMod.Adapter,
+		Router:               mdRouter,
+		RiskManager:          riskMod.RiskManager,
+		RiskPolicy:           riskMod.Policy,
+		RiskGate:             riskGate,
+		RiskSnapshotReloader: snapshotReloader,
+		PortfolioReader:      portfolioReader,
+		ExecutionTrader:      execMod.Trader,
+		ExecutionPort:        execPort,
+		PITAuditSink:         pitAuditSink,
+		Model:                modelHost,
 		// GovernanceSource 是 E-V31-2 / E-V31-3 的**同一个**名单来源：
 		// 裁决闸门与 walk-forward 窗口引擎都从这里取，禁止各自再解析一份配置。
 		GovernanceSource: govSource,

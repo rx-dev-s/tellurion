@@ -12,7 +12,7 @@ verified-by: 2026-12-16 `TASKS-SUSPEND-MERGE` 台账处置（只改文档）：`
 >
 > 状态：`⬜ 待做` / `🔶 进行中` / `⛔ 阻塞（有未解除前置）` / `⏸ 挂起（外部依赖或已裁决暂不实施；**不计入开放项**，重开须另立单并满足该条「重开条件」）` / `❌ 作废（主任裁决不做或前提证伪；**不计完成、不计入开放项**，留裁决记录）` / `✅ 完成（附日期，随即移入归档）`
 
-> **挂起计数（判据维护，勿手改）**：§一 9 · §二 0 · §三 0 · §四 0 · §五 0 · §六 1 · §七 1 · §八 0 · §九 1 · 合计 12
+> **挂起计数（判据维护，勿手改）**：§一 8 · §二 0 · §三 0 · §四 0 · §五 0 · §六 1 · §七 1 · §八 0 · §九 1 · 合计 11
 > 口径 = 各分区内 `### ` 条目标题含 `⏸` 的条数；判据 = `internal/repoguard/tasks_census_test.go`，手改数字一位即红并点名差在哪几条。下方 2026-11-12 的「18 条」是历史审计快照，不作现状读。
 
 > **台账口径订正（2026-11-12 复核查出）**：
@@ -600,7 +600,46 @@ verified-by: 2026-12-16 `TASKS-SUSPEND-MERGE` 台账处置（只改文档）：`
 > broker **继续维持 Mock 边界**、完整订单生命周期与 broker 重连**不进入 P0~P2 前置**，不得提前复活。
 > 见 [`reports/test-2026-11-30/summary.md` §8](../reports/test-2026-11-30/summary.md)。
 
-### CORE-RISK-SNAPSHOT-RELOAD · risk 快照只在启动期加载一次，无热更新 [P1] ⏸
+### CORE-RISK-SNAPSHOT-RELOAD · risk 快照只在启动期加载一次，无热更新 [P1] ✅ 2026-12-16（方案 B，core 单仓）
+
+> **施工记录（2026-12-16，方案 B = 内容寻址轮询，不新增 risk 端点、不改 contracts）**：
+> - **语义取证**：`tellurion-risk:internal/httpapi/api.go:319` 的 `resolve` 只做
+>   `svc.Resolve(rule.ResolveRequest)` 并回 `{risk_rules_hash, snapshot}`；`internal/rule/service.go:375`
+>   的 latest 分支 = 事务内按当前 active revisions 构建快照并内容寻址落库（**active 集不变 ⇒ 同一个 hash、
+>   写入幂等**）。所以「定时拉 latest + 比 hash」就是幂等的内容寻址轮询，无需 risk 推送。角色口径
+>   `internal/httpapi/policy.go` 的 `POST /api/risk/resolve = {trader, admin, service}`：core 用
+>   `resolve_token`（service 角色）即可，**risk 侧零改动**。
+> - **新增配置键**：`risk_service.snapshot_reload_interval`（env `RISK_SERVICE_SNAPSHOT_RELOAD_INTERVAL`），
+>   **默认 `"0s"` = 关闭** —— 关闭时装配返回 nil，行为与接线前逐字节一致（启动期 `LoadRiskPolicy` 一次）。
+>   > 0 才启动轮询；< 1s 启动即拒（防忙轮询打穿 risk）。
+> - **轮询 / 原子替换点**：`cmd/analysis/wiring/risk_snapshot_reload.go` 的 `RiskSnapshotReloader`
+>   （`ReloadOnce` / `Start`）；写入面 `pkg/risk/checkorder.go` 的 `(*StandardRiskEngine).ApplyPolicy`
+>   ——`StandardRiskEngine.policy` 改成 `atomic.Pointer[Policy]`，`CheckOrder` 一次裁决只取一份快照，
+>   `Policy()` 返回当前值。换出前重跑 `Validate` + 「新快照带 `governance_blacklist` 但无
+>   `BlacklistReader` ⇒ 拒换」（构造期同一条 ADR-046 D4 裁决）。装配点在
+>   `cmd/analysis/kernel_wiring.go`（`AnalysisWiring.RiskSnapshotReloader`），生命周期在 `main.go`
+>   （与 alertLoop / retention / recon 同型：`context.WithCancel` 起，关停段先停）。
+> - **失败语义**：非 200 / 超时 / 解析失败 / 响应 hash ≠ 快照自洽 hash / 换出被拒 ⇒ **保留旧快照** +
+>   error 日志（`consecutive_failures` + 当前生效 hash），不清空、不退回 `risk.BuiltinPolicy()`；
+>   启动期仍按 `LoadRiskPolicy` 的 fail-closed（取不到即拒起）。
+> - **5 处访问器改动**：`pkg/backtest` 里 `e.riskManager` 的直读全部收进
+>   `(*Engine).riskManagerSnapshot()`（`engine.go` 5 处：`detectRegime` / `calculatePosition` /
+>   `calculatePositionsBatch` / `checkStopLosses` / `checkStopLossesWithATR`，外加 `engine_daily.go`
+>   的 `processStopLosses` 1 处；`GetRiskManager` 也走同一访问器）。行为零变化，只是把「调用点各自
+>   加锁」收成一个入口，避免以后有人少写两行锁。
+> - **测试**：`cmd/analysis/wiring/risk_snapshot_reload_test.go`（A→B 换出后同一笔 5% 权重订单从放行变
+>   `position_weight` 拒绝；5 条失败腿 —— 500 / 非 JSON / hash 不符 / 无 snapshot / 快照被篡改 —— 全部
+>   「旧 hash 与旧限额原样在位」；hash 未变即 no-op；并发读 + 换出；配置门；`Start` 响应 cancel）+
+>   `pkg/risk/checkorder_apply_policy_test.go`（换出生效 / 拒换非法 policy / 拒换无名单读取器的黑名单
+>   policy / 并发读写）。**破坏验证（隔离副本 `/tmp` 复制工作树，跑完即删）**：① 失败分支改成
+>   `ApplyPolicy(BuiltinPolicy())` ⇒ `..._KeepsOldPolicyOnFailure` 三条子腿红（hash 与 max_weight 都被改回）；
+>   ② 删掉「响应 hash ≠ 快照 hash」校验 ⇒ 同名用例的 `hash 与快照内容不符` 子腿红（`An error is expected
+>   but got nil`）。还原后复绿。
+> - **未验证项（🔶 如实登记）**：① `go test -race` **本机不可执行**（无 gcc，`-race requires cgo`），
+>   并发腿只在无 race 检测器下跑过，`-race` 由 CI 覆盖；② 真栈「改一条 risk 规则 → 不重启 core → 下一笔
+>   订单按新规则裁」未实跑（需要活 risk + PG + broker mock，本环境无）；③ 只换**订单裁决**这一层：
+>   `RiskManager` 的 14 个限额（仓位计算 / 止损 / regime）与手工单硬边界 `ManualOrderBounds` 仍是启动期
+>   快照 —— 重开条件见下。
 
 - **① 目标**：运行期新增 / 调整审批规则后，core 的进程内风控能生效，不必重启。
 - **② 上下文**：`cmd/analysis/wiring/risk_rules.go` 在装配期把 risk 快照换算进 `pkg/risk`（`SVC-CORE-RISK-RETIRE` 收口时落的快照换算与 wiring 测试），运行期不再拉取；`config/analysis-service.yaml` 的 `risk_service.resolve_enabled` 也只控制启动期那一次。改风控 = 重启 core。
@@ -613,6 +652,12 @@ verified-by: 2026-12-16 `TASKS-SUSPEND-MERGE` 台账处置（只改文档）：`
 > **重开条件复核（2026-11-30）**：仍不成立 —— `tellurion-risk:docs/api-schema.md:35` 明写「**未落地**：
 > 外部推送通道」，`POST /api/risk/events` 是 core→risk 的回传而非 risk→core 推送；全仓无该运维需求记录。
 > 差 risk 的推送端点（或该需求出现）。见 [`reports/test-2026-11-30/summary.md` §8](../reports/test-2026-11-30/summary.md)。
+>
+> **2026-12-16 复核结论**：按**方案 B**（不新增风险推送端点，用既有 resolve 做内容寻址轮询）施工完毕，
+> 上述重开条件不再阻塞本单。仍挂起的**新**重开条件只有一条：**要让 `RiskManager` 的 14 个限额
+> （仓位 / 止损 / regime）与手工单硬边界也跟着热刷新** —— 那需要给 `RiskManager` 加运行期改配置入口，
+> 并回答「一个正在跑的 run 中途换数值口径算不算合法」；本单只做订单裁决层，未动。另：真栈端到端
+> （活 risk 改规则 → 不重启 → 下一笔订单按新规则裁）仍标 🔶 待 QA 环境复验。
 
 > ✅ 2026-11-30 `CORE-AUDIT-FULLSTACK-2026-11` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-AUDIT-FULLSTACK-2026-11)。
 

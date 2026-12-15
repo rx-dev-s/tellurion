@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	cdom "github.com/ruoxizhnya/tellurion-contracts/domain"
@@ -176,8 +177,21 @@ type TradabilityReader interface {
 // 其余三个方法（CalculatePosition / DetectRegime / CheckStopLoss）由组合的
 // `domain.RiskManager` 转发：本类型不再用 panic 桩假装实现，也不以
 // `domain.RiskManager` 自居。未注入时三方法返回明确错误（未接线就要说未接线）。
+//
+// ⚠️ 含 `atomic.Pointer`，**禁止值拷贝**（拷贝会让两个实例各自换出限额）。
 type StandardRiskEngine struct {
-	policy      Policy
+	// policy 是当前生效的限额。**运行期可换出**（CORE-RISK-SNAPSHOT-RELOAD）。
+	//
+	// 为什么是原子指针而不是普通字段：`CheckOrder` 在每笔订单报送 broker 之前
+	// 被调用（手工单与 ExecEngine.Submit 共用同一个实例），而快照轮询器会在
+	// 运行期换限额。热路径直接读可变字段就是数据竞争；`atomic.Pointer` 让
+	// 「读到的永远是一整份已通过 `Validate` 的 Policy」成为结构保证 ——
+	// 换出只有全有 / 全无两种结果，不存在半份规则。
+	//
+	// 指针里的 Policy 视为**不可变**：写入只发生在 `ApplyPolicy`（整份替换），
+	// 读侧只做只读访问（包括 `Blacklist` / `Overnight` / `ParameterBounds` 三个
+	// 子结构，它们自解析后无人写）。
+	policy      atomic.Pointer[Policy]
 	portfolio   PortfolioReader
 	tradability TradabilityReader
 	blacklist   BlacklistReader
@@ -213,7 +227,8 @@ func NewStandardRiskEngine(policy Policy, portfolio PortfolioReader, tradability
 	if portfolio == nil {
 		return nil, fmt.Errorf("risk: CheckOrder 需要持仓读取依赖（装配期注入）—— 没有它无法裁决单票权重上限")
 	}
-	engine := &StandardRiskEngine{policy: policy, portfolio: portfolio, tradability: tradability}
+	engine := &StandardRiskEngine{portfolio: portfolio, tradability: tradability}
+	engine.policy.Store(&policy)
 	for _, opt := range opts {
 		opt(engine)
 	}
@@ -224,8 +239,46 @@ func NewStandardRiskEngine(policy Policy, portfolio PortfolioReader, tradability
 	return engine, nil
 }
 
-// Policy 返回本引擎使用的限额（装配日志点名 Source 用）。
-func (r *StandardRiskEngine) Policy() Policy { return r.policy }
+// Policy 返回本引擎**当前生效**的限额（值拷贝，调用方拿到后不会被换出影响）。
+//
+// 装配日志点名 Source 用它；运行期刷新之后的读面（就绪态 / 诊断）也走它 ——
+// 任何地方都不许再缓存构造期的 Policy，否则「快照已换」与「判定用的还是旧值」
+// 会同时为真。
+func (r *StandardRiskEngine) Policy() Policy {
+	if r == nil {
+		return Policy{}
+	}
+	if p := r.policy.Load(); p != nil {
+		return *p
+	}
+	return Policy{}
+}
+
+// ApplyPolicy 原子换出限额（CORE-RISK-SNAPSHOT-RELOAD 的唯一写入口）。
+//
+// 语义（失败一律**不改**当前限额）：
+//   - 新 Policy 必须先过 `Validate`（构造期同一道闸）；
+//   - 新 Policy 带 `governance_blacklist` 而本进程未注入 `BlacklistReader` ⇒ 拒，
+//     否则名单门会在运行期悄悄消失（ADR-046 D4 的构造期裁决必须在换出路径上
+//     同样成立）；
+//   - 成功时整份替换，读侧只会看到旧或新，不存在中间态。
+//
+// 调用方（装配层的快照轮询器）负责在失败时保留旧快照并告警：本方法不降级、
+// 不清空、更不退回出厂默认值。
+func (r *StandardRiskEngine) ApplyPolicy(policy Policy) error {
+	if r == nil {
+		return errors.New("risk: ApplyPolicy 需要非 nil 的 StandardRiskEngine")
+	}
+	if err := policy.Validate(); err != nil {
+		return err
+	}
+	if policy.Blacklist != nil && r.blacklist == nil {
+		return fmt.Errorf("risk: 新快照带 governance_blacklist（list %s）但本进程未注入 BlacklistReader —— 名单不可解析即拒绝换出（ADR-046 D4）",
+			policy.Blacklist.ListID)
+	}
+	r.policy.Store(&policy)
+	return nil
+}
 
 // CheckOrder 订单报送前的同步裁决：身份 → 数量 → 停牌 → 单票权重。
 //
@@ -265,6 +318,9 @@ func (r *StandardRiskEngine) CheckOrder(ctx context.Context, intent OrderIntent)
 		verdict.Reason = "policy: risk engine is nil"
 		return verdict, nil
 	}
+	// 一次裁决内**只取一次**限额：整条规则链用同一份快照，中途换出不会让
+	// 前半笔用旧上限、后半笔用新上限（同一笔单的裁决必须自洽）。
+	policy := r.Policy()
 	if strings.TrimSpace(intent.Symbol) == "" {
 		verdict.Gate = string(GateOrderQuantity)
 		verdict.Reason = "quantity: order symbol is empty"
@@ -280,8 +336,8 @@ func (r *StandardRiskEngine) CheckOrder(ctx context.Context, intent OrderIntent)
 	}
 
 	// ② 治理黑名单（仅买单；卖出/减仓放行，避免名单让持仓无法退出）。
-	if !isSell && r.policy.Blacklist != nil {
-		if reason := r.blacklistReason(ctx, intent); reason != "" {
+	if !isSell && policy.Blacklist != nil {
+		if reason := r.blacklistReason(ctx, intent, policy); reason != "" {
 			verdict.Gate = string(GateOrderBlacklist)
 			verdict.Reason = reason
 			return verdict, nil
@@ -327,11 +383,11 @@ func (r *StandardRiskEngine) CheckOrder(ctx context.Context, intent OrderIntent)
 		}
 		held := view.PositionValue[intent.Symbol]
 		weight := (held + notional) / view.Equity
-		if weight > r.policy.Config.MaxPositionWeight {
+		if weight > policy.Config.MaxPositionWeight {
 			verdict.Gate = string(GateOrderPositionWeight)
 			verdict.Reason = fmt.Sprintf(
 				"position_weight: %s projected weight %.4f%% exceeds max %.4f%% (held %.2f + order %.2f over equity %.2f)",
-				intent.Symbol, weight*100, r.policy.Config.MaxPositionWeight*100, held, notional, view.Equity)
+				intent.Symbol, weight*100, policy.Config.MaxPositionWeight*100, held, notional, view.Equity)
 			return verdict, nil
 		}
 	}
@@ -345,11 +401,14 @@ func (r *StandardRiskEngine) CheckOrder(ctx context.Context, intent OrderIntent)
 //
 // 全部失败腿都返回带 `blacklist:` 前缀的原因（最终落成 `*RejectionError.Rule`），
 // 不允许把「查不到 / 对不上」翻译成「没名单所以放行」。
-func (r *StandardRiskEngine) blacklistReason(ctx context.Context, intent OrderIntent) string {
-	policy := r.policy.Blacklist
+//
+// `policy` 由 `CheckOrder` 传入（一次裁决一份：见那里的注释），不在这里再读一次
+// 原子指针 —— 否则「查名单」与「判权重」可能用上两份不同的快照。
+func (r *StandardRiskEngine) blacklistReason(ctx context.Context, intent OrderIntent, policy Policy) string {
+	listPolicy := policy.Blacklist
 	// 内容寻址与身份校验只有一份实现（`ResolveVerifiedBlacklist`）：回测 PIT 的
 	// 生产装配用同一函数，两条路径不会在「list_id / hash 对不上」上分叉。
-	list, err := ResolveVerifiedBlacklist(ctx, r.blacklist, *policy)
+	list, err := ResolveVerifiedBlacklist(ctx, r.blacklist, *listPolicy)
 	if err != nil {
 		return "blacklist: " + err.Error()
 	}
@@ -358,7 +417,7 @@ func (r *StandardRiskEngine) blacklistReason(ctx context.Context, intent OrderIn
 		return ""
 	}
 	return fmt.Sprintf("blacklist: %s blocked by governance list %s: %s (source %s, announced %s, effective %s)",
-		intent.Symbol, policy.ListID, entry.Reason, entry.Source,
+		intent.Symbol, listPolicy.ListID, entry.Reason, entry.Source,
 		entry.AnnounceTime.Format(time.RFC3339), entry.EffectiveFrom.Format(time.RFC3339))
 }
 
