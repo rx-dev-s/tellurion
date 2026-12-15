@@ -72,6 +72,10 @@ var analysisRouteCapabilities = map[string]AnalysisCapability{
 	// （route_capability_test 把 run:execute 钉在那两条运行触发路由上）。
 	"POST /api/walkforward/window-lock": CapabilityAnalysisRead,
 
+	// 盘前隔夜降级（E-V32-3）：产出当日保守上限决策，不跑回测、不下单、
+	// 不改运行期限额配置，因此只要 run:read（与 window-lock 同档）。
+	"POST /api/risk/overnight_degrade": CapabilityAnalysisRead,
+
 	// 只读 POST（纯计算，不写库）—— 只需要 run:read。
 	"POST /api/v1/ohlcv/bulk":       CapabilityAnalysisRead,
 	"POST /api/expression/validate": CapabilityAnalysisRead,

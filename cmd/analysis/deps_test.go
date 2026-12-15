@@ -45,6 +45,8 @@ func TestServerDeps_HasExpectedFields(t *testing.T) {
 		"PluginLoader",
 		"AuthSvc",
 		"RiskManager",
+		// E-V32-3：盘前隔夜降级入口用到的本次进程限额（Policy.ApplyOvernightDegrade）。
+		"RiskPolicy",
 		// V-42.P1（I-V42.P6）：模型工件 → 后处理 → 门禁 → Activate → Route 的生产管线。
 		"RouterEngine",
 		// P1a④（ODR-075 D1）：手工下单的同步裁决闸门。

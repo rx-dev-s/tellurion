@@ -101,9 +101,9 @@ func TestRoutePolicy_CoversEveryMutatingRoute(t *testing.T) {
 	assert.Equal(t, total, len(policy), "策略表里有重复条目（同一路由登记了两次）")
 }
 
-// TestRoutePolicy_ServiceTierIsPinned 钉裁-17 + 2026-12-01 裁决的登记面：
-// service 只出现在 Service 档，且整个 core 只有「无人干预出网腿」这三条
-// （回测 / walk-forward / 窗口锁签发）。
+// TestRoutePolicy_ServiceTierIsPinned 钉裁-17 + 2026-12-01 裁决 + E-V32-3 的登记面：
+// service 只出现在 Service 档，且整个 core 只有「无人干预出网腿」这四条
+// （回测 / walk-forward / 窗口锁签发 / 盘前隔夜降级）。
 func TestRoutePolicy_ServiceTierIsPinned(t *testing.T) {
 	t.Parallel()
 
@@ -112,9 +112,12 @@ func TestRoutePolicy_ServiceTierIsPinned(t *testing.T) {
 		"POST /api/walkforward",
 		// V-27.P3：编排收单时调它给窗计划盖章（service token，无人干预）。
 		"POST /api/walkforward/window-lock",
+		// E-V32-3 / I-V32.P3：盘前作业调它锁当日保守上限（service token，无人干预）。
+		"POST /api/risk/overnight_degrade",
 	}, analysisRoutePolicy.Service,
-		"core 的 service 档只该有 POST /api/backtest、POST /api/walkforward 与"+
-			" POST /api/walkforward/window-lock 三条（裁-17 + 2026-12-01 裁决 + V-27.P3）")
+		"core 的 service 档只该有 POST /api/backtest、POST /api/walkforward、"+
+			" POST /api/walkforward/window-lock 与 POST /api/risk/overnight_degrade 四条"+
+			"（裁-17 + 2026-12-01 裁决 + V-27.P3 + E-V32-3）")
 
 	// 同一条路由不得同时出现在 Trader / Admin（否则「配置泄露 = 下单权」的
 	// 那道闸就被人从另一侧绕过了）。

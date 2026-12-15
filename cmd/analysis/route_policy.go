@@ -136,6 +136,11 @@ var analysisRoutePolicy = authz.Policy{
 		// 调用方是编排（service token，无人干预）；trader / admin 照旧可调
 		// （any-of 语义，不构成功能回退）。
 		"POST /api/walkforward/window-lock",
+		// 盘前隔夜缺数据保守降仓的应用入口（E-V32-3 / I-V32.P3）。
+		// 调用方是 orchestration 的盘前作业（service token，无人干预）。
+		// 本档在 authz 里是 any-of，但 handler 内再收一次只留 service 身份
+		// （与 risk 的 blacklist resolve 不并列人角色同口径）。
+		overnightDegradeRoute,
 	},
 
 	// ── Trader：其余全部变更端点 ──

@@ -71,6 +71,10 @@ type ServerDeps struct {
 	// RiskManager — in-process risk manager (P1-15, /api/risk/*).
 	RiskManager *risk.RiskManager
 
+	// RiskPolicy 是本次进程采用的限额（= risk 快照或出厂默认）。E-V32-3 的
+	// 盘前隔夜降级入口用它产出当日保守上限决策（`Policy.ApplyOvernightDegrade`）。
+	RiskPolicy risk.Policy
+
 	// RouterEngine — V-42 `I-V42.P1` 的生产启用管线（模型工件 → 后处理 → 门禁 →
 	// Activate → Route）。nil = 未配置 `router.model_path`：决策端点 503，
 	// 不返回候选权重，更不返回分配。
