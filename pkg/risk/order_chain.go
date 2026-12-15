@@ -581,9 +581,10 @@ func (c *OrderChain) runGate(ctx context.Context, gate Gate, req OrderChainReque
 		// ADT 不可判时按来源分两种结论（2026-12-01 裁决，三种状态不得混成一个）：
 		//   - 策略 run：ADT 是它的取数口算好传进来的，未知 ⇒ **reject**（V-34：
 		//     未知流动性不得视为无约束）；
-		//   - 手工单（实盘入口）：本链没有 ADT 取数口，取不到是「不可判」⇒
-		//     **not_evaluated** 并点名缺什么，不阻塞下单；把它做成 reject 或 503
-		//     等于拿缺一个取数口把每张手工单打掉。
+		//   - 手工单（实盘入口）：取数口已由装配层接上（`wiring.NewADTSource`，
+		//     2026-12-15），本次读数缺失/不可判 ⇒ **not_evaluated** 并点名缺什么，
+		//     不阻塞下单；把它做成 reject 或 503 等于拿一次取数失败把每张手工单打掉。
+		//     （下方 reason 文案沿用 2026-12-01 的「取数口未接线」措辞，语义以本注释为准。）
 		if !positive(req.ADT) || !finite(req.ADT) {
 			if req.Source == SourceStrategyRun {
 				return gateResult{status: GateStatusReject,

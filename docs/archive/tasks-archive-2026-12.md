@@ -86,6 +86,21 @@
 | CORE-V3-M4-E2E | M4 回退语义与确定性端到端腿（T6 core 腿） | 2026-12-08 | 九、V3.0 M4 施工单（2026-12-08，已授权） | [原文](#task-CORE-V3-M4-E2E) |
 | CORE-V3-M4-MODEL-WIRING | M4 T4 生产接入（配置 → 宿主 → 引擎 / 日循环） | 2026-12-08 | 九、V3.0 M4 施工单（2026-12-08，已授权） | [原文](#task-CORE-V3-M4-MODEL-WIRING) |
 
+## 检索索引 · 2026-12-16 终局收口（7 条）
+
+> 2026-12-16 主任终局收口（10 项评审 1–8 条）的 core 腿。关闭项保留重开条件；并入项在母单补记录。
+> 检索：`grep -n "<任务ID>" docs/archive/tasks-archive-2026-12.md`。
+
+| ID | 标题 | 最终落点 | 原分区 | 原文 |
+|---|---|---|---|---|
+| CORE-V2-W5-V42-MANUAL-ORDER-SOURCES | 手工单剩余四道闸门的输入腿（触发源/取数口） | 实现已落 + 部署配置项 + 指针（不标全绿） | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-W5-V42-MANUAL-ORDER-SOURCES) |
+| CORE-V2-GATES-UNWIRED | 四条孤立门禁未接线（agent 表达式对拍已收口） | 已知边界（长期登记，不占施工槽） | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-GATES-UNWIRED) |
+| CORE-AI-GEN-WASM-CARRIER | AI 生成源码的载体口径收敛（C1–C6 已落地；⑤ 压测票池受数据面限制） | 收口（⑤ 写数据面重开条件） | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-AI-GEN-WASM-CARRIER) |
+| CORE-V2-V40-LOCKED-PARAMS-RECORD | 锁定值的持久化与执行侧复验 | 收口（(b) 已交付；(a) 继续冻结） | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-V40-LOCKED-PARAMS-RECORD) |
+| CORE-V2-V06-GBM-BASELINE | GBM 基准消费点（I-V06.P3 的另一半） | 不做，退回设计澄清 | 六、v2.0 V-06 / V-08 与依赖 pin 升级 | [原文](#task-CORE-V2-V06-GBM-BASELINE) |
+| RISK-V3-M1-RISK-EVENTS-DECISION-ID | `risk.risk_events` 的 `decision_id` / `gate` 写入面未定 | 边界关闭（risk_events 不加列） | 七、V3.0 M1 边界登记 | [原文](#task-RISK-V3-M1-RISK-EVENTS-DECISION-ID) |
+| CORE-V2-W5-V35-COOLDOWN-PRODUCER | 冷静期触发侧落库（成交 → 判据 → 状态 → 库） | 并入 `CORE-V2-W5-LIVE-FILL-FEED` | 一、未做 / 挂起 / 外部依赖 | [原文](#task-CORE-V2-W5-V35-COOLDOWN-PRODUCER) |
+
 ---
 
 ## 三十、后端测试有效性审计 17 单（2026-12-12 收口）
@@ -2071,3 +2086,89 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 - **重开条件**：broker/analytics 已删未用符号且 CI 实测转绿（`cbf4cd0` / `ecaaf9a`）；`docs` job 的 Makefile/checker 滞后已修（`071bd7c`）；**core** align-gate 已修（`cmd/dualrun` 按笔费用公差，2026-12-15）；**agent** 修 `TestAdoptionLedger_EndToEnd` 与 core→agent 快照；**orchestration** 修 promotion review 端点。
 
 - **核销（2026-12-15，只回写台账）**：登记时列的下游四处均已转绿（core align-gate / docs job、broker、analytics 见上）；本轮复核原先「未修」的两腿也已收口 —— `tellurion-agent` `d8b6160`（2026-12-15 merge PR #15）的 `Build / vet / test`、`Cross-repo guards（快照新鲜 + skip 即红）`、`build-and-deploy` 全部 `success`；`tellurion-orchestration` `f8761d9`（2026-12-15 merge #6）的 `Build & Test` 与 `build-and-deploy` 均 `success`，同仓 `ORCH-TEST-PROMOTION-REVIEW-RED` 亦 ✅ 2026-12-15。重开条件逐条满足。
+
+---
+
+## 三十三、2026-12-16 主任终局收口（10 项评审 1–8 条，core 腿）
+
+> 来源：主任 2026-12-16 决定。本批只改台账与文档，零业务代码（唯一例外：`cmd/analysis/main.go`、
+> `pkg/risk/order_chain.go` 的过期注释按第 1 条订正；`config/analysis-service.yaml` 的注释示例同步）。
+> 收口原则：关闭项保留重开条件；并入项在母单补记录；**不把部署配置项写成「已完成」，不把不可判写成通过**。
+> 过期表述按 2026-12-15 接线事实订正：ADT 取数口已接（`wiring.NewADTSource`）、新鲜度阈值已在本部署登记
+> 为 `4h/72h`（仍是部署期决策，不写代码默认值）。
+
+<a id="task-CORE-V2-W5-V42-MANUAL-ORDER-SOURCES"></a>
+
+### CORE-V2-W5-V42-MANUAL-ORDER-SOURCES · 手工单剩余四道闸门的输入腿（触发源/取数口）[P0] ✅ 2026-12-16 收口
+
+- **最终落点**：实现已落 + 部署配置项 + 指针。四条输入腿 2026-12-15 全部落地；能真判的门由真实输入决定，剩余是部署配置与外部成交回报流，**不标全绿**。
+- **逐门现状**：
+  - **硬边界（V-33）**：与 `CheckOrder` 同一份限额，`verdict=adjudicated`。
+  - **新鲜度（V-42）**：`ReferenceQuoteReader` + `SessionFreshnessConfig` 已接；`risk.freshness.max_trading_age` / `max_wall_age` 本部署登记 `4h/72h`（部署期决策，不写代码默认值）；持仓行 `broker_position` 无时戳时仍 `not_evaluated` 并点名「不可判」。
+  - **熔断（V-36）**：只裁决接管态；阈值触发缺权益时序观测生产者 → 指向 `CORE-V2-W5-LIVE-FILL-FEED`。
+  - **冷静期（V-35.P1）**：持久化读面已接；触发侧写入口已接（`wiring.CooldownStopLossProducer`），外部成交回报流仍缺 → 指向 `CORE-V2-W5-LIVE-FILL-FEED`。
+  - **换手（V-35.P3）**：账本读/写面与 `wiring.TurnoverFillProducer` 已接；`risk.turnover.account_id` / `daily_fraction` 属**部署配置**，未配置 ⇒ 门保持 `not_evaluated` 并点名「未配置」，不为凑绿编账户或比例。
+  - **流动性（V-34）**：`participation_cap` 已登记时才声明适用，`wiring.NewADTSource` 已接 ADT 取数口（口径/算法唯一在 `pkg/backtest`）；本次读数缺失或无 as-of ⇒ `not_evaluated`；未登记 ⇒ 不在适用集，不 503。
+- **订正（2026-12-16）**：条目原文中「没有 ADT 取数口」「阈值未配置 ⇒ 不适用」等表述已过期，按上表订正；`cmd/analysis/main.go` 与 `pkg/risk/order_chain.go` 的对应注释同步（只改注释，不改运行行为；缺读数时的 reason 文案沿用 2026-12-01 措辞）。
+- **重开条件**：① 任一门的真实生产者出现（权益曲线观测、带时戳行情快照、外部成交回报流）；② 出现第一个生产 `Blend` 生产者；③ 实盘通道开启前的门禁评审要求手工单逐门可评。任一成立即重开，另立施工单。
+
+<a id="task-CORE-V2-GATES-UNWIRED"></a>
+
+### CORE-V2-GATES-UNWIRED · 四条孤立门禁未接线（agent 表达式对拍已收口）[P1] 已知边界（长期登记）2026-12-16 降级
+
+> 来源：后端测试有效性审计（2026-12-12）E2 / C2 的裁决——**标注不接线**，不是接线。
+
+- **最终落点**：从「挂起 / 施工队列」降为**已知边界**长期登记；不计任务、不占施工槽、不进待决策列表。
+- **四条门禁现状**：
+  - data `internal/ingest/gate.go EvaluateQuality` —— 质量门未接进 `POST /ingest/points` 写面；七项里 3 项无实测输入，`not_evaluated`（接不上，非忘记接）。
+  - data `internal/evidence/consistency.go AuditConsistency` —— 一致性审计未接进证据链；缺同时取湖侧与宽表侧行的抽检输入，`not_evaluated`。
+  - strategy `internal/asset/v2_gate.go EvaluateV2Gate` —— v2 门未接进编译 / 登记链路；两条可达路径均 `undecidable`，且 `V2ParameterPackRef` 无生产者、`I-V42.P1~P3` 未落地。
+  - broker `internal/reconcile/gate.go GateForTCA` —— **已接线 ✅（2026-12-15）**：`POST /api/broker/reconcile` 为生产调用点。
+- **不接线 + 反证纪律**：不伪造输入、不把 `not_evaluated` 洗成 pass；反证用例 `TestQualityGate_NotEvaluatedCannotPass`、`TestConsistencyAudit_OneSidedInputIsNotAPass`、`TestV2GateUndecidable` 保持可红。
+- **重开条件**：① 任一未接线门禁接进生产调用点，并配「负例必须红」的用例；② data 质量账本 / 期望集落地，使 `EvaluateQuality` / `AuditConsistency` 有真实输入；③ strategy `I-V42.P1~P3` 判定口径与 `V2ParameterPackRef` 生产者落地。任一成立即另立施工单。
+
+<a id="task-CORE-AI-GEN-WASM-CARRIER"></a>
+
+### CORE-AI-GEN-WASM-CARRIER · AI 生成源码的载体口径收敛（C1–C6 已落地；⑤ 压测票池受数据面限制）[P2] ✅ 2026-12-16 收口
+
+- **最终落点**：C1–C6 全部落地（载体口径、生成侧形状校验、wasm ABI 提示词、编译门诊断、core 取件与宿主接线、真编译接回资产服务）；本条关闭。
+- **⑤ 压测票池（不声称完成）**：实测池 = 数据面全部可用标的 **20 只**（`market.ohlcv_daily_qfq` 共 22 个 symbol，19 只覆盖 2024-01-02～2025-12-31，另两只仅 22 / 59 根且断档）；区间 2024-01-02～2025-12-31。**库里没有 2023 年数据**，计划中的「2023–2024 × 30 票」做不到；按 plan §6.2「缺就如实登记」，不伪造票池、不把 20 票写成 30 票。批量内核与事件内核两腿均已 completed（222 笔 / 168 笔），「事件内核耗时 < 批量内核 5×」成立（1.15s vs 191.8s）。
+- **重开条件（仅 ⑤）**：data-service 补齐 2023 年数据并把可用票池扩到 30 票后，按 plan §6.2 复跑同一压测脚本；在此之前不得声称 ⑤ 完成。
+- **边界不变**：不改 ADR-024「不原生执行」结论；不为让校验通过放宽沙箱白名单；`carrier` 变更须 core / agent / strategy 三仓同步。
+
+<a id="task-CORE-V2-V40-LOCKED-PARAMS-RECORD"></a>
+
+### CORE-V2-V40-LOCKED-PARAMS-RECORD · 锁定值的持久化与执行侧复验 [P2] ✅ 2026-12-16 收口
+
+- **最终落点**：(b) 已交付并关闭；(a) 无消费者、继续冻结、明确不进 `ProvenanceView` 15 键。
+- **（b）已交付**：异步回测车道在读面显式标 `locked_params_verification = unverifiable`（202 回执 / 任务面 / 结果面三处一致），同步与技能车道 `verified`，存量行 `unrecorded`；worker 在 `RunBacktest` 前按引擎实际读口复验成本三键，漂移即 `locked_params_drift` 拒跑、不落正常产物（2026-12-09，`I-V40.P3` 成本侧）。破坏验证见 `reports/v2/E-V40-1/mutation.log`。
+- **（a）继续冻结**：锁定值进 run 身份面（`quant.run_provenance` 加列，或 run_spec 携带锁定块且 `run_spec_hash` 口径不变）仍无消费者；ADR-043 §7 冻结读面 15 键 / 14 列不变，**不进 15 键**、不得自行加键。登记位置 = ADR-043 §7 的冻结重开条件。
+- **重开条件（(a)）**：冻结面出现合法重开窗口（三仓同批：core / contracts / orchestration），一次性落，不得分期；在此之前不在别的仓的表上补键。
+- **边界**：审计读面归 `tellurion-agent`（`I-V40.P6`）；core 只记校验结论，不复制锁定值原字节。
+
+<a id="task-CORE-V2-V06-GBM-BASELINE"></a>
+
+### CORE-V2-V06-GBM-BASELINE · GBM 基准消费点（I-V06.P3 的另一半）❌ 2026-12-16 关闭（不做，退回设计澄清）
+
+- **关闭理由**：`pkg/backtest/factor_derive.go` 现有因子派生走「截面稳健 z-score → top-N」，**没有任何位置需要几何布朗运动基准**；设计只写了「接 GBM 基准」，未定义它在因子派生里判定什么（漂移基准？波动基准？用于哪一步比较？）。为一个没有消费者的基准造实现，等于凑任务。
+- **不做什么**：不新增 GBM 默认基准、不在 `factor_derive` 里硬塞比较步骤、不为消条目引入新依赖。
+- **重开条件**：实现设计 V-06 P3 或 ADR 明确 GBM 基准在 `factor_derive` 的比较对象与用途（判定什么、与哪一步比较、输出落到哪里）；判据写清后再另立施工单。kit 侧 `FitGBM` 已可用，落地无技术阻塞。
+
+<a id="task-RISK-V3-M1-RISK-EVENTS-DECISION-ID"></a>
+
+### RISK-V3-M1-RISK-EVENTS-DECISION-ID · `risk.risk_events` 的 `decision_id` / `gate` 写入面未定（待 risk 仓裁决）[P1] ✅ 2026-12-16 边界关闭
+
+- **最终落点**：**边界关闭**，不是施工完成。M1 审计闭环已由 core 自有 `quant.decision_ledger` + `RebalanceDecision.rejected[]` 覆盖；risk 仓裁决 `risk.risk_events` **不加列**（`decision_id` / `gate` 两列不落）。本 ID 不进 M1 出口。
+- **原因**：`risk.risk_events` 的 schema owner 是 risk 仓，core 全仓无 `INSERT INTO risk.*` 先例；本仓对该 schema 只有只读消费。M1 的「订单 → 决策」身份链在两处 core 自有面均可复核，再往 risk 表写等于由非 owner 仓替别人定义表语义。
+- **不做什么**：不写 `risk.*`（含 INSERT / UPDATE / 迁移 / 索引，本单零 DDL）；不为凑审计闭环在 risk 表里造行或补默认值；不把 M1 出口挂在这两列上。
+- **重开条件**：risk 仓就「谁写 / 写哪列 / payload 契约」三问落档成 ADR，并出现真实写入方与非空读方，迁移与真库用例可复核；或 M1 出口 / 部署明确要求 `risk.risk_events` 承载 `decision_id`。满足后**另立单**施工。risk 侧原文与裁决见 `tellurion-risk:docs/archive/tasks-archive-2026-12.md`。
+
+<a id="task-CORE-V2-W5-V35-COOLDOWN-PRODUCER"></a>
+
+### CORE-V2-W5-V35-COOLDOWN-PRODUCER · 冷静期触发侧落库（成交 → 判据 → 状态 → 库）[P0] ✅ 2026-12-16 并入 `CORE-V2-W5-LIVE-FILL-FEED`
+
+- **最终落点**：并入 `CORE-V2-W5-LIVE-FILL-FEED`；子条从活跃列表移除，母单补「冷静期写入口已接、缺外部成交回报流」的合并记录。
+- **已落**：`cmd/analysis/main.go` 在装配持久化读面时同批构造 `risk.NewPersistentCooldownController`（同一个 `PersistentCooldown`、同一 scope / 窗口 / 判据），经 `wiring.CooldownStopLossProducer` 挂在手工单成交侧：卖出且成交前持仓成本与成交时权益都可得时，按 `(成交价 − 成交前成本) × 成交量 − 费用` 算已实现盈亏并调 `ObserveStopLoss`，满足阈值才落库；缺成本 / 权益时跳过并 Warn（不拿默认值触发冷却）。判据 `TestExecution_CooldownObserverGetsRealizedLoss` / `TestExecution_NoRealFillNoProducers`。
+- **仍未收口**：外部成交回报流（非本服务提交的成交）不在这条链上；真实栈要出现 active 行还取决于阈值是否被真实亏损命中 —— 库为空仍是诚实的「没有触发」，不是「冷却已生效」。
+- **重开条件**：与母单同一前置 —— 出现第一条**生产**成交回报流（真实下单后库里能读到该笔成交及其已实现盈亏），届时把冷静期 / 换手预算 / 熔断观测接在同一个成交回报点上。
+- **关闭禁令（继承母单 ⑥）**：不得以「`LiveEngine` 已接冷却」或「回测 / 研究侧已接成交记账」为由声称冷静期在真实链上生效。
