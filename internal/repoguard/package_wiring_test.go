@@ -56,16 +56,27 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// unwiredPackages maps an import path to the reason it currently has no
-// importer. Every entry is a decision: "we are keeping this on purpose, and
-// here is what would wire it". An entry that has gained an importer is stale
-// and must be removed (the test reports it).
+// unwiredPackages maps an import path to a decision record. Every entry is a
+// deliberate keep: reason, owner, wiring condition, and — for a package that is
+// waiting on wiring — an expiry date. "到期未接则删" is enforced by
+// TestUnwiredPackagesAreOwnedAndTimeBoxed. An entry that has gained an importer
+// is stale and must be removed (the test reports it).
 //
+// 永久保留（示例资产 / 测试底座）不是「待接线」：这类条目的 WiringCondition
+// 必须以「不接线」开头且不带到期日，否则到期检查会把它当成欠账。
+type unwiredPackage struct {
+	Reason          string
+	Owner           string
+	ExpiresOn       string // YYYY-MM-DD；空 = 永久保留（WiringCondition 以「不接线」开头）
+	WiringCondition string
+}
+
 // 2026-09-22 (AUD-45) initial inventory — 13 packages.
 // 2026-09-22 (AUD-46) pkg/metrics removed from this list and retired instead:
 // it was a competing implementation of ADR-017 §1's four core metrics, which
@@ -90,16 +101,26 @@ import (
 // 交易三包不是工具：`auction`（集合竞价）、`margin`（两融）、`options`（期权）
 // 都属交易能力，零 HTTP 入口、用户不可达，且当前阶段不做实盘 / 不扩交易品种。
 // 裁决 = 退役，理由与重开条件见 retiredPackages。
-var unwiredPackages = map[string]string{
-	"tellurion/pkg/api":               "P2-16 API 版本化基础设施（APIVersionMiddleware）；各服务目前各自手写 /api/v1，待统一接线",
-	"tellurion/pkg/alert/systemalert": "系统级运维告警（数据同步停滞 / 回测失败 / 策略退化），待运维链路接线",
+var unwiredPackages = map[string]unwiredPackage{
+	"tellurion/pkg/api": {
+		Reason:          "P2-16 API 版本化基础设施（APIVersionMiddleware）；各服务目前各自手写 /api/v1",
+		Owner:           "core",
+		ExpiresOn:       "2027-06-30",
+		WiringCondition: "各服务统一改 /api/v1 并接入 APIVersionMiddleware 时接线；到期未接则删",
+	},
+	"tellurion/pkg/alert/systemalert": {
+		Reason:          "系统级运维告警（数据同步停滞 / 回测失败 / 策略退化）",
+		Owner:           "core",
+		ExpiresOn:       "2027-06-30",
+		WiringCondition: "运维告警链路落地并注入 systemalert 时接线；到期未接则删",
+	},
 	// 2026-10-24 (QT-26)：pkg/sandbox/wasm 从本表移除 —— pkg/backtest 的
 	// wasmSignalProvider 已把它接进真实回测（artifact → 逐 bar → 信号 → 成交）。
-	"tellurion/pkg/testutil": "预留的 DB 集成测试底座（AUD-43 裁决：保留，不删；归档审查报告曾把它列为「有 DB 环境下可选集成验证」的设想）",
-	// 2026-11-10（SVC-CORE-BROKER-RETIRE 步骤 B）：进程内订单存储删除后，
-	// pkg/id 的唯一消费者消失。broker 通道的 client_order_id 由
-	// pkg/brokerhttp 自己生成；ULID 生成器保留为订单域重建的候选。
-	"tellurion/pkg/id": "ULID 生成器；原消费者（进程内订单存储）已随 SVC-CORE-BROKER-RETIRE 删除，当前无调用者",
+	//
+	// 2026-12-15（CORE-DEAD-CODE-CLEANUP-2026-12 第 3 件）：pkg/testutil **根包**
+	// （testdb.go）零真实 import，已删除。它不能进 retiredPackages：父目录仍住着
+	// pkg/testutil/scan（护栏底座，见本表末条），目录存在性断言会把 scan 误判成
+	// 「退役包复活」。pkg/id 则整目录删除并进 retiredPackages（见下）。
 	// 2026-12-15（CORE-DEAD-CODE-CLEANUP-2026-12 第 2 件）：AI 拆仓后 sandbox
 	// runner / staticcheck 在 core 内零导入者；原理由「消费者在 agent 仓、经
 	// module 依赖」与 AGENTS §0 硬规则 1 矛盾（module path 单段，任何仓无法
@@ -123,7 +144,12 @@ var unwiredPackages = map[string]string{
 	// 的同步 handler（NewSyncHandler 注册 workerPool.Cancel），该目录已整删。
 	// 包本体与用例保留（AUD-49 的 SetRunningCanceller 语义仍成立），但当前
 	// 没有任何 HTTP 入口能触发它 —— 重建数据服务时必须重新接线。
-	"tellurion/pkg/sync": "同步作业队列 / worker pool；唯一生产入口 cmd/data 已随 SVC-CORE-DATA-RETIRE 退役，等待数据服务重建",
+	"tellurion/pkg/sync": {
+		Reason:          "同步作业队列 / worker pool；唯一生产入口 cmd/data 已随 SVC-CORE-DATA-RETIRE 退役",
+		Owner:           "core+data",
+		ExpiresOn:       "2027-06-30",
+		WiringCondition: "tellurion-data 迁移单 CORE-SYNC-MIGRATE-TO-DATA 解除后迁出或删除；到期未接则删",
+	},
 	// 2026-12-01（V2.0 W0）：V2.0 能力先写、W1/W2 接线（V-10 / V-19 / V-01）。
 	// 两个包都是设计 §1 在 W0 明确要求「先落地最小切片」的能力：
 	//   - pkg/state（V-10.P1~P3 / V-23.P2）：状态模型 + 纯转移 + InfoSet；
@@ -131,7 +157,12 @@ var unwiredPackages = map[string]string{
 	// 生产消费者（事件内核 / 引擎按键取值 / 归一化）分别在 W1/W2 接线；
 	// 到那时这两条条目会因「已有人 import」被本护栏自己报成陈旧并删除。
 	// pkg/decision 不在此列：它已有生产导入者（pkg/storage 的决策账本适配器）。
-	"tellurion/pkg/state": "V2.0 W0 能力先写、W1/W2 接线（V-10 状态机 / V-23 InfoSet）",
+	"tellurion/pkg/state": {
+		Reason:          "V2.0 W0 能力先写、W1/W2 接线（V-10 状态机 / V-23 InfoSet）",
+		Owner:           "core",
+		ExpiresOn:       "2027-06-30",
+		WiringCondition: "V2.0 W1/W2 事件内核 / 引擎按键取值接线；到期未接则删",
+	},
 	// 2026-12-01（V2.0 W5，I-V42.P1/P6）：pkg/router 已从本表移除 —— 生产导入者
 	// = cmd/analysis 的 wiring.BuildRouterRuntime（模型工件 → 后处理 → 门禁 →
 	// Activate → Route）与 handlers_risk.go 的只读决策端点。按本护栏的规矩
@@ -160,8 +191,16 @@ var unwiredPackages = map[string]string{
 	// 是原来被「测试包 import 也算导入者」遮住的事实。
 	// `tellurion/pkg/event` 原在此列（K1 骨架只有测试引用）；2026-12-09 K3 注册后
 	// `cmd/analysis/wiring/event_kernel.go` 生产导入它，按白名单规则删除本条。
-	"tellurion/pkg/strategy/examples": "示例策略（value_momentum），生产插件注册表不包含它，仅测试用作基准策略；保留为示例资产，不接线",
-	"tellurion/pkg/testutil/scan":     "结构性护栏共用的扫描底座，消费者按定义就是各包的 `_test.go`；它不是生产能力，不进生产导入者统计",
+	"tellurion/pkg/strategy/examples": {
+		Reason:          "示例策略（value_momentum），生产插件注册表不包含它，仅测试用作基准策略",
+		Owner:           "core",
+		WiringCondition: "不接线（永久保留为示例资产）",
+	},
+	"tellurion/pkg/testutil/scan": {
+		Reason:          "结构性护栏共用的扫描底座，消费者按定义就是各包的 `_test.go`；它不是生产能力，不进生产导入者统计",
+		Owner:           "core",
+		WiringCondition: "不接线（测试基础设施，消费者按定义是 _test.go）",
+	},
 }
 
 // retiredPackages maps an import path that was deliberately deleted to the
@@ -204,6 +243,9 @@ var retiredPackages = map[string]string{
 	"tellurion/pkg/backtest/auction": "集合竞价撮合（9:15-9:25 / 14:57-15:00）从未接入回测引擎；重开 = 回测口径需要真实竞价成交（不是日频开盘价近似）时，按当时的引擎接口重写并补针",
 	"tellurion/pkg/trading/margin":   "融资融券账户 / 可融券判定从未接入任何链路，且当前不做实盘；重开 = broker ADR-0003 的 P1~P5 满足并启动两融业务时，按该 ADR 重建",
 	"tellurion/pkg/strategy/options": "期权定价（Black-Scholes / 二叉树）从未接入策略层，core 只做 A 股股票策略；重开 = ROADMAP 明确纳入期权策略时另立设计，不在 core 预先复活实现",
+	// 2026-12-15（CORE-DEAD-CODE-CLEANUP-2026-12 第 3 件）：ULID 生成器零导入者，
+	// 原消费者（进程内订单存储）已退役且无订单域重建计划 —— 整目录删除，防复活。
+	"tellurion/pkg/id": "ULID 生成器；原消费者（进程内订单存储）已随 SVC-CORE-BROKER-RETIRE 删除，且无订单域重建计划——退役（2026-12-15）",
 	// 2026-12-15（CORE-DEAD-CODE-CLEANUP-2026-12 第 2 件）：AI 拆仓后这两个包
 	// 在 core 内零导入者，原白名单理由「消费者在 agent 仓、经 module 依赖」与
 	// AGENTS §0 硬规则 1 矛盾——core 的 module path 是单段 `tellurion`，任何仓
@@ -307,6 +349,31 @@ func TestEveryPackageHasAConsumer(t *testing.T) {
 	assert.Empty(t, resurrected,
 		"这些包已被刻意退役（理由见 retiredPackages），但目录又出现了 —— "+
 			"要么删掉它，要么说明当初的退役判断错在哪：%v", resurrected)
+}
+
+// TestUnwiredPackagesAreOwnedAndTimeBoxed 钉住白名单的「到期未接则删」口径：
+// 每个条目都要有 owner 与接线条件；在等接线的包必须带一个未到期的日期，
+// 永久保留的包必须以「不接线」开头且不带日期。缺字段 / 日期到期即红。
+func TestUnwiredPackagesAreOwnedAndTimeBoxed(t *testing.T) {
+	t.Parallel()
+
+	for path, entry := range unwiredPackages {
+		assert.NotEmpty(t, entry.Reason, "%s 缺 Reason", path)
+		assert.NotEmpty(t, entry.Owner, "%s 缺 Owner", path)
+		assert.NotEmpty(t, entry.WiringCondition, "%s 缺 WiringCondition（不接线的也要写明「不接线」）", path)
+
+		if strings.HasPrefix(entry.WiringCondition, "不接线") {
+			assert.Empty(t, entry.ExpiresOn, "%s 已声明不接线，不应再带到期日", path)
+			continue
+		}
+
+		require.NotEmpty(t, entry.ExpiresOn, "%s 在等接线，必须带到期日（到期未接则删）", path)
+		expires, err := time.Parse("2006-01-02", entry.ExpiresOn)
+		require.NoError(t, err, "%s 的 ExpiresOn 必须是 YYYY-MM-DD", path)
+		today := time.Now().UTC().Truncate(24 * time.Hour)
+		assert.False(t, expires.Before(today),
+			"%s 已于 %s 到期：接线，或从白名单与代码里删除（到期未接则删）", path, entry.ExpiresOn)
+	}
 }
 
 // isCheckedTree reports whether rel is the pkg/ or internal/ tree (the trees

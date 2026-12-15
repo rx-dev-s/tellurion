@@ -40,9 +40,21 @@ verified-by: 2026-12-15 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 立单并补接�
 - **施工记录（逐件回写）**：
   1. ✅ 2026-12-15 零风险死壳：`setup.go` 三个 shim 与未用别名、`observability` 七个 request-id 符号（保留 `HTTPTransport` 只留指标）、`realtime_provider.go`、`strategy` 兼容区 + `LoadPlugins`（`ListStrategies` 调用点改 `GlobalList`，删两条只测兼容区的用例）、9 个零调用 `WithXxx`（`provenanceOff` 随之删除，repoguard 白名单同步）。证据：grep 零调用、`go build/vet`、`gofmt`、`pkg/{backtest,strategy,marketdata,observability}` + `internal/repoguard` 全绿；`cmd/analysis` 仅既有环境红 `TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv`（main 同红）。
   2. ✅ 2026-12-15 `pkg/sandbox/runner` + `pkg/sandbox/staticcheck` retire：grep 生产/测试零导入（仅注释与白名单）；删包、从 `unwiredPackages` 摘除并写入 `retiredPackages`（module path 单段 ⇒ agent 仓物理上无法依赖 core），同步 `docs/SPEC.md` / `docs/design/qt-decoupling/target-module-topology.md` / `pkg/mining/sandbox.go` 的失效引用。证据：`go build/vet`、`gofmt`、`internal/repoguard` 全绿。
-  3. ⬜ 待做：`pkg/testutil` / `pkg/id` 删除；白名单到期字段；`pkg/sync` blocked 迁移单。
+  3. ✅ 2026-12-15 停用包到期：删 `pkg/testutil` 根包（`pkg/testutil/scan` 保留，护栏底座）与 `pkg/id`（进 `retiredPackages` 防复活）；`unwiredPackages` 改为结构化条目（`Reason`/`Owner`/`ExpiresOn`/`WiringCondition`），`pkg/api` / `systemalert` / `state` / `sync` 带 `2027-06-30` 到期与接线条件，`strategy/examples` / `testutil/scan` 标「不接线」；新增 `TestUnwiredPackagesAreOwnedAndTimeBoxed` 强制「到期未接则删」。`pkg/sync` 另立 ⛔ `CORE-SYNC-MIGRATE-TO-DATA`（本任务不删、不迁代码）。证据：`go build/vet`、`gofmt`、`internal/repoguard` 全绿。
   4. ⬜ 待做：gate order 身份下沉 `pkg/domain` + 扫描扩围。
   5. ⬜ 待做：`StandardRiskEngine` panic 桩改组合 + 未接线桩分类。
+
+### CORE-SYNC-MIGRATE-TO-DATA · pkg/sync 迁移/退役到数据服务（依赖 tellurion-data）[P2] ⛔ 2026-12-15 登记
+
+> 由 `CORE-DEAD-CODE-CLEANUP-2026-12` 第 3 件派生：本单只登记，**不删、不迁代码**。
+
+- **① 目标**：把 core 的 `pkg/sync`（约 1,692 行，同步作业队列 / worker pool）迁到 `tellurion-data` 或书面确认退役，core 不再保留无生产入口的同步实现。
+- **② 上下文**：唯一生产入口 `cmd/data` 已随 `SVC-CORE-DATA-RETIRE`（2026-11-08）整目录删除；`pkg/sync` 现零生产导入者，保留在 `internal/repoguard/package_wiring_test.go` 的 `unwiredPackages`（到期 `2027-06-30`）；数据同步的 owner 是 `tellurion-data`。
+- **③ 要求**：① 在 `tellurion-data` 评估现有同步实现是否覆盖 `pkg/sync` 的作业队列 / `SetRunningCanceller` 取消语义；② 覆盖则 core 删包，未覆盖则迁实现并补 data 侧入口；③ 同批删 `unwiredPackages` 条目与 core 侧用例。
+- **④ 约束与非目标**：本任务不删、不迁代码；不在 core 重建第二套同步入口；不借迁移顺手改 `pkg/sync` 语义。
+- **⑤ 验收**：data 侧有对应能力与用例（或书面裁决不需要）；core `grep "tellurion/pkg/sync"` 零命中且目录已删；`go build ./...` / `go test ./...` 绿。
+- **⑥ 边界**：`pkg/sync` 与 `tellurion-data` 的对应实现；core 其他包不在此单。
+- **阻塞**：依赖 `tellurion-data` 仓评估/实现（跨仓）；解除前不得认领。
 
 ### CORE-V2-GATES-UNWIRED · 四条孤立门禁未接线（agent 表达式对拍已收口）[P1] ⏸
 
