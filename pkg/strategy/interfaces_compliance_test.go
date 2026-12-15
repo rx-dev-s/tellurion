@@ -261,7 +261,7 @@ func TestRegisteredStrategies_AllHaveNonEmptyName(t *testing.T) {
 	}
 }
 
-// ─── 4. Registry-level ConfigureStrategy integration ────────────────────
+// ─── 4. Configurable sub-interface integration ──────────────────────────
 
 // TestConfigureStrategy_ConfigurableSucceeds is the happy path: a
 // configurable strategy is reconfigured via the registry-level helper.
@@ -288,16 +288,6 @@ func TestConfigureStrategy_ConfigurableSucceeds(t *testing.T) {
 	if !reflect.DeepEqual(s.cfg, map[string]any{"a": 42}) {
 		t.Errorf("Configure did not store params: got %v", s.cfg)
 	}
-}
-
-// TestConfigureStrategy_UnknownStrategy verifies the registry's
-// ConfigureStrategy returns a "not found" error for unknown names.
-func TestConfigureStrategy_UnknownStrategy(t *testing.T) {
-	err := strategy.ConfigureStrategy("definitely-not-a-real-strategy-12345", map[string]any{})
-	if err == nil {
-		t.Error("expected error for unknown strategy, got nil")
-	}
-	t.Logf("got expected error: %v", err)
 }
 
 // ─── 5. Composite-Interface smoke test ──────────────────────────────────

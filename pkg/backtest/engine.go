@@ -193,9 +193,6 @@ type Engine struct {
 	// WithRunProvenanceWriter 注入替身。
 	provWriter RunProvenanceWriter
 
-	// provenanceOff = true 时完全不写 provenance（只读 / 演示装配）。
-	provenanceOff bool
-
 	// riskRulesProvider 是 QT-66 的规则快照 hash 取数口（裁-10）。
 	// nil = 未接线：每次要写 provenance 的 run 都会失败（不再写空串）；
 	// 非 nil 时每次 run 提交调用一次，取不到 hash 即 run 失败（裁-11）。
@@ -354,7 +351,7 @@ type Engine struct {
 	turnoverCfg *TurnoverRecorderConfig
 
 	// modelDecider 是可选模型推理端口（V3 M4 T4）。装配期一次性注入
-	// （WithModelDecider），run 内只读、只在 run 起点判一次「模型路径可用不可用」。
+	// （SetModelDecider），run 内只读、只在 run 起点判一次「模型路径可用不可用」。
 	//
 	// nil = 本部署未接模型（M4 T4 只落骨架，族内推理由闸门选族后另单落地），
 	// 行为与接线前逐字节一致。它不是 run 私有的可变态 —— 与 riskRulesProvider /
@@ -528,8 +525,7 @@ func NewEngine(v *viper.Viper, provider marketdata.Provider, logger zerolog.Logg
 //
 //	eng, err := NewEngineWithOptions(cfg, provider,
 //	    WithRiskManager(rm),
-//	    WithDataAdapter(adapter),
-//	    WithLiveTrader(port),
+//	    WithStore(store),
 //	)
 //
 // Backward compat: NewEngine(v, provider, logger) remains as a thin
@@ -3051,7 +3047,7 @@ func hasSTPrefix(name string) bool {
 //
 // P1-17 (ADR-020): thin shim to liveBridge.Set(). Retained for
 // backward compatibility (6 months); new code should use
-// e.liveBridge().Set() or EngineOption WithLiveTrader (P1-19).
+// e.liveBridge().Set() or Engine.SetLiveTrader (P1-19).
 func (e *Engine) SetLiveTrader(port ExecutionPort) {
 	e.liveBridge.Set(port)
 }
@@ -3062,7 +3058,7 @@ func (e *Engine) SetLiveTrader(port ExecutionPort) {
 //
 // P1-17 (ADR-020): thin shim to executionBridge.Set(). Retained for
 // backward compatibility (6 months); new code should use
-// e.executionBridge().Set() or EngineOption WithExecutionService (P1-19).
+// e.executionBridge().Set() or Engine.SetExecutionService (P1-19).
 func (e *Engine) SetExecutionService(svc ExecutionService) {
 	e.executionBridge.Set(svc)
 }

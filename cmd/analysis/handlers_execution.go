@@ -37,7 +37,7 @@ import "tellurion/pkg/domain"
 //
 // The handler wraps a trading.LiveTrader (生产 = pkg/brokerhttp 的 broker
 // HTTP 通道；测试注入替身) so the HTTP layer stays a thin shim — the
-// same instance the backtest engine bridges to via `WithLiveTrader` is
+// same instance the backtest engine bridges to via `SetLiveTrader` is
 // also exposed over HTTP for operator-driven paper trading.
 
 type ExecutionHandler struct {
@@ -378,7 +378,7 @@ func countGateAssessments(gates []risk.GateAssessment) (evaluated, notEvaluated 
 // NewExecutionHandler constructs an ExecutionHandler. The trader is
 // the process's execution channel (生产 = broker HTTP); the same
 // instance should also be passed to the backtest engine via
-// WithLiveTrader so HTTP-driven paper orders are visible to backtest
+// SetLiveTrader so HTTP-driven paper orders are visible to backtest
 // bridge (and vice versa).
 //
 // emergencyToken is the bearer token required for the

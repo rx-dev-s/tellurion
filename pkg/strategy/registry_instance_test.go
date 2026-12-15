@@ -16,39 +16,14 @@ package strategy
 //   - 把 NewInstance 里 `entry.factory == nil` 那支改成回落共享实例 →
 //     TestNewInstanceRejectsSharedRegistration 变红；
 //   - 把 NewInstance 改成返回 entry.meta（同一个实例） →
-//     TestNewInstanceReturnsADistinctInstancePerCall 变红；
-//   - 删掉 ConfigureStrategy 的工厂拒绝分支 →
-//     TestConfigureStrategyRefusesToMutateAFactoryEntry 变红（静默无效）。
+//     TestNewInstanceReturnsADistinctInstancePerCall 变红。
 
 import (
-	"context"
 	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"tellurion/pkg/domain"
 )
-
-// cfgProbe 是一个「状态写在实例上」的探针：Configure 改 params，
-// GenerateSignals 把 params 原样吐回信号，于是「拿到的是哪一份实例」
-// 在返回值上可直接观测。
-type cfgProbe struct {
-	name   string
-	params map[string]any
-}
-
-func (p *cfgProbe) Name() string            { return p.name }
-func (p *cfgProbe) Description() string     { return "probe" }
-func (p *cfgProbe) Parameters() []Parameter { return nil }
-func (p *cfgProbe) Configure(params map[string]interface{}) error {
-	p.params = params
-	return nil
-}
-func (p *cfgProbe) GenerateSignals(context.Context, map[string][]domain.OHLCV, *domain.Portfolio) ([]Signal, error) {
-	return []Signal{{Symbol: "seen", Strength: float64(len(p.params))}}, nil
-}
-func (p *cfgProbe) Weight(Signal, float64) float64 { return 1 }
-func (p *cfgProbe) Cleanup()                       {}
 
 func TestNewInstanceReturnsADistinctInstancePerCall(t *testing.T) {
 	var built int
@@ -141,38 +116,6 @@ func TestIsSharedTellsTheTwoRegistrationModesApart(t *testing.T) {
 
 	_, err = r.IsShared("ghost")
 	require.Error(t, err)
-}
-
-// TestConfigureStrategyRefusesToMutateAFactoryEntry 钉住 QT-11 带来的一个
-// 语义空洞：改了注册表里那份实例，run 用的实例根本不是你改的那一份。
-// 静默无效（旧形状）比报错危险得多。
-func TestConfigureStrategyRefusesToMutateAFactoryEntry(t *testing.T) {
-	orig := DefaultRegistry
-	DefaultRegistry = NewRegistry()
-	t.Cleanup(func() { DefaultRegistry = orig })
-
-	built := make([]*cfgProbe, 0, 2)
-	require.NoError(t, DefaultRegistry.RegisterFactory(func() Strategy {
-		p := &cfgProbe{name: "cfg_factory"}
-		built = append(built, p)
-		return p
-	}))
-
-	err := ConfigureStrategy("cfg_factory", map[string]any{"lookback_days": 30})
-	require.Error(t, err, "工厂注册的条目不得被 ConfigureStrategy 静默改掉")
-	require.Contains(t, err.Error(), "QT-20", "错误要点名真正的参数投递单号，而不是只说不行")
-
-	// 正证据：报错之外还得证明「真的没改到任何一份实例」——注册期那份原型
-	// 也还是空的（它不是 run 用的那一份，改它等于没改）。
-	require.Len(t, built, 1, "ConfigureStrategy 不得为工厂条目再构造实例")
-	require.Nil(t, built[0].params, "注册期原型被改写：参数投递走进了没人读的那一份")
-
-	// 对照腿：共享实例注册仍可按旧语义配置（那是唯一能被改到的那一份）。
-	shared := &cfgProbe{name: "cfg_shared"}
-	require.NoError(t, DefaultRegistry.Register(shared))
-	require.NoError(t, ConfigureStrategy("cfg_shared", map[string]any{"lookback_days": 30}))
-	require.Equal(t, map[string]any{"lookback_days": 30}, shared.params,
-		"共享实例的 Configure 语义不得被本单一并改掉")
 }
 
 func TestNewInstanceErrorsAreDistinguishable(t *testing.T) {

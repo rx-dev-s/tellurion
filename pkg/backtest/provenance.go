@@ -143,14 +143,11 @@ const (
 // provenanceSink 解析本次 run 的写入端口。
 //
 // 解析放在 run 时而不是构造时，选项的应用顺序就不影响结果：
-// WithStore 与 WithRunProvenanceWriter / WithoutRunProvenance 谁先谁后都一样。
+// WithStore 与 WithRunProvenanceWriter 谁先谁后都一样。
 func (e *Engine) provenanceSink() RunProvenanceWriter {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	if e.provenanceOff {
-		return nil
-	}
 	if e.provWriter != nil {
 		return e.provWriter
 	}

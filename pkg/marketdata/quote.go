@@ -1,10 +1,10 @@
 // Package marketdata — real-time quote type.
 //
 // S7-P1-2 (ODR-043): Quote previously lived in pkg/trading and was imported
-// by pkg/marketdata (realtime_provider.go), creating a reverse dependency
-// (marketdata → live). Quote is a market-data concept, so it belongs here
-// in the lower layer. pkg/trading re-exports it via a type alias for backward
-// compatibility.
+// by pkg/marketdata (the real-time provider, since retired), creating a
+// reverse dependency (marketdata → live). Quote is a market-data concept, so
+// it belongs here in the lower layer. pkg/trading re-exports it via a type
+// alias for backward compatibility.
 package marketdata
 
 import "time"

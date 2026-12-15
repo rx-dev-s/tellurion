@@ -16,10 +16,10 @@ package repoguard
 //     定义之外多一处调用（第二真相）即红，条目失效也红。
 //
 // 为什么第 3 条不再是一张「允许出现 `SetRouter(` 的文件」白名单：那张表把
-// `pkg/backtest/options.go`（只调用、不定义）与 `intraday.go`（只定义）混在
-// 一起，判据只问「文件在不在表里」。于是往 `options.go` 里再加一处接线调用
-// 看不见 —— 而那正是最可能的接线点（选项即装配）。2026-12-01 门禁专项把它
-// 拆成两张表，并把 `options.go` 的允许量钉成「调用 1 处」。
+// `pkg/backtest/options.go`（当时的选项转发点）与 `intraday.go`（只定义）混在
+// 一起，判据只问「文件在不在表里」。2026-12-01 门禁专项把它拆成两张表，
+// 并按次数钉死调用点；2026-12-15 死代码清理删掉了零调用的 `WithRouter` 选项，
+// 调用点表只剩唯一装配函数（条目失效即红，见 assertWiringSites 的 stale 自检）。
 //
 // 破坏验证（QT-64 施工时实跑，2026-12-01 复跑）：删掉 modules_analysis.go 的
 // AttachMarketDataRouter 调用 → 本测试红；在 cmd/analysis 里另写一处
@@ -47,15 +47,9 @@ var routerDefinitions = []wiringRule{
 
 // routerCallSites 是**允许的调用点**表：谁可以调用这个 setter。
 //
-// 只有两处：选项转发（`WithRouter`）与唯一装配函数（`AttachMarketDataRouter`）。
-// 任何第三处直连 SetRouter 都是第二条装配真相 —— 必须回来改本护栏，而不是绕过。
+// 只有一处：唯一装配函数（`AttachMarketDataRouter`）。任何第二处直连
+// SetRouter 都是第二条装配真相 —— 必须回来改本护栏，而不是绕过。
 var routerCallSites = []wiringRule{
-	{
-		Path:  "pkg/backtest/options.go",
-		Calls: 1,
-		Reason: "WithRouter 选项把 Router 转发给引擎 setter（选项即装配，" +
-			"只允许这一处转发；再加一处就是第二真相）",
-	},
 	{
 		Path:  "cmd/analysis/wiring/marketdata_wiring.go",
 		Calls: 2,

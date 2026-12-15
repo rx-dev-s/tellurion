@@ -2,7 +2,7 @@ package wiring
 
 // marketdata_wiring.go —— D6 日内预热的取数通道装配（QT-64）。
 //
-// 修的是什么：`backtest.Engine.SetRouter` 与 `WithRouter` 在 QT-64 之前
+// 修的是什么：`backtest.Engine.SetRouter` 在 QT-64 之前
 // **零生产调用点**，全仓唯一的 `marketdata.NewRouter` 在 `cmd/data` 那条
 // 挖矿 CLI 上 —— 于是所有回测路径的 `warmIntradayIfNeeded` 都看到
 // `router == nil`，静默不预热。`IntradayAware` 策略拿不到分钟快照，
