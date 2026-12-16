@@ -18,10 +18,10 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
 >
 > 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 后端腿交付：标题状态由 ⏳ 改 🔶（不是 ⏸，不计入挂起），挂起计数不变（§九 计数漂移已由 main 侧校正，本批未改条目）。
 > 2026-12-16 `CORE-S1-EXIT-EVIDENCE` QA 实测后由 ⏸ 转 ⛔（前置 LLM 配额已满足并已实跑，但证据未达成；不是挂起），§一 5→4 / 合计 6→5。
-> 2026-12-16 `CORE-S1-EXIT-EVIDENCE` 精确状态订正（docs-only，状态仍 ⛔）：agent 证据层已修（PR #23 / merge `f9e7f01`，断凭证轮次落 `failure_class=environment_failed`），但服务层仍写 `completed/admitted` ⇒ 以服务层为判据的 S1 出口仍未过；不标 ✅。
-> 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口：🔶 → ✅（后端腿 + QA 真栈齐全；UI 后置独立项 `UI-V2-W5-V42-RISK-PARAMS-ENTRY` 不作关闭前置），原文移入归档；挂起计数不变。
+> 2026-12-16 `CORE-S1-EXIT-EVIDENCE` 精确状态订正（docs-only，状态仍 ⛔）：agent 证据层已修（PR #23 / merge `f9e7f01`，断凭证轮次落 `failure_class=environment_failed`），但服务层仍写 `completed/admitted` ⇒ 以服务层为判据的 S1 出口仍未过；不标 ✅。本次订正落地 **PR #54 / merge `2f8f26b`**。
+> 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口：🔶 → ✅（后端腿 + QA 真栈齐全；UI 后置独立项 `UI-V2-W5-V42-RISK-PARAMS-ENTRY` 不作关闭前置），原文移入归档（归档 **PR #51 / merge `d694d66`**）；挂起计数不变。
 > 2026-12-16 新立 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS`（⛔，设计 + 阻塞登记，零代码）：把隔夜降级决策落到执行期单票权重上限，跨重启需 DDL、halt 需新运行期状态，按 Ask First 未施工。
-> 2026-12-16 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` 选型裁决（A）并解除 Ask First：按「限界上下文 / 单一真相 / 可重启正确性 / 最小公开语义扩展」逐项比较后选 **A（core 自有决策表 + 生效限额覆盖层 + halt 运行期状态）**，B/C 被否理由见该条「选型裁决」小节；状态 ⛔ → 🔶。
+> 2026-12-16 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` 选型裁决（A）并解除 Ask First：按「限界上下文 / 单一真相 / 可重启正确性 / 最小公开语义扩展」逐项比较后选 **A（core 自有决策表 + 生效限额覆盖层 + halt 运行期状态）**，B/C 被否理由见该条「选型裁决」小节；状态 ⛔ → 🔶；实现 **PR #53 / merge `c18f235`**。
 
 > **台账口径订正（2026-11-12 复核查出）**：
 > - **挂起计数 18 条**（2026-11-12 只读复核后，按**活跃层实际条目逐条计数**，不再用「加减推算」）：§一 5 条（`CORE-ANALYSISARTIFACT-RETENTION` / `CORE-BROKER-RUNTIME-RECHECK` / `CORE-RISK-SNAPSHOT-RELOAD` / `CORE-MARKET-INDEX-DAILY-EXCEPTION` 不改 / `CORE-AUDIT-FULLSTACK-2026-11` 🔶；`CORE-DATA-MIGRATIONS-EXIT` 已标 ✅ 作废，不计）+ §三 13 条 = 18。此前写 23 是错的：处置稿收口的 8 条从未从计数里减掉，`CORE-BENCH-CALENDAR-FIXTURE` 又漏加，两处误差叠在旧数上。
@@ -34,7 +34,7 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
 
 > 本节 = 本轮（2026-11-11）台账重整时登记的遗留边界。已收口单的正文与施工记录一律在归档里：2026-10 及以前的 74 张 → [`tasks-archive-2026-11.md`](archive/tasks-archive-2026-11.md)；2026-12-15 全量归档的 69 条（横跨 §一 / §四 / §六 / §七 / §八 / §九）→ [`tasks-archive-2026-12.md`](archive/tasks-archive-2026-12.md) §三十二。本文件不再镜像正文，只在原位留一行 ✅ 指针。
 
-### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] 🔶 2026-12-16（E-V31-2/E-V31-3 真栈已验收；E-V32-3 仅 core 入口真栈已验、端到端 `degraded` 未达；执行期限额落点/跨重启幂等仍 🔶）
+### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] 🔶 2026-12-16（E-V31-2/E-V31-3 已交付可判；E-V32-3 core 入口已验、端到端 `degraded` 未达；执行期限额落点/跨重启幂等仍 🔶）
 
 > 来源：`tellurion-risk:docs/TASKS.md` §3.1（2026-12-01 挂起表）的重开条件「core 立单实现
 > `I-V31.P4` / `I-V31.P5` / `I-V32.P5`」；设计矩阵 `v2-0-implementation-design.md` §3 第 681 / 682 / 697 行
@@ -47,13 +47,20 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
 - **① 目标**：三条已承诺的门禁在 core 的**订单/回测路径上真的生效**，且判不了的部分如实标 `not_evaluated`
   ——命中黑名单的买单被拒（`E-V31-2`）、回测按公告时间生效且事后名单回灌即失败（`E-V31-3`）、
   盘前缺数据按 `conservative_default` 保守降仓而不是放行（`E-V32-3`）。
-- **② 上下文（2026-12-15 实测）**：三条的**裁决面与单测已在 main**（施工记录 `V2-W2-GOVERNANCE-OVERNIGHT-CORE`，
+- **② 上下文（2026-12-15 实测；2026-12-16 接线后核订）**：三条的**裁决面与单测已在 main**（施工记录 `V2-W2-GOVERNANCE-OVERNIGHT-CORE`，
   证据 `reports/v2/{E-V31-2,E-V31-3,E-V32-3}/mutation.log`，登记 `reports/v2/COVERAGE.d/w2-governance-overnight-core.md`）：
   `pkg/risk/blacklist.go` + `checkorder.go` 的 ② 黑名单闸门、`pkg/risk/overnight.go` 的
-  `ApplyOvernightDegrade`、`pkg/backtest/blacklist_pit.go` 的 PIT 视图。**缺的是接入点/装配**：
-  `WithBlacklistReader` 与 `NewBlacklistPIT` / `ApplyOvernightDegrade` 在生产代码里零调用方
-  （`cmd/analysis/kernel_wiring.go:263` 构造 `NewStandardRiskEngine` 时不注入 reader）。
-  risk 侧**没有名单内容端点**（`api-schema.md` 只有复核四端点）；core 按 schema 归属不读 `risk.*` 表。
+  `ApplyOvernightDegrade`、`pkg/backtest/blacklist_pit.go` 的 PIT 视图。**2026-12-16 已把接入点/装配补齐**：
+  risk 侧提供 `POST /api/risk/blacklist/resolve`（service-only），core 的 `pkg/risk/blacklist_http.go`
+  以 `HTTPBlacklistReader` 作为其唯一客户端；`cmd/analysis/wiring/blacklist_reader.go` 的
+  `ResolveGovernanceSourceFromConfig` 把 `risk_service.resolve_*` 解析成同一来源。订单闸门由
+  `cmd/analysis/kernel_wiring.go` 的 `NewStandardRiskEngine` 经 `govSource.RiskGateOptions()`
+  （即 `WithBlacklistReader`）注入真实 reader；回测 PIT 在**三个**生产引擎构造点接
+  `(*backtest.Engine).AttachBlacklistPIT`（analysis 主引擎 `cmd/analysis/wiring/modules_analysis.go` /
+  walk-forward 窗口工厂 `cmd/analysis/main.go` / worker `cmd/worker/main.go`）；`ApplyOvernightDegrade`
+  的唯一生产调用点是盘前入口 `cmd/analysis/handlers_governance_overnight.go`（`POST /api/risk/overnight_degrade`）。
+  来源不可用（未启用 / 缺 URL / 构造失败）⇒ 不注入 reader，快照带 `governance_blacklist` 时构造期 fail-closed
+  （不是静默放行）。core 仍按 schema 归属不读 `risk.*` 表。
 - **③ 要求（本单落地）**：
   ① `E-V31-3`：`Engine.SetBlacklistPIT` / `BlacklistPIT()`（与 `riskManager` 同一把 `e.mu`，run 期间写装配字段
   会把 `-race` 变成真竞争）+ run 起点知识边界（首个回放日早于名单 `as_of` ⇒ run 失败）+ 开仓闸门
@@ -107,15 +114,18 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
      未放进 `pkg/bootstrap.BuildBacktestEngine` 的原因：限额真相源是 `wiring.LoadRiskPolicy`，
      名单与限额必须来自同一份快照，在 builder 里再取一次就是第二条真相（worker 在 policy 之后接）。
   4. **隔夜降级**：不新增日初作业；新增结构护栏
-     `internal/repoguard/governance_overnight_unwired_test.go`，钉住「`ApplyOvernightDegrade(`
+     `internal/repoguard/governance_overnight_unwired_test.go`，当时钉住「`ApplyOvernightDegrade(`
      在 core 生产代码里零调用点」+「定义仍在」（防守卫因文件被删空而空转）。
+     **该口径已被下方「E-V32-3 收口」翻转**：盘前入口 `POST /api/risk/overnight_degrade` 成为唯一生产调用点，
+     护栏改为「恰好一个调用点 + 必须是盘前入口文件」的接线断言。
   5. **风险仓只读核查（2026-12-16，未改 risk / contracts / workflows）**：`internal/httpapi/blacklist.go`
      只有复核四端点；`rule.BlacklistStore.ListBlacklistEntries(ctx, listID)` 是**进程内** PG 端口
      （无 HTTP 面），且 `docs/api-schema.md` 的鉴权表明写 `blacklist/*` 不对 `service` 角色开放；
      risk 台账自身把「按 `list_version_hash` 的内容寻址存储」列为待立单。⇒ **不发明第二份名单来源**。
   6. **判据（本机 2026-12-16 实跑，`SKIP_DB_TESTS=1`）**：`go test ./pkg/risk -run TestGovernanceSource -v`、
      `go test ./pkg/backtest -run TestAttachBlacklistPIT -v`、
-     `go test ./internal/repoguard -run TestOvernightDegradeHasNoProductionCaller -v` 全绿；
+     `go test ./internal/repoguard -run TestOvernightDegradeHasNoProductionCaller -v` 全绿（该用例名
+     已在「E-V32-3 收口」后改为 `TestOvernightDegradeIsWiredThroughPremarketEntry`）；
      破坏验证四刀（gate opts 恒 nil / 去掉 `Available()` 判断 / 吞掉解析错误 / 造假挂点）
      各自变红、逐字节还原复绿（独立 worktree `/tmp/wt-mut`），留痕见三份 `mutation.log` 的
      「装配接缝腿」「挂点缺席腿」小节。
@@ -144,12 +154,13 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
      全部 exit 0。破坏验证（独立 worktree）：关掉 `list_id`/hash 比对 ⇒ 两个失败腿红；让
      `ResolveGovernanceSource` 对 nil reader 伪造来源 ⇒ 不可用腿红；逐字节还原复绿。
   6. ~~**仍未落地（已移交）**：`E-V32-3`（盘前作业挂点）~~ **已被下方「E-V32-3 收口」取代**：
-     core 已提供 service-only 入口；orchestration 侧条目 `ORCH-V32-P3-PREMARKET-JOB` 只负责盘前作业接线。
+     core 已提供 service-only 入口；orchestration 侧条目 `ORCH-V32-P3-PREMARKET-JOB` 负责盘前作业接线，
+     真实数据可用性探针已落 `preopen_probe.go`（orchestration PR #14 / merge `0ec6329`）。
   7. **合并记录（2026-12-16）**：core 侧 **PR #30 / merge `128319d`**（前置 risk PR #5 / merge `536cc1e`）。
      据此 `E-V31-2` / `E-V31-3` 从 `not_evaluated` 转为**可判**：HTTP 读取器已落地、三个引擎构造点
      与订单闸门共用同一来源、判据与破坏验证见上两小节。`E-V32-3` 当时记「已移交 orchestration」——该状态
      已被下方「E-V32-3 收口」取代（core 提供 service-only 入口并真栈验收）。**本单状态保持 🔶，不标 ✅**
-     （剩执行期限额落点 / 跨重启幂等 / 编排侧探针）。
+     （剩执行期限额落点 / 跨重启幂等 / 编排侧「缺数据 ⇒ `degraded`」证据行）。
 - **重开条件**：① ~~risk 提供名单内容按 `list_version_hash` 的读取面~~ **已满足（2026-12-16，risk PR #5）**，
    core 侧已在 `wiring.ResolveGovernanceSourceFromConfig` 填 `Reader` + `Origin`，`E-V31-2` / `E-V31-3`
    在装配面已可判（部署是否真的提供名单由 `risk_service.resolve_enabled` + service token 决定；
@@ -189,11 +200,13 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
     不得出现在启动装配（`main.go` / `kernel_wiring.go` / `setup.go`）**——判据不放松，反而更具体。
   - **测试**：`cmd/analysis/handlers_governance_overnight_test.go` 覆盖鉴权（默认关闭 503 / service-only 403 / open-access 放行）、
     幂等重放、失败保留旧态、审计事实（halt 归零）、判不了如实失败、参数校验；`internal/repoguard` 接线守卫。
-  - **状态**：`E-V32-3` ✅（core 入口 + 白名单改接线 + 真栈验收）。**父条 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 仍 🔶**——不硬凑 ✅，
-    因为下方 🔶 项未全部验证。
+  - **状态**：`E-V32-3` core 侧入口 ✅（core 入口 + 白名单改接线 + 真栈入口验收）；**端到端 `degraded` 未达**，不据此声称整条门禁通过。
+    **父条 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 仍 🔶**——不硬凑 ✅，因为下方 🔶 项未全部验证。
   - **🔶 未验证（如实登记，不当通过）**：① 决策落到执行期限额：已另立 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS`（2026-12-16；同日按 A 路线施工，core 侧已交付，真库 / QA 真栈未复跑）；
     ② 幂等去重缓存是**进程内存**（跨重启会重算一次；强幂等需落库，同 core 同步幂等键现状）；
-    ③ ~~未跑真栈~~ **已跑（2026-12-16，见下节）**；④ 编排侧盘前作业真实数据可用性探针未接线。
+    ③ ~~未跑真栈~~ **已跑（2026-12-16，见下节）**；④ ~~编排侧盘前作业真实数据可用性探针未接线~~
+    **探针已接线（2026-12-16）**：orchestration 已落 `preopen_probe.go`（orchestration PR #14 / merge `0ec6329`），
+    并在真栈验过。剩下的不是探针没接线，而是「缺数据 ⇒ `degraded`」的端到端证据行尚未落地（见下节与收口核验）。
 - **真栈验收（2026-12-16，QA 隔离栈）**：
   - **环境**：隔离 risk（risk 仓 HEAD `ea58f98` 二进制，独立库 `env_gov_1216`，真 `JWT_SECRET` 鉴权开启）
     + 隔离 core（commit `8c3bb48`，同一隔离库，真 `JWT_SECRET`）复用 QA 的 broker / data-service；
@@ -221,10 +234,12 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
     不会出现在可启动的进程日志里（不可达即更强 fail-closed）。
 
 > **🔍 2026-12-16 收口核验（docs-governance，只改文档；状态保持 🔶）**：标题原写「E-V31-2/E-V31-3/E-V32-3
-> 真栈已验收」，与正文及邻仓台账**不一致**，已按事实改窄为「E-V32-3 仅 core 入口真栈已验」。依据：
+> 真栈已验收」，与正文及邻仓台账**不一致**；按 risk §3.1「可判≠通过、任何仓不得声称通过」改窄为
+> 「E-V31-2/E-V31-3 已交付可判；E-V32-3 core 入口已验、端到端 `degraded` 未达」。依据：
 > ① core 侧 `POST /api/risk/overnight_degrade` 的真栈结果只覆盖「入口可调用 / 200 applied / 幂等 replay / 403」，
-> 未覆盖「缺数据 ⇒ `degraded` 审计行落地」；② orchestration `ORCH-V32-P3-PREMARKET-JOB` 的真栈验收自述
-> `degraded` 结论**不可达**（真 core 503 `overnight_degrade_disabled`；隔离 core 409 `overnight_not_configured`
+> 未覆盖「缺数据 ⇒ `degraded` 审计行落地」；② orchestration `ORCH-V32-P3-PREMARKET-JOB` 的探针已落
+> `preopen_probe.go`（orchestration PR #14 / merge `0ec6329`）并在真栈验过，但 `degraded` 结论仍**未取证**
+> （真 core 503 `overnight_degrade_disabled`；隔离 core 409 `overnight_not_configured`
 > ——risk 快照无 `overnight_budget` 族，该族未校准不可 active）；③ risk 台账 §3.1 的 `E-V32-3` 也因此仍未收口。
 > 其余两条未做项（执行期限额落点属另立单 / 幂等缓存为进程内存）不变，故父条仍 🔶。
 > 本机复跑：`go test ./pkg/risk -run 'TestGovernanceSource|TestHTTPBlacklistReader|TestBlacklistGate|TestOvernightDegrade'`、
@@ -265,18 +280,18 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
 - **① 目标**：把 `(preopen, trading_day)` 的权威降级决策（posture / cap_multiplier / threshold_set_version）
   真正作用到**订单执行期**的单票权重上限，且同一天只作用一次、跨重启与多副本只有一份口径；
   卖出 / 保护性减仓不受影响。
-- **② 上下文（2026-12-16 实测）**：
+- **② 上下文（2026-12-16 施工前实测；本单已按下方「施工记录」补齐）**：
   - **决策面**：`pkg/risk/overnight.go` 的 `Policy.ApplyOvernightDegrade` 会算出
     `RiskManagerConfig.MaxPositionWeight = pre × multiplier`（halt ⇒ 0）；handler 把它写进
     `overnightDegradeDecision` 后只放进程内存（`memoryOvernightDecisionStore`），
-    **零调用方把 `config` / `record` 落到任何运行期限额**。
+    **零调用方把 `config` / `record` 落到任何运行期限额**（施工前现状；本单已改为 PG 决策表 + 启动 `LoadToday`，见施工记录）。
   - **执行面**：手工单先过 `StandardRiskEngine.CheckOrder`（④ 单票权重上限，**仅买单**，
     `pkg/risk/checkorder.go:365-393`），再过 `OrderChain.Evaluate`（`bounds.MaxPositionWeight` 裁剪，
     买卖同权，`pkg/risk/order_chain.go:1042-1046`）；策略 run 走 `OrderChain` / `Firewall`。
     `RiskManager.CalculatePosition` 不是订单闸门（2026-12-01 裁决）。
   - **两条写入口冲突**：`StandardRiskEngine.ApplyPolicy` 是限额唯一写入口，但
     `wiring.RiskSnapshotReloader` 也经它换出快照；若降级直接把 policy 换成 `pre×multiplier`，
-    下一次快照换出会**覆盖降级**，而 reloader 用 hash 判断「没变化 ⇒ 不动作」，两者今天没有组合层。
+    下一次快照换出会**覆盖降级**，而 reloader 用 hash 判断「没变化 ⇒ 不动作」，两者在施工前没有组合层（本单已补组合层，见施工记录）。
   - **词表事实**：`OvernightPolicy.LeverageCap` 已解析但**无消费点**；手工单杠杆是结构性 1
     （`ManualOrderLeverage`），所以今天的「执行期限额」实际只有单票权重上限一个维度。
 - **③ 设计要求（施工前必须落定）**：
@@ -347,6 +362,7 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
     5xx + `applied=false`，不静默降级。
   - **未验证（如实）**：真库腿（`-tags=integration`）本机无 PG ⇒ SKIP，见 §4 交付说明；
     QA 真栈未复跑。
+  - **合并记录**：实现 **PR #53 / merge `c18f235`**（2026-12-16，代码 + 文档；真库腿 / QA 真栈未复跑）。
 
 
 > ✅ 2026-12-16 `CORE-AI-GEN-WASM-CARRIER` · 收口（C1–C6 已落；⑤ 压测票池只有 20 票、缺 2023 数据，写为数据面重开条件，不声称完成）；原文与重开条件见 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-AI-GEN-WASM-CARRIER)。
@@ -553,7 +569,7 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
 > ② **服务层仍未过** —— `ai-service` 的 run 终态仍写 `completed` / `admission=passed`（agent 按设计降级继续）。
 > 因此：**S1 出口的签收判据若落在服务层（run 终态 / admission）仍未通过**；只有把判据落在证据层才成立。
 > 本条**不因 ①**改状态、不标 ✅ —— ⑤ 的验收示例以服务层终态为判据，判据口径本身要改须主任裁决。
-> 重试口径（上文 ②）仍是独立待裁项。
+> 重试口径（上文 ②）仍是独立待裁项。本次台账订正落地 **PR #54 / merge `2f8f26b`**（docs-only）。
 
 > `CORE-STOCKSTATE-DISPOSITION` 已按主任裁决 **B 退役**（2026-11-13），原文与施工记录见 [归档 §二十七](archive/tasks-archive-2026-11.md)。
 
