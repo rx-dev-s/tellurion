@@ -19,6 +19,7 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
 > 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 后端腿交付：标题状态由 ⏳ 改 🔶（不是 ⏸，不计入挂起），挂起计数不变（§九 计数漂移已由 main 侧校正，本批未改条目）。
 > 2026-12-16 `CORE-S1-EXIT-EVIDENCE` QA 实测后由 ⏸ 转 ⛔（前置 LLM 配额已满足并已实跑，但证据未达成；不是挂起），§一 5→4 / 合计 6→5。
 > 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口：🔶 → ✅（后端腿 + QA 真栈齐全；UI 后置独立项 `UI-V2-W5-V42-RISK-PARAMS-ENTRY` 不作关闭前置），原文移入归档；挂起计数不变。
+> 2026-12-16 新立 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS`（⛔，设计 + 阻塞登记，零代码）：把隔夜降级决策落到执行期单票权重上限，跨重启需 DDL、halt 需新运行期状态，按 Ask First 未施工。
 
 > **台账口径订正（2026-11-12 复核查出）**：
 > - **挂起计数 18 条**（2026-11-12 只读复核后，按**活跃层实际条目逐条计数**，不再用「加减推算」）：§一 5 条（`CORE-ANALYSISARTIFACT-RETENTION` / `CORE-BROKER-RUNTIME-RECHECK` / `CORE-RISK-SNAPSHOT-RELOAD` / `CORE-MARKET-INDEX-DAILY-EXCEPTION` 不改 / `CORE-AUDIT-FULLSTACK-2026-11` 🔶；`CORE-DATA-MIGRATIONS-EXIT` 已标 ✅ 作废，不计）+ §三 13 条 = 18。此前写 23 是错的：处置稿收口的 8 条从未从计数里减掉，`CORE-BENCH-CALENDAR-FIXTURE` 又漏加，两处误差叠在旧数上。
@@ -188,7 +189,7 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
     幂等重放、失败保留旧态、审计事实（halt 归零）、判不了如实失败、参数校验；`internal/repoguard` 接线守卫。
   - **状态**：`E-V32-3` ✅（core 入口 + 白名单改接线 + 真栈验收）。**父条 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 仍 🔶**——不硬凑 ✅，
     因为下方 🔶 项未全部验证。
-  - **🔶 未验证（如实登记，不当通过）**：① 决策落到执行期限额（改 `RiskManager` 运行期配置）属另立单，未做；
+  - **🔶 未验证（如实登记，不当通过）**：① 决策落到执行期限额：已另立 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS`（2026-12-16，⛔ 待裁决：跨重启需 DDL、halt 需新运行期状态），本条不代为关闭；
     ② 幂等去重缓存是**进程内存**（跨重启会重算一次；强幂等需落库，同 core 同步幂等键现状）；
     ③ ~~未跑真栈~~ **已跑（2026-12-16，见下节）**；④ 编排侧盘前作业真实数据可用性探针未接线。
 - **真栈验收（2026-12-16，QA 隔离栈）**：
@@ -228,6 +229,80 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
 > `go test ./pkg/backtest -run 'TestAttachBlacklistPIT|TestBlacklistPIT|TestBlacklistAdmitOpen'`、
 > `go test ./internal/repoguard` 全绿（`SKIP_DB_TESTS=1`）。QA 宿主侧真栈日志（`~/qa-evidence/2026-12-16/10-core-governance-overnight/`）
 > 不在本沙箱，**仅文档自述、未独立核验**。
+
+### CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS · 盘前隔夜降级决策落到执行期限额（E-V32-3 尾段）[P0] ⛔ 2026-12-16 立单（设计已写清；待裁决：需新库表或新运行期状态）
+
+> 来源：`CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 的 🔶 ①「决策落到执行期限额属另立单」（2026-12-16 收口核验原样保留）；
+> 端点现状见同条「E-V32-3 收口」：`POST /api/risk/overnight_degrade` 只产出并锁定当日权威决策，
+> `RiskManager` / `StandardRiskEngine` / `OrderChain` 的限额一行未动。
+
+- **① 目标**：把 `(preopen, trading_day)` 的权威降级决策（posture / cap_multiplier / threshold_set_version）
+  真正作用到**订单执行期**的单票权重上限，且同一天只作用一次、跨重启与多副本只有一份口径；
+  卖出 / 保护性减仓不受影响。
+- **② 上下文（2026-12-16 实测）**：
+  - **决策面**：`pkg/risk/overnight.go` 的 `Policy.ApplyOvernightDegrade` 会算出
+    `RiskManagerConfig.MaxPositionWeight = pre × multiplier`（halt ⇒ 0）；handler 把它写进
+    `overnightDegradeDecision` 后只放进程内存（`memoryOvernightDecisionStore`），
+    **零调用方把 `config` / `record` 落到任何运行期限额**。
+  - **执行面**：手工单先过 `StandardRiskEngine.CheckOrder`（④ 单票权重上限，**仅买单**，
+    `pkg/risk/checkorder.go:365-393`），再过 `OrderChain.Evaluate`（`bounds.MaxPositionWeight` 裁剪，
+    买卖同权，`pkg/risk/order_chain.go:1042-1046`）；策略 run 走 `OrderChain` / `Firewall`。
+    `RiskManager.CalculatePosition` 不是订单闸门（2026-12-01 裁决）。
+  - **两条写入口冲突**：`StandardRiskEngine.ApplyPolicy` 是限额唯一写入口，但
+    `wiring.RiskSnapshotReloader` 也经它换出快照；若降级直接把 policy 换成 `pre×multiplier`，
+    下一次快照换出会**覆盖降级**，而 reloader 用 hash 判断「没变化 ⇒ 不动作」，两者今天没有组合层。
+  - **词表事实**：`OvernightPolicy.LeverageCap` 已解析但**无消费点**；手工单杠杆是结构性 1
+    （`ManualOrderLeverage`），所以今天的「执行期限额」实际只有单票权重上限一个维度。
+- **③ 设计要求（施工前必须落定）**：
+  1. **时点**：决策生成（handler）与限额应用分离。应用发生在「决策首次持久化成功」与
+     「进程启动装配完成」两处，共用同一 applier；只对决策自己的 `trading_day` 生效，
+     跨日自动回到快照值（不永久收紧）。
+  2. **身份**：applier 入参必须带 `(job_kind, trading_day, threshold_set_version, triggered_by, recorded_at)`，
+     日志与响应同源可追；只传乘数的接口不予接受。
+  3. **落点**：只改 `StandardRiskEngine` 的生效单票权重上限（`CheckOrder` 买单闸门）；
+     **不改** `OrderChain.bounds`（裁剪对买卖同权，halt=0 会把保护性减仓裁掉）、
+     **不改** `RiskManager.config`（不是订单闸门）。
+  4. **失败语义**：决策应用失败 ⇒ **保留旧限额**并响亮失败（启动期拒绝启动 / 运行期 5xx +
+     `applied=false`）；绝不「没生效却报成功」。读不到当日决策 ⇒ 不收紧并点名
+     （不把读不到当数据齐备）。
+  5. **幂等 / 不重复收紧**：applier 必须基于**快照 base × multiplier** 计算，不得基于
+     「当前生效值」累乘；重放只返回既有决策、不二次收紧。
+  6. **跨重启 / 多副本**：core 需要一张自己拥有的决策表（PK `(job_kind, trading_day)`，
+     首写赢 + 只增审计），启动期 `LoadToday` 后 apply；多副本共享同库，各自 apply 同一决策，结果一致。
+  7. **halt 的表达**：不得把 `MaxPositionWeight` 写 0（`Policy.Validate` 与
+     `Bounds.ValidateWeightLeverage` 都要求 (0,1]；0 还会让裁剪链裁掉减仓）。需要显式
+     「当日禁止新开仓」运行期状态，在买单路径拒绝、卖出路径放行。
+- **④ 约束与非目标**：不放宽或绕过 `CheckOrder` 六门与 `OrderChain` 任何门；不引入静默兜底
+  （读不到 / 应用失败不得回落到「不降级」却报成功）；不改 `Policy.Validate` 让 0 合法；
+  不做盘前作业调度（归 orchestration `I-V32.P3`）；不在 core 落第二本审计账
+  （审计仍归 orchestration `run.run_evidence`，本表只回答「今天有没有既定决策」）。
+- **⑤ 验收（实现时）**：① 降级生效（halt 拒新开仓、degrade 按乘数拒超限买单；卖出放行）；
+  ② 重放不重复收紧（连续两次 apply 后上限仍等于 `base×multiplier`）；③ 应用失败保留旧限额
+  （构造校验失败的 policy ⇒ 旧值不变 + 明确错误）；④ 跨日恢复（day+1 回到快照值）；
+  ⑤ 并发（同一 `(preopen, day)` 两请求只落一行、只收紧一次）；⑥ 真库腿（重启后读回并 apply）。
+  破坏验证：去掉 applier 接线 ⇒ ① 红；把乘数改成基于当前值 ⇒ ② 红。
+- **⑥ 边界**：`pkg/risk`（applier / 运行期 halt 状态及其判据）、`pkg/storage`（决策表 DDL + 读写）、
+  `cmd/analysis`（handler 持久化 + 启动恢复 + 与 `RiskSnapshotReloader` 的组合顺序）及其用例；
+  不动 contracts、不改 HTTP 契约形状（若必须改请求 / 响应或新增端点，先回主任裁决）。
+- **⛔ 阻塞（2026-12-16 立单时实测，未施工）**：
+  1. **DDL**：跨重启 / 多副本的单一口径需要 core 侧新表（建议
+     `quant.overnight_degrade_decisions`，Migration 091）。按 `AGENTS.md` §9
+     「Ask First：修改数据库 schema」与本次派工「必须改 DDL 先停下」⇒ 未施工。
+  2. **公开 API / 语义**：halt 需要「当日禁止新开仓」的新运行期状态与写入入口；
+     `ApplyPolicy` 与 `Bounds` 的 (0,1] 校验不能表达 0；`RiskSnapshotReloader` 与降级 applier
+     还需要**唯一组合层**，否则快照换出会覆盖降级、hash 判定又看不出。两项都超出「不改公开 API」的边界。
+  3. **与既有裁决的张力**：「决策可持久」若指 core 落账，则与 2026-12-16 `E-V32-3` 的
+     「审计归 orchestration `run.run_evidence`，core 只写结构化日志 + 幂等缓存」冲突；
+     若指 orchestration 持久化后回放，则需改请求形状（把既定决策原样回传）并接受
+     「快照变化后重算可能不同」的口径风险。
+- **重开条件**：主任裁决以下任一路线并解除 Ask First ——
+  (A) 批准新表 + `StandardRiskEngine` 新增「当日禁止新开仓 / 降级上限覆盖层」
+  （推荐：单一 writer 组合 `ApplyPolicy` 与快照换出）；
+  (B) 明确 core 不持久化，改由 orchestration 持有权威决策并在每次盘前作业把原样记录回传
+  （需改 HTTP 请求形状）；
+  (C) 只做 degrade 不做 halt（放弃最保守姿态，不推荐：默认 `conservative_default=halt` 会变成不可执行）。
+- **未做项（如实）**：以上三项阻塞未解除前，本单不写业务代码、不改 DDL、不新增端点；
+  `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 的 🔶 ① 继续保留。
 
 > ✅ 2026-12-16 `CORE-AI-GEN-WASM-CARRIER` · 收口（C1–C6 已落；⑤ 压测票池只有 20 票、缺 2023 数据，写为数据面重开条件，不声称完成）；原文与重开条件见 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-AI-GEN-WASM-CARRIER)。
 
