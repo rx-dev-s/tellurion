@@ -59,13 +59,21 @@ func TestIntegration_OvernightDecisions_FirstWriteWinsAndReload(t *testing.T) {
 	assert.Equal(t, OvernightPostureDegrade, again.Posture, "返回的必须是首写那一行")
 	assert.InDelta(t, 0.5, again.CapMultiplier, 1e-12)
 
-	// 独立读回（模拟另一副本 / 重启后 LoadToday）。
+	// 独立读回（模拟另一副本 / 重启后 LoadToday）：必须逐字段等于首写那一行，
+	// 重启后的同键重放据此返回同一决策（CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE ②）。
 	loaded, err := store.LoadOvernightDecision(ctx, OvernightJobKindPreopen, day)
 	require.NoError(t, err)
 	require.NotNil(t, loaded)
 	assert.Equal(t, day, loaded.TradingDay)
+	assert.Equal(t, OvernightPostureDegrade, loaded.Posture)
+	assert.InDelta(t, 0.5, loaded.CapMultiplier, 1e-12)
+	assert.Equal(t, "tsv-it-1", loaded.ThresholdSetVersion)
+	assert.InDelta(t, 0.1, loaded.PreMaxPositionWeight, 1e-12)
+	assert.InDelta(t, 0.05, loaded.PostMaxPositionWeight, 1e-12)
 	assert.Equal(t, []string{"overnight_budget_snapshot"}, loaded.MissingInputs)
 	assert.Equal(t, "preopen-job", loaded.TriggeredBy)
+	assert.True(t, loaded.RecordedAt.Equal(overnightDecisionFixture(day, OvernightPostureDegrade).RecordedAt),
+		"重启读回必须保留首次 recorded_at：%v", loaded.RecordedAt)
 
 	// 没有决策的交易日：nil（调用方据此「不收紧」）。
 	none, err := store.LoadOvernightDecision(ctx, OvernightJobKindPreopen, "2026-12-18")

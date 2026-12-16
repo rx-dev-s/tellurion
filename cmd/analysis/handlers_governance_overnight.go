@@ -38,7 +38,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -105,45 +104,10 @@ type overnightLimitApplier interface {
 	EffectiveLimits(time.Time) risk.EffectiveRiskLimits
 }
 
-// memoryOvernightDecisionStore 是单测 / 最小装配的去重门（生产用 PG 实现）。
-//
-// 它保留在包里只为测试可注入失败；生产装配在无 store 时**不**回落到内存
-// （见 handler 的 `overnight_degrade_store_unwired` 分支）。
-type memoryOvernightDecisionStore struct {
-	mu   sync.Mutex
-	rows map[string]overnightDegradeDecision
-	// getErr / putErr 非 nil 时对应操作返回它（测试失败语义用，生产不设置）。
-	getErr error
-	putErr error
-}
-
-func newMemoryOvernightDecisionStore() *memoryOvernightDecisionStore {
-	return &memoryOvernightDecisionStore{rows: make(map[string]overnightDegradeDecision)}
-}
-
-func (s *memoryOvernightDecisionStore) Get(_ context.Context, jobKind, tradingDay string) (overnightDegradeDecision, bool, error) {
-	if s.getErr != nil {
-		return overnightDegradeDecision{}, false, s.getErr
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, ok := s.rows[overnightDecisionKey(jobKind, tradingDay)]
-	return d, ok, nil
-}
-
-func (s *memoryOvernightDecisionStore) PutIfAbsent(_ context.Context, d overnightDegradeDecision) (overnightDegradeDecision, bool, error) {
-	if s.putErr != nil {
-		return overnightDegradeDecision{}, false, s.putErr
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key := overnightDecisionKey(d.JobKind, d.TradingDay)
-	if existing, ok := s.rows[key]; ok {
-		return existing, false, nil
-	}
-	s.rows[key] = d
-	return d, true, nil
-}
+// 去重真相唯一的落点是 `quant.overnight_degrade_decisions`（Migration 091）。
+// 进程内**不保留**去重缓存：没有 store 时端点 503（`overnight_degrade_store_unwired`），
+// 绝不退回内存冒充持久化——否则重启后同键会重算一次，多副本各写一份口径。
+// 结构守卫 `internal/repoguard/overnight_decision_persistence_test.go` 钉住这一点。
 
 // postgresOvernightDecisionStore 是 `quant.overnight_degrade_decisions` 的适配层。
 //
