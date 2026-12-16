@@ -191,7 +191,14 @@ type StandardRiskEngine struct {
 	// 指针里的 Policy 视为**不可变**：写入只发生在 `ApplyPolicy`（整份替换），
 	// 读侧只做只读访问（包括 `Blacklist` / `Overnight` / `ParameterBounds` 三个
 	// 子结构，它们自解析后无人写）。
-	policy      atomic.Pointer[Policy]
+	policy atomic.Pointer[Policy]
+	// overnight 是盘前隔夜降级的运行期覆盖层（A 路线，
+	// CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS）。与 policy 分开存放：
+	// 快照热刷新（ApplyPolicy）与降级（ApplyOvernightLimit）各自换出，互不覆盖。
+	// 只影响 ④ 买单权重闸门；不写进 Policy（0 不是合法的 MaxPositionWeight）。
+	overnight atomic.Pointer[OvernightLimit]
+	// now 是裁决用的时钟（nil = time.Now）；测试用它固定「当前交易日」。
+	now         func() time.Time
 	portfolio   PortfolioReader
 	tradability TradabilityReader
 	blacklist   BlacklistReader
@@ -381,13 +388,23 @@ func (r *StandardRiskEngine) CheckOrder(ctx context.Context, intent OrderIntent)
 			verdict.Reason = fmt.Sprintf("portfolio: total assets %v is not positive — cannot evaluate weight cap", view.Equity)
 			return verdict, nil
 		}
+		// 生效上限 = 快照 base × 隔夜覆盖层乘数（halt ⇒ 0）。覆盖层只对决策
+		// 自己的交易日生效；跨日自动回快照值（见 effectiveLimitsFor）。
+		limits := r.effectiveLimitsFor(policy, r.currentTime())
 		held := view.PositionValue[intent.Symbol]
 		weight := (held + notional) / view.Equity
-		if weight > policy.Config.MaxPositionWeight {
+		if weight > limits.EffectiveMaxPositionWeight {
 			verdict.Gate = string(GateOrderPositionWeight)
-			verdict.Reason = fmt.Sprintf(
+			reason := fmt.Sprintf(
 				"position_weight: %s projected weight %.4f%% exceeds max %.4f%% (held %.2f + order %.2f over equity %.2f)",
-				intent.Symbol, weight*100, policy.Config.MaxPositionWeight*100, held, notional, view.Equity)
+				intent.Symbol, weight*100, limits.EffectiveMaxPositionWeight*100, held, notional, view.Equity)
+			if limits.OvernightActive && limits.OvernightPosture == OvernightConservativeHalt {
+				// halt 的真实语义是「当日禁止新开仓」：上限投影为 0，拒绝文案
+				// 必须点名来源，否则读者会以为快照本身把上限配成了 0。
+				reason += fmt.Sprintf("; overnight_halt: trading_day=%s 当日禁止新开仓（缺数据保守降级）",
+					limits.OvernightTradingDay)
+			}
+			verdict.Reason = reason
 			return verdict, nil
 		}
 	}

@@ -204,14 +204,34 @@ func (r *RiskSnapshotReloader) ReloadOnce(ctx context.Context) (bool, error) {
 
 	r.failures.Store(0)
 	r.swaps.Add(1)
-	r.logger.Info().
+	event := r.logger.Info().
 		Str("old_risk_rules_hash", current.RiskRulesHash).
 		Str("new_risk_rules_hash", policy.RiskRulesHash).
 		Str("risk_policy_source", policy.Source).
 		Str("scope", string(policy.Scope)).
-		Float64("max_position_weight", policy.Config.MaxPositionWeight).
-		Msg("risk limits hot-reloaded from tellurion-risk snapshot (CORE-RISK-SNAPSHOT-RELOAD)")
+		Float64("max_position_weight", policy.Config.MaxPositionWeight)
+	// 快照换出与隔夜降级覆盖层是两件事：只报 base 的 max_position_weight 会让
+	// 「今天生效的上限为什么不是快照值」无答案。若闸门暴露合成结果，一并写出生效值
+	// 与覆盖层身份（hash 判定看 base，差异看 effective_* 两列）。
+	if reporter, ok := r.gate.(EffectiveLimitsReporter); ok {
+		effective := reporter.EffectiveLimits(time.Now())
+		event = event.
+			Bool("overnight_active", effective.OvernightActive).
+			Str("overnight_trading_day", effective.OvernightTradingDay).
+			Str("overnight_posture", effective.OvernightPosture).
+			Float64("overnight_cap_multiplier", effective.OvernightCapMultiplier).
+			Float64("effective_max_position_weight", effective.EffectiveMaxPositionWeight)
+	}
+	event.Msg("risk limits hot-reloaded from tellurion-risk snapshot (CORE-RISK-SNAPSHOT-RELOAD)")
 	return true, nil
+}
+
+// EffectiveLimitsReporter 是「快照 base + 隔夜覆盖层」合成结果的读面（可选）。
+//
+// 单独定义在装配层而不是加进 `RiskPolicyGate`：轮询只需要读写 policy，记录生效值
+// 是诊断增强；把它塞进主接口会让所有测试替身都被迫实现一个它们不关心的能力。
+type EffectiveLimitsReporter interface {
+	EffectiveLimits(time.Time) risk.EffectiveRiskLimits
 }
 
 // Stats 返回 (轮询次数, 成功换出次数, 连续失败次数)，供诊断与测试读取。

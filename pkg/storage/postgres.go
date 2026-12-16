@@ -784,6 +784,13 @@ func allMigrationStatements() []string {
 	// 参数的唯一库真相与只增审计（quant.risk_param_changes）。每个键的最新一行 =
 	// 当前运行时覆盖；yaml/env 降为种子默认值。见 pkg/storage/risk_params.go。
 	migrations = append(migrations, ManualOrderRiskParamsSchemaDDL...)
+	// Migration 091（CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS / A 路线）：
+	// 盘前隔夜降级决策的单行状态（quant.overnight_degrade_decisions）。PK
+	// (job_kind, trading_day) + 首写赢 + 只增触发器；启动 LoadToday 后 apply，
+	// 跨重启 / 多副本对同一天得出同一生效限额。它只回答「今天有没有既定决策」，
+	// 不是第二本审计账（审计仍归 orchestration run.run_evidence）。
+	// 见 pkg/storage/overnight_decisions.go 与 pkg/risk/overnight_limits.go。
+	migrations = append(migrations, OvernightDecisionsSchemaDDL...)
 	return migrations
 }
 

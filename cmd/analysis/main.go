@@ -631,15 +631,41 @@ func registerRoutes(router *gin.Engine, deps *ServerDeps) {
 	// E-V32-3（I-V32.P3 的 core 腿）：盘前隔夜缺数据降级的 service-only 应用入口。
 	// 默认关闭（governance.overnight_degrade.enabled=false），显式启用后才受理；
 	// 幂等键 = (job_kind=preopen, trading_day)，审计事实随响应交 orchestration 落
-	// run.run_evidence（kind=premarket_job）。不在此改 RiskManager 运行期配置
-	// （那属另一套热更新特性，见 handlers_governance_overnight.go 头）。
+	// run.run_evidence（kind=premarket_job）。
+	//
+	// A 路线（CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS）：决策持久化到
+	// quant.overnight_degrade_decisions（首写赢），并投影到同步裁决闸门的运行期覆盖层；
+	// 启动期 LoadToday 后 apply，跨重启 / 多副本对同一天得出同一生效限额。
+	// 存储 / 闸门未装配时不回落到进程内存，也不假装已降级（见 handler 的 503 分支）。
+	var (
+		overnightStore   overnightDecisionStore
+		overnightApplier overnightLimitApplier
+	)
+	if deps.Store != nil && deps.Store.DB() != nil {
+		overnightStore = &postgresOvernightDecisionStore{store: deps.Store}
+	}
+	if applier, ok := deps.RiskGate.(overnightLimitApplier); ok {
+		overnightApplier = applier
+	}
 	NewOvernightDegradeHandler(
 		deps.RiskPolicy,
 		deps.AuthSvc,
-		newMemoryOvernightDecisionStore(),
+		overnightStore,
+		overnightApplier,
 		deps.Viper.GetBool("governance.overnight_degrade.enabled"),
 		deps.Logger,
 	).RegisterRoutes(router)
+	if overnightStore != nil {
+		// 读不到当日决策 ⇒ 拒绝启动：静默回落到「不降级」会扩大敞口（任务单 ③.4）。
+		if err := restoreOvernightLimit(context.Background(), overnightStore, overnightApplier, time.Now(), deps.Logger); err != nil {
+			deps.Logger.Fatal().Err(err).
+				Msg("overnight degrade decision restore failed — 读不到当日决策不等于无决策，拒绝启动")
+		}
+	} else {
+		deps.Logger.Warn().
+			Str("overnight_limit", "store_unwired").
+			Msg("overnight degrade decision store not wired (no postgres) — endpoint returns 503 and the limit stays at the snapshot base")
+	}
 	// P2-3 (ODR-026): pass the emergency-flatten bearer token
 	// through to the execution handler. Empty token disables the
 	// kill-switch endpoint (returns 503 instead of 404).
