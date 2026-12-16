@@ -18,6 +18,7 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
 >
 > 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 后端腿交付：标题状态由 ⏳ 改 🔶（不是 ⏸，不计入挂起），挂起计数不变（§九 计数漂移已由 main 侧校正，本批未改条目）。
 > 2026-12-16 `CORE-S1-EXIT-EVIDENCE` QA 实测后由 ⏸ 转 ⛔（前置 LLM 配额已满足并已实跑，但证据未达成；不是挂起），§一 5→4 / 合计 6→5。
+> 2026-12-16 `CORE-S1-EXIT-EVIDENCE` 精确状态订正（docs-only，状态仍 ⛔）：agent 证据层已修（PR #23 / merge `f9e7f01`，断凭证轮次落 `failure_class=environment_failed`），但服务层仍写 `completed/admitted` ⇒ 以服务层为判据的 S1 出口仍未过；不标 ✅。
 > 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口：🔶 → ✅（后端腿 + QA 真栈齐全；UI 后置独立项 `UI-V2-W5-V42-RISK-PARAMS-ENTRY` 不作关闭前置），原文移入归档；挂起计数不变。
 > 2026-12-16 新立 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS`（⛔，设计 + 阻塞登记，零代码）：把隔夜降级决策落到执行期单票权重上限，跨重启需 DDL、halt 需新运行期状态，按 Ask First 未施工。
 > 2026-12-16 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` 选型裁决（A）并解除 Ask First：按「限界上下文 / 单一真相 / 可重启正确性 / 最小公开语义扩展」逐项比较后选 **A（core 自有决策表 + 生效限额覆盖层 + halt 运行期状态）**，B/C 被否理由见该条「选型裁决」小节；状态 ⛔ → 🔶。
@@ -472,7 +473,7 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
 > broker **继续维持 Mock 边界**、完整订单生命周期与 broker 重连**不进入 P0~P2 前置**，不得提前复活。
 > 见 [`reports/test-2026-11-30/summary.md` §8](../reports/test-2026-11-30/summary.md)。
 
-### CORE-S1-EXIT-EVIDENCE · S1 出口整链验收：无人干预连续 100 次实验 [P1] ⛔ 未达成（100 轮已由 agent run8 达成；断 LLM key 破坏验证腿 + 重试口径待裁）
+### CORE-S1-EXIT-EVIDENCE · S1 出口整链验收：无人干预连续 100 次实验 [P1] ⛔ 未达成（100 轮已由 agent run8 达成；断 LLM key：证据层已修 `f9e7f01`，服务层仍 `completed/admitted`；重试口径待裁）
 
 > 档 2（产品设计）· 来源：01-product-design P1-1 · 顺序 2-1 · 依赖：agent 探索循环、data 数据面、risk、orchestration；开工前先证伪 LLM 配额与数据覆盖
 
@@ -544,6 +545,15 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
 > ② **静默重试口径存张力** —— agent 收口记录自述 100/100 依赖 QA 宿主侧「透明传输层重试代理」
 > （对连接拒绝 / 502 / 503 / 504 重试），而本条 ④ 明写「不把失败轮静默重试到成功」，是否算合法环境隔离需主任裁决；
 > ③ 三类结果表本身已具备（表 A 100 / 表 B 0 / 表 C 0），该项不再是缺口。故保持 ⛔。
+
+> **🔍 2026-12-16 精确状态订正（docs-governance，只改文档；状态维持 ⛔、不标 ✅）**：上文「断 LLM key ⇒ 终端仍假
+> `completed`」需按层拆开读，两层结论不同：
+> ① **agent 证据层已修** —— `tellurion-agent` PR #23 / merge `f9e7f01` 后，断凭证轮次在**证据驱动**层落
+> `failure_class=environment_failed`，不再把 LLM degraded=failed 记成 success；
+> ② **服务层仍未过** —— `ai-service` 的 run 终态仍写 `completed` / `admission=passed`（agent 按设计降级继续）。
+> 因此：**S1 出口的签收判据若落在服务层（run 终态 / admission）仍未通过**；只有把判据落在证据层才成立。
+> 本条**不因 ①**改状态、不标 ✅ —— ⑤ 的验收示例以服务层终态为判据，判据口径本身要改须主任裁决。
+> 重试口径（上文 ②）仍是独立待裁项。
 
 > `CORE-STOCKSTATE-DISPOSITION` 已按主任裁决 **B 退役**（2026-11-13），原文与施工记录见 [归档 §二十七](archive/tasks-archive-2026-11.md)。
 
