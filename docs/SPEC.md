@@ -2873,6 +2873,12 @@ POST /api/risk/overnight_degrade      - 盘前缺数据保守降级（service-on
   `ON CONFLICT DO NOTHING` 首写赢，触发器拒 UPDATE / DELETE）。它只回答「某个交易日有没有
   既定决策」，**不是**审计账本 —— 审计仍由 orchestration 落 `run.run_evidence`
   （`kind=premarket_job`）。
+- **幂等去重真相 = 决策表本身**（复用 Migration 091，无第二张表、无进程内去重缓存）：
+  同 `(job_kind, trading_day)` 重启后重放**先读表回放**首写那一行（姿态 / 乘数 / 阈值集版本 /
+  降前降后权重 / `missing_inputs` / `triggered_by` / `recorded_at`），不重算、不二次收紧；
+  并发首写只落一行（落败方回放赢家）；apply 失败返回 5xx + `applied=false` 并保留旧态、不写半条；
+  跨日各自一行、互不串。进程内 store 只作为 `_test.go` 的测试替身，结构守卫
+  `internal/repoguard.TestOvernightDecisionDedupIsPersistedNotInMemory` 禁止「只存内存」的实现回潮。
 - **落到执行期**：决策首次持久化成功后投影成 `risk.OvernightLimit`，换出到
   `StandardRiskEngine` 的运行期覆盖层；生效单票权重上限 = **快照 base × 乘数**
   （`halt` ⇒ 0 = 当日禁止新开仓），卖出 / 保护性减仓不受影响。
@@ -2899,8 +2905,11 @@ POST /api/risk/overnight_degrade      - 盘前缺数据保守降级（service-on
   （快照带该族但名单读取面不可用，fail-closed）才带对应缺口文案。2026-12-16 前 `wired` 仍输出
   「本部署未配置或不可用的名单内容读取面…」是假值（QA 真栈验收报告 2026-12-16，leg1/leg2/leg4/leg5）。
 - 判据：`pkg/risk.TestOvernightLimit_*`、`cmd/analysis.TestOvernightDegrade_*` /
-  `TestRestoreOvernightLimit_*`、`pkg/storage.TestIntegration_OvernightDecisions_*`（`-tags=integration`）、
-  `pkg/risk.TestGovernanceSource_ReadinessGapMatchesState`（四态缺口文本与状态一致）。
+  `TestRestoreOvernightLimit_*`（含 `RestartReplay` / `ConcurrentFirstWrite` /
+  `ApplyFailureKeeps` / `CrossDay` 四腿）、`pkg/storage.TestIntegration_OvernightDecisions_*`
+  （`-tags=integration`）、`internal/repoguard.TestOvernightDecisionDedupIsPersistedNotInMemory`
+  （去重落表、禁止内存回潮）、`pkg/risk.TestGovernanceSource_ReadinessGapMatchesState`
+  （四态缺口文本与状态一致）。
 
 > **Source**: `cmd/analysis/handlers_governance_overnight.go`、`pkg/risk/overnight_limits.go`、
 > `pkg/storage/overnight_decisions.go`；选型与代价见 [TASKS.md](TASKS.md)

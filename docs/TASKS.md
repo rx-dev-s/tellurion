@@ -35,7 +35,7 @@ verified-by: 2026-12-16 readiness `blacklist_gap` 假值修复（wired 不再带
 
 > 本节 = 本轮（2026-11-11）台账重整时登记的遗留边界。已收口单的正文与施工记录一律在归档里：2026-10 及以前的 74 张 → [`tasks-archive-2026-11.md`](archive/tasks-archive-2026-11.md)；2026-12-15 全量归档的 69 条（横跨 §一 / §四 / §六 / §七 / §八 / §九）→ [`tasks-archive-2026-12.md`](archive/tasks-archive-2026-12.md) §三十二。本文件不再镜像正文，只在原位留一行 ✅ 指针。
 
-### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] 🔶 2026-12-16（E-V31-2 / E-V32-3 真栈已通过；E-V31-3 仅订单闸门已验、回测 as-of 未跑；父条因幂等缓存仍在进程内存保持 🔶）
+### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] 🔶 2026-12-16（E-V31-2 / E-V32-3 真栈已通过；E-V31-3 仅订单闸门已验、回测 as-of 未跑；② 幂等去重已复用 Migration 091 收口，父条仅因 E-V31-3 保持 🔶）
 
 > 来源：`tellurion-risk:docs/TASKS.md` §3.1（2026-12-01 挂起表）的重开条件「core 立单实现
 > `I-V31.P4` / `I-V31.P5` / `I-V32.P5`」；设计矩阵 `v2-0-implementation-design.md` §3 第 681 / 682 / 697 行
@@ -206,10 +206,36 @@ verified-by: 2026-12-16 readiness `blacklist_gap` 假值修复（wired 不再带
   - **状态**：`E-V32-3` ✅（core 入口 + 白名单改接线 + **QA 真栈验收报告 2026-12-16 leg2**：启用前 409 / 503、启用后 200 `applied=true` `posture=halt`、risk 快照 `global-overnight-budget-v1` revision 1 active）。编排侧「缺数据 ⇒ `degraded`」审计行属 `E-V32-2`，不在本条冒充已验。**父条仍 🔶** 的唯一未收口项是幂等缓存仍在进程内存（见下方 ②）。
   - **🔶 未验证（如实登记，不当通过）**：① 决策落到执行期限额：`CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` 已 **✅**
     （CI 三条 `TestIntegration_OvernightDecisions_*` PASS + QA 真栈报告 2026-12-16 leg1/leg2/leg4/leg5 覆盖执行期落点）；
-    ② 幂等去重缓存是**进程内存**（跨重启会重算一次；强幂等需落库，同 core 同步幂等键现状）——**父条保持 🔶 的唯一未收口项**；
+    ② 幂等去重缓存是**进程内存**（跨重启会重算一次；强幂等需落库，同 core 同步幂等键现状）——**该条已于 2026-12-16 复用 Migration 091 收口**（见下方「② 收口」；父条保持 🔶 的原因只剩 `E-V31-3` 回测 as-of 未跑）；
     ③ ~~未跑真栈~~ **已跑（2026-12-16，见下节）**；④ ~~编排侧盘前作业真实数据可用性探针未接线~~
     **探针已接线（2026-12-16）**：orchestration 已落 `preopen_probe.go`（orchestration PR #14 / merge `0ec6329`），
     并在真栈验过。剩下的不是探针没接线，而是「缺数据 ⇒ `degraded`」的端到端证据行尚未落地（见下节与收口核验）。
+- **② 收口（2026-12-16）——幂等去重复用 Migration 091，不新增第二张表**：
+  - **判断（复用 091）**：`quant.overnight_degrade_decisions`（PK `(job_kind, trading_day)`）已覆盖
+    「重启后同键重放返回同一结果」所需的全部字段——姿态 / 乘数 / 阈值集版本 / 降前降后权重 /
+    `missing_inputs` / `triggered_by` / `recorded_at`；`applied` 由姿态派生、`replayed` 只进响应，
+    失败态不需要额外行（失败不写行，旧行即旧态）。091 之后没有需要第二张表的语义，**因此不新增
+    Migration 092**，`migrations/*.sql` 保持只读历史。
+  - **实现面（零新增表）**：`cmd/analysis/handlers_governance_overnight.go` 的幂等去重只经
+    `overnightDecisionStore`（生产 = `postgresOvernightDecisionStore`）：先 `Get` 读表回放，未命中才计算并
+    `PutIfAbsent` 首写赢；进程内**不留去重缓存**，无 store 时 503 `overnight_degrade_store_unwired`。
+    原 `memoryOvernightDecisionStore` 已移入 `_test.go`，只作测试替身（语义对齐 PK 首写赢）。
+    本批未改 HTTP 路径 / 字段 / 状态码，未动 091 的 DDL 与约束。
+  - **判据（本机 2026-12-16 实跑，`SKIP_DB_TESTS=1`）**：
+    `go test ./cmd/analysis -run 'TestOvernightDegrade_RestartReplay|TestOvernightDegrade_ConcurrentFirstWrite|TestOvernightDegrade_ApplyFailureKeeps|TestOvernightDegrade_CrossDay' -v`
+    （重启后同键回放同一行、并发首写只落一行且落败方回放赢家、apply 失败保留旧态不写半条、跨日两行不串）、
+    `go test ./internal/repoguard -run TestOvernightDecisionDedupIsPersistedNotInMemory -v`
+    （读表回放在计算之前 / 生产接 PG store / 生产源码零命中内存实现 / 091 首写赢与注册仍在）、
+    `go test -tags=integration ./pkg/storage -run TestIntegration_OvernightDecisions`
+    （Docker 可用时跑：首写赢 + 重启读回 + 拒改行）；本机无 Docker ⇒ SKIP，真库腿由 CI 的
+    Integration tag tests 执行。
+  - **破坏验证（独立 worktree `/tmp/wt-ovd`，真做真还原）**：① 关掉端点读表回放分支
+    （`if found` → `if found && false`）⇒ 重启重放 / 失败保留旧态两条用例红（返回 409 丢掉旧决策），
+    逐字节还原复绿；② `pkg/risk.ApplyOvernightLimit` 改成基于当前生效值累乘 ⇒
+    `TestOvernightLimit_ReplayDoesNotCompound` 红（生效上限从 0.05 掉到 0.0125），还原复绿。
+    留痕见 `reports/v2/E-V32-3/mutation.log` 的「② 幂等落表腿」。
+  - **状态**：② ✅（复用 091，无新增迁移；跨重启 / 并发 / 失败保留 / 跨日语义齐全）。父条**仍 🔶**：
+    `E-V31-3` 的回测 as-of 仍未在真栈跑（订单闸门已验不等于 PIT 已通过）。
 - **就绪态与事实对齐（2026-12-16，PR #56）——`overnight_degrade` 不再报 `no_core_hook`**：
   - **改前（假值）**：`pkg/risk/governance.go` 的 `Readiness` 只要快照带 `overnight_budget` 族就写
     `no_core_hook`，缺口文本称 `ApplyOvernightDegrade`「在 core 侧零生产调用点」。事实是盘前入口
@@ -302,6 +328,7 @@ verified-by: 2026-12-16 readiness `blacklist_gap` 假值修复（wired 不再带
 > （真 core 503 `overnight_degrade_disabled`；隔离 core 409 `overnight_not_configured`
 > ——risk 快照无 `overnight_budget` 族，该族未校准不可 active）；③ risk 台账 §3.1 的 `E-V32-3` 也因此仍未收口。
 > 其余两条未做项（执行期限额落点属另立单 / 幂等缓存为进程内存）不变，故父条仍 🔶。
+> （其中「幂等缓存为进程内存」已于同日复用 Migration 091 收口，见上方「② 收口」；本段是当时的核对原文。）
 > 本机复跑：`go test ./pkg/risk -run 'TestGovernanceSource|TestHTTPBlacklistReader|TestBlacklistGate|TestOvernightDegrade'`、
 > `go test ./pkg/backtest -run 'TestAttachBlacklistPIT|TestBlacklistPIT|TestBlacklistAdmitOpen'`、
 > `go test ./internal/repoguard` 全绿（`SKIP_DB_TESTS=1`）。QA 宿主侧真栈日志（`~/qa-evidence/2026-12-16/10-core-governance-overnight/`）

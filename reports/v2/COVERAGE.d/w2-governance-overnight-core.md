@@ -39,3 +39,16 @@ E-V31-3 / E-V32-3 在设计 §3 的验收物就是 `go test -run` 自身。
 - 破坏验证（独立 worktree）：关掉 list_id / hash 比对 ⇒ 两个失败腿红；
   `ResolveGovernanceSource` 对 nil reader 伪造来源 ⇒ 不可用腿红；逐字节还原复绿。
 - 仍未变：`E-V32-3` 的盘前作业挂点归 orchestration，core 侧保持 `no_core_hook`。
+
+## 2026-12-16 ② 幂等去重落表（复用 Migration 091，未新增 092）
+
+- 判断：091 的 `quant.overnight_degrade_decisions` 已覆盖重启重放所需的全部字段（姿态 / 乘数 /
+  阈值集版本 / 降前降后权重 / `missing_inputs` / `triggered_by` / `recorded_at`；`applied` 由姿态派生、
+  `replayed` 只进响应、失败不写行），没有需要第二张表的语义 ⇒ **复用 091，不新增 Migration 092**。
+- 实现：端点只经 `overnightDecisionStore`（生产 = `postgresOvernightDecisionStore`）——先读表回放、
+  未命中才计算并首写赢；进程内无去重缓存，无 store 时 503；原内存实现降级为 `_test.go` 测试替身。
+- 判据：`cmd/analysis.TestOvernightDegrade_{RestartReplayReturnsPersistedDecision,ConcurrentFirstWriteSingleDecision,ApplyFailureKeepsPersistedDecision,CrossDayIsolated}`、
+  `internal/repoguard.TestOvernightDecisionDedupIsPersistedNotInMemory`、
+  `pkg/storage.TestIntegration_OvernightDecisions_*`（`-tags=integration`，本机无 Docker ⇒ SKIP，CI 跑）。
+- 破坏验证：两刀（关掉读表回放 / 改成基于当前值累乘）见 `reports/v2/E-V32-3/mutation.log`
+  的「② 幂等落表腿」。

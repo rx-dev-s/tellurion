@@ -87,4 +87,62 @@ FAIL	tellurion/internal/repoguard
 ok  	tellurion/internal/repoguard	0.115s
 ```
 
+## ② 幂等落表腿（2026-12-16，`CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE`）
+
+上面几刀证的是「降级算得对 / 挂点没造假」；这两刀证的是「幂等去重的真相在表，不在进程内存」
+（复用 Migration 091，无新增 092）。
+
+- 判据命令：
+  - `go test ./cmd/analysis -run 'TestOvernightDegrade_RestartReplay|TestOvernightDegrade_FailureRetainsOldState' -count=1`
+  - `go test ./pkg/risk -run TestOvernightLimit_ReplayDoesNotCompound -count=1`
+- 验证环境：独立 worktree `/tmp/wt-ovd`（`git worktree add --detach HEAD`，注入本批改动后在副本内变异），
+  用完 `git worktree remove --force` 删除；共享工作树只留终态。
+- 改动面终态 sha256：
+  ```
+  cmd/analysis/handlers_governance_overnight.go  35f23815cf1028922c2c9cbe02d23aa7d106ba26979b362b6ce78fe446d12d07
+  pkg/risk/overnight_limits.go                   20973c08ff5c0c2ffd5cf21585418fa0bc0e7a509bd19d84ada1e7b5fa43bfe7
+  ```
+
+### M5 / 关掉端点读表回放分支（`if found` → `if found && false`）
+
+```
+--- FAIL: TestOvernightDegrade_FailureRetainsOldState (0.00s)
+    handlers_governance_overnight_test.go:315: replay status = 409, want 200 (old state retained);
+      body={"applied":false,"error":"overnight_not_configured","message":"本部署快照没有 overnight_budget 族；缺数据不得当作无规则放行"}
+--- FAIL: TestOvernightDegrade_RestartReplayReturnsPersistedDecision (0.00s)
+    handlers_governance_overnight_test.go:599: snapshot without overnight family status = 409, want 200
+      (persisted decision replayed); body={"applied":false,"error":"overnight_not_configured","message":"本部署快照没有 overnight_budget 族；缺数据不得当作无规则放行"}
+FAIL
+FAIL	tellurion/cmd/analysis	0.047s
+FAIL
+```
+
+变异体 sha256 `ff157966…c8c153e`；还原后 `35f23815…d12d07`，复绿：
+
+```
+ok  	tellurion/cmd/analysis	0.046s
+```
+
+### M6 / `ApplyOvernightLimit` 改成基于当前生效值累乘
+
+```
+--- FAIL: TestOvernightLimit_ReplayDoesNotCompound (0.00s)
+    overnight_limits_test.go:125: 
+        	Error Trace:	/tmp/wt-ovd/pkg/risk/overnight_limits_test.go:125
+    overnight_limits_test.go:131: 
+        	Error Trace:	/tmp/wt-ovd/pkg/risk/overnight_limits_test.go:131
+FAIL
+FAIL	tellurion/pkg/risk	0.010s
+FAIL
+```
+
+（注：`.go:125` 是生效上限断言，累乘后 0.10 × 0.5 会变成 0.0125；`.go:131` 是「4% 买单仍放行」的二次收紧断言。）
+
+变异体 sha256 `8b43b317…25d235c`；还原后 `20973c08…a43bfe7`，复绿：
+
+```
+ok  	tellurion/pkg/risk	0.010s
+```
+
+
 ```
