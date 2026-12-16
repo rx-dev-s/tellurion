@@ -18,7 +18,11 @@ package repoguard
 //     （文件里必须出现 `preopen` / `trading_day` / `run_evidence` 三个词）——
 //     这正是重开条件要求的显式动作，缺一即判据未落地；
 //  4. 反向：不得出现在启动装配（`main.go` / `kernel_wiring.go`）里——那会把
-//     「按交易日的盘前降级」退化成「进程启动时缺不缺数据」的一次性快照。
+//     「按交易日的盘前降级」退化成「进程启动时缺不缺数据」的一次性快照；
+//  5. 启动装配必须把入口的装配事实交给就绪态（`BindOvernightHook(`）——
+//     否则入口明明接了，启动日志仍会报 `hook_unwired`，正是 2026-12-16 订正前的假值。
+//
+// 文件名沿用历史（`unwired`）：内容已从「零生产调用点」翻转为接线断言。
 
 import (
 	"os"
@@ -38,6 +42,8 @@ const (
 	overnightDegradeHomeFile = "pkg/risk/overnight.go"
 	// 唯一允许的生产调用点：E-V32-3 的 service-only 应用入口。
 	overnightDegradeCallerFile = "cmd/analysis/handlers_governance_overnight.go"
+	// 启动装配把入口的装配事实交给就绪态的唯一入口。
+	overnightHookBindSymbol = "BindOvernightHook("
 )
 
 // TestOvernightDegradeIsWiredThroughPremarketEntry 守住「隔夜降级真的接了盘前作业入口」。
@@ -137,4 +143,9 @@ func TestOvernightDegradeIsWiredThroughPremarketEntry(t *testing.T) {
 			}
 		}
 	}
+
+	// 就绪态的入口装配事实必须来自真实装配：启动装配不绑定，日志就会继续报
+	// `hook_unwired`（已接线的门被报成未接线）。
+	requireProductionSymbol(t, root, "cmd/analysis/kernel_wiring.go", overnightHookBindSymbol,
+		"启动装配不绑定盘前入口的装配事实 = 就绪态把已接线的门报成 hook_unwired")
 }

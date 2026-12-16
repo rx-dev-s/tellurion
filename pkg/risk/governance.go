@@ -15,8 +15,12 @@ package risk
 //   - 不可用 **不等于** 未启用：未启用 = 快照没有该族（可选族，ADR-046 D1）；
 //     不可用 = 该族已启用但事实取不到。后者继续 fail-closed —— 裁决闸门在
 //     `NewStandardRiskEngine` 构造期就拒（服务不启动），回测 PIT 装配期即报错。
-//   - 隔夜降级没有 core 挂点：调用方是盘前作业 `I-V32.P3`（orchestration），
-//     `RiskManager` 也没有运行期改配置入口。这里只把缺口写成就绪态，不发明日初作业。
+//   - 隔夜降级（E-V32-3）的**执行入口**在 core：盘前 service-only 端点
+//     `POST /api/risk/overnight_degrade`（`cmd/analysis/handlers_governance_overnight.go`），
+//     调用方是 orchestration 的盘前作业 `I-V32.P3`。core 只提供「按交易日、可审计、
+//     幂等」的应用入口，不发明日初作业。就绪态因此必须按**事实**分四态：入口未绑定 /
+//     已接线但开关关闭 / 已接线且启用但快照没有 `overnight_budget` 族 / 已接线且可用。
+//     旧文本「core 无挂点、零生产调用点」已不成立（2026-12-16 订正）。
 
 import (
 	"context"
@@ -25,15 +29,18 @@ import (
 )
 
 const (
-	// GovernanceGateWired 表示该门在本进程真的接到了事实来源。
+	// GovernanceGateWired 表示该门在本进程真的接到了事实来源且可用。
 	GovernanceGateWired = "wired"
-	// GovernanceGateNotEnabled 表示快照没有下发该可选族（ADR-046 D1）。
+	// GovernanceGateNotEnabled 表示该门在本进程未启用：黑名单是快照没有下发该可选族
+	// （ADR-046 D1）；隔夜降级是入口已接线但 `governance.overnight_degrade.enabled=false`。
 	GovernanceGateNotEnabled = "not_enabled"
-	// GovernanceGateNotConfigured 表示族已启用但事实来源不可用 ⇒ fail-closed
+	// GovernanceGateNotConfigured 表示门已启用但事实来源不可用 ⇒ fail-closed
 	// （不是「没发现问题所以放行」）。
 	GovernanceGateNotConfigured = "not_configured"
-	// GovernanceGateNoCoreHook 表示 core 没有该门的执行挂点（作业在别的仓）。
-	GovernanceGateNoCoreHook = "no_core_hook"
+	// GovernanceGateHookUnwired 表示**本进程装配**没有绑定该门的执行入口
+	// （例如隔夜降级入口未注册）。它只描述装配事实，不描述 core 仓有没有实现：
+	// 2026-12-16 起隔夜降级已有 core 入口，「core 无挂点」不再是合法结论。
+	GovernanceGateHookUnwired = "hook_unwired"
 )
 
 // GovernanceBlacklistSourceGap 是「名单内容读取面不可用」的唯一文本。
@@ -45,9 +52,19 @@ const GovernanceBlacklistSourceGap = "本部署未配置或不可用的名单内
 	"core 按数据归属只经 tellurion-risk 的 POST /api/risk/blacklist/resolve 读名单，不读 risk.* 表" +
 	" ⇒ 名单内容在 core 侧判不了"
 
-// GovernanceOvernightHookGap 是「core 无隔夜降级挂点」的唯一文本。
-const GovernanceOvernightHookGap = "core 没有盘前/日初作业入口（I-V32.P3 在 tellurion-orchestration），" +
-	"RiskManager 也没有运行期改配置入口 ⇒ ApplyOvernightDegrade 在 core 侧零生产调用点"
+// GovernanceOvernightHookGap 是「本进程装配未绑定盘前隔夜降级入口」的唯一文本。
+const GovernanceOvernightHookGap = "本进程装配未绑定盘前隔夜降级入口" +
+	"（POST /api/risk/overnight_degrade，入口实现在 cmd/analysis/handlers_governance_overnight.go）" +
+	" ⇒ 就绪态如实标未接线；这是装配缺口，不是 core 缺实现"
+
+// GovernanceOvernightDisabledGap 是「入口已接线但开关关闭」的唯一文本。
+const GovernanceOvernightDisabledGap = "盘前隔夜降级入口已接线，但本部署未启用" +
+	"（governance.overnight_degrade.enabled=false）⇒ 端点 503 overnight_degrade_disabled，" +
+	"不降级也不报成功"
+
+// GovernanceOvernightPolicyGap 是「已接线且启用、但快照没有 overnight_budget 族」的唯一文本。
+const GovernanceOvernightPolicyGap = "盘前隔夜降级入口已接线且已启用，但 risk 快照没有 overnight_budget 族" +
+	" ⇒ 判不了（端点 409 overnight_not_configured），缺数据不得当作无规则放行"
 
 // GovernanceSource 是本进程可用的治理名单内容来源（`Reader == nil` = 不可用）。
 //
@@ -59,6 +76,30 @@ type GovernanceSource struct {
 	Origin string
 	// Gap 是来源不可用时的缺口说明（`Reader != nil` 时可为空）。
 	Gap string
+	// OvernightHook 是盘前隔夜降级入口在本进程的装配事实（nil = 未绑定）。
+	// 由装配层经 `BindOvernightHook` 设置；Readiness 据此区分「未接线」与「未启用」。
+	OvernightHook *OvernightHookBinding
+}
+
+// OvernightHookBinding 是盘前隔夜降级入口在本进程的装配事实。
+//
+// 它只描述「本进程有没有把这个入口接上、开关开没开」，不描述 core 仓有没有实现：
+// 入口实现固定在 `cmd/analysis/handlers_governance_overnight.go`（由
+// `internal/repoguard` 钉住「恰好一个生产调用点」）。
+type OvernightHookBinding struct {
+	// Route 是入口路由（启动日志 / 排障用）。
+	Route string
+	// Enabled 是该入口的受理开关（与 handler 同读 `governance.overnight_degrade.enabled`）。
+	Enabled bool
+}
+
+// BindOvernightHook 由装配层调用：把盘前隔夜降级入口的装配事实交给就绪态判定。
+//
+// `enabled` 必须来自与 handler 同一个配置键（`governance.overnight_degrade.enabled`）：
+// 就绪态自己再读一次配置会形成第二份判断，两个值迟早各说各话。
+func (g GovernanceSource) BindOvernightHook(route string, enabled bool) GovernanceSource {
+	g.OvernightHook = &OvernightHookBinding{Route: strings.TrimSpace(route), Enabled: enabled}
+	return g
 }
 
 // Available 报告名单内容是否可取。
@@ -119,9 +160,9 @@ func (g GovernanceSource) gap() string {
 
 // GovernanceReadiness 是三条治理门禁在本进程的装配状态。
 //
-// 它不参与裁决，只把「接了 / 未启用 / 判不了 / 没有挂点」四种状态写进启动日志，
-// 让缺口在运维面上可见 —— 一条门禁「沉默地不生效」和「生效」在行为上可能都表现为
-// 不拒单，只有这一行日志能把它们分开。
+// 它不参与裁决，只把「接了 / 未启用 / 判不了 / 本进程没绑入口」四种状态写进启动
+// 日志，让缺口在运维面上可见 —— 一条门禁「沉默地不生效」和「生效」在行为上可能都
+// 表现为不拒单，只有这一行日志能把它们分开。
 type GovernanceReadiness struct {
 	// OrderBlacklist 是 `CheckOrder` 的订单黑名单门（E-V31-2）。
 	OrderBlacklist string
@@ -135,9 +176,9 @@ type GovernanceReadiness struct {
 	OvernightGap string
 }
 
-// Readiness 按快照与来源计算三条门禁的装配状态。
+// Readiness 按快照、名单来源与盘前入口装配事实计算三条门禁的状态。
 func (g GovernanceSource) Readiness(policy Policy) GovernanceReadiness {
-	r := GovernanceReadiness{BlacklistGap: g.gap(), OvernightGap: GovernanceOvernightHookGap}
+	r := GovernanceReadiness{BlacklistGap: g.gap()}
 	if g.Available() {
 		r.Source = g.Origin
 	}
@@ -152,10 +193,21 @@ func (g GovernanceSource) Readiness(policy Policy) GovernanceReadiness {
 		r.OrderBlacklist = GovernanceGateNotConfigured
 		r.BacktestBlacklist = GovernanceGateNotConfigured
 	}
-	if policy.Overnight == nil {
+	// 隔夜降级：先看入口有没有绑上（装配事实），再看开关，最后看风险快照里的族。
+	// 顺序不能倒：「开关关闭」不能盖掉「入口根本没绑」，否则装配回归会被看成一个
+	// 普通的未启用开关。
+	switch {
+	case g.OvernightHook == nil:
+		r.OvernightDegrade = GovernanceGateHookUnwired
+		r.OvernightGap = GovernanceOvernightHookGap
+	case !g.OvernightHook.Enabled:
 		r.OvernightDegrade = GovernanceGateNotEnabled
-	} else {
-		r.OvernightDegrade = GovernanceGateNoCoreHook
+		r.OvernightGap = GovernanceOvernightDisabledGap
+	case policy.Overnight == nil:
+		r.OvernightDegrade = GovernanceGateNotConfigured
+		r.OvernightGap = GovernanceOvernightPolicyGap
+	default:
+		r.OvernightDegrade = GovernanceGateWired
 	}
 	return r
 }

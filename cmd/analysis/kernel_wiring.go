@@ -212,6 +212,10 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 	//     见 NewStandardRiskEngine）；
 	//   - 缺口写进启动日志与 readiness，而不是让这道门沉默地不存在。
 	govSource := wiring.ResolveGovernanceSourceFromConfig(v)
+	// E-V32-3 的盘前入口在 main() 注册（同一进程、同一配置键）。就绪态必须知道
+	// 「入口接上了没有 + 开关打开没有」：否则会把已接线的门报成「未接线」。
+	// 开关只在判定里复用同一个键，handler 构造仍读它（同源，不另立配置）。
+	govSource = govSource.BindOvernightHook(overnightDegradeRoute, v.GetBool("governance.overnight_degrade.enabled"))
 
 	// strategy-runtime（第 7 位）：引擎构造 + 全部 Set* 注入在模块 Init 内
 	// 完成（依赖前序产物，缺失即 fail-fast，见 modules_analysis.go）。
@@ -325,9 +329,10 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 		Str("tradability_check", "not_configured").
 		Msg("pre-trade CheckOrder gate assembled (P1a④) — manual orders and ExecEngine.Submit share it; " +
 			"halt/suspension facts are not wired in core today, so that rule is skipped (logged, not silent)")
-	// 三态必须在日志里各自成列：`not_enabled`（快照没下发该族）/ `not_configured`
-	// （该族已启用但事实取不到 ⇒ fail-closed）/ `no_core_hook`（作业在别的仓）
-	// 在行为上都可能表现为「没拒单」，只有这一行能把它们分开（V-31.P4 / V-32.P5）。
+	// 四态必须在日志里各自成列：`not_enabled`（黑名单快照没下发该族 / 隔夜入口开关
+	// 关闭）/ `not_configured`（已启用但事实取不到 ⇒ fail-closed）/ `hook_unwired`
+	// （本进程装配没绑定入口）在行为上都可能表现为「没拒单」，只有这一行能把它们
+	// 分开（V-31.P4 / V-32.P5）。
 	logger.Info().
 		Str("governance_blacklist_order_gate", readiness.OrderBlacklist).
 		Str("governance_blacklist_backtest_gate", readiness.BacktestBlacklist).
@@ -336,7 +341,7 @@ func assembleKernel(v *viper.Viper, store *storage.PostgresStore, logger zerolog
 		Str("blacklist_gap", readiness.BlacklistGap).
 		Str("overnight_gap", readiness.OvernightGap).
 		Msg("v2 governance gates readiness (CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE) — " +
-			"not_configured / no_core_hook 是如实登记的缺口，不是通过")
+			"not_configured / hook_unwired 是如实登记的缺口，不是通过")
 
 	artifacts := &AnalysisWiring{
 		Engine:               strategyMod.Engine,
