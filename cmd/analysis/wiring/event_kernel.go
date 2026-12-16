@@ -30,6 +30,7 @@ import (
 	"tellurion/pkg/backtest/metrics"
 	"tellurion/pkg/event"
 	"tellurion/pkg/marketdata"
+	"tellurion/pkg/risk"
 )
 
 // routeDateLayout 是 RunSpec 的日期形状（wire 上一直是 YYYY-MM-DD）。
@@ -247,7 +248,11 @@ func (r *eventMetricsRunner) run(ctx context.Context, req cengine.BacktestReques
 // router 为 nil 即拒绝：静默返回一个「取不到任何行情」的内核，会让每次
 // event run 都变成一条空曲线。recorder 为 nil 同样拒绝：reference 产物
 // 必须有坐标（K3 切片 D），没有账本的 runner 不该被装配进生产。
-func NewEventKernelRunner(router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, logger zerolog.Logger) (cengine.EngineRunner, error) {
+//
+// blacklist 是治理黑名单的 PIT 视图（I-V31.P5 / E-V31-3）：生产装配传入与
+// 日频引擎**同一个**视图（`(*backtest.Engine).BlacklistPIT()`），两条内核因此
+// 共用同一份名单与同一个判定谓词。nil = 未接线（该门 not_evaluated）。
+func NewEventKernelRunner(router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, blacklist *risk.BlacklistPIT, logger zerolog.Logger) (cengine.EngineRunner, error) {
 	if router == nil {
 		return nil, fmt.Errorf("event_kernel: marketdata.Router 未装配 —— 事件内核没有取数通道")
 	}
@@ -267,7 +272,10 @@ func NewEventKernelRunner(router *marketdata.Router, recorder ReferenceRunRecord
 	// 需要的策略会在 probeStrategyHost 处 fail-closed）。
 	hostStore, _ := recorder.(StrategyHostStore)
 	barSource := &eventBarSource{router: router, asm: asm}
-	kernel := event.NewKernel(barSource, event.KernelConfig{}).
+	kernel := event.NewKernel(barSource, event.KernelConfig{
+		Blacklist: blacklist,
+		Logger:    &logger,
+	}).
 		WithStrategySource(newStrategySourceFactory(barSource, router, hostStore, logger))
 	return &eventMetricsRunner{kernel: kernel, recorder: recorder, phase: phase}, nil
 }
@@ -291,8 +299,12 @@ func newEventBarAssembler() (*marketdata.BarAssembler, error) {
 //
 // 登记与权威是两个维度：登记只代表「可路由」；产物地位由权威阶段推导
 // （k3_before = reference，k3_after = authoritative，ADR-044 D6）。
-func RegisterEventKernel(reg *cengine.EngineRegistry, router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, logger zerolog.Logger) (cengine.EngineRunner, error) {
-	runner, err := NewEventKernelRunner(router, recorder, phase, logger)
+//
+// blacklist 必须是**日频引擎当前已接线的同一个 PIT 视图**（生产装配传
+// `engine.BlacklistPIT()`）：k3_after 下事件内核是唯一权威执行内核，名单门
+// 只挂日频引擎等于生产路径上没有这道门（QA 2026-12-17 真栈实测）。
+func RegisterEventKernel(reg *cengine.EngineRegistry, router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, blacklist *risk.BlacklistPIT, logger zerolog.Logger) (cengine.EngineRunner, error) {
+	runner, err := NewEventKernelRunner(router, recorder, phase, blacklist, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -308,5 +320,16 @@ func RegisterEventKernel(reg *cengine.EngineRegistry, router *marketdata.Router,
 		Str("authority_phase", string(phase)).
 		Msg("event_kernel registered (strategy host wired for OHLCV strategies incl. wasm artifacts, " +
 			"reference runs persisted) — product class follows the authority phase (ADR-044 D6)")
+	if blacklist != nil {
+		logger.Info().
+			Str("kernel", event.KernelName).
+			Str("list_id", blacklist.ListID()).
+			Time("as_of", blacklist.AsOf()).
+			Msg("治理黑名单 PIT 已接入事件内核 (E-V31-3) —— 开仓按公告时间生效、run 起点判 as_of")
+	} else {
+		logger.Info().
+			Str("kernel", event.KernelName).
+			Msg("事件内核未接名单 PIT（该门 not_evaluated）—— 名单来源不可用或快照未下发 governance_blacklist 族")
+	}
 	return runner, nil
 }

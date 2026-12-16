@@ -37,7 +37,7 @@ verified-by: 2026-12-17 `CORE-V2-W5-V42-CLIP-CONSUME` 代码修复（V42 真栈�
 
 > 本节 = 本轮（2026-11-11）台账重整时登记的遗留边界。已收口单的正文与施工记录一律在归档里：2026-10 及以前的 74 张 → [`tasks-archive-2026-11.md`](archive/tasks-archive-2026-11.md)；2026-12-15 全量归档的 69 条（横跨 §一 / §四 / §六 / §七 / §八 / §九）→ [`tasks-archive-2026-12.md`](archive/tasks-archive-2026-12.md) §三十二。本文件不再镜像正文，只在原位留一行 ✅ 指针。
 
-### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] 🔶 2026-12-16（E-V31-2 / E-V32-3 真栈已通过；E-V31-3 仅订单闸门已验、回测 as-of 未跑；② 幂等去重已复用 Migration 091 收口，父条仅因 E-V31-3 保持 🔶）
+### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] 🔶 2026-12-17（E-V31-2 / E-V32-3 真栈已通过；E-V31-3 订单闸门已验，回测 as-of 的事件内核腿已修复（2026-12-17，真栈复验待用户本地 agent 在 merge 后执行）；② 幂等去重已复用 Migration 091 收口，父条仅因 E-V31-3 保持 🔶）
 
 > 来源：`tellurion-risk:docs/TASKS.md` §3.1（2026-12-01 挂起表）的重开条件「core 立单实现
 > `I-V31.P4` / `I-V31.P5` / `I-V32.P5`」；设计矩阵 `v2-0-implementation-design.md` §3 第 681 / 682 / 697 行
@@ -317,6 +317,36 @@ verified-by: 2026-12-17 `CORE-V2-W5-V42-CLIP-CONSUME` 代码修复（V42 真栈�
     day+1 回退、失败保留旧限额、8 并发只落 1 行、`conservative_default=degrade` 的 0.06 乘数均通过；
     证据见该条归档的收口核验。
   - 引用口径：以上均为 **QA 真栈验收报告 2026-12-16（leg1/leg2/leg4/leg5）**；本会话不引用未提供的文件路径。
+
+- **E-V31-3 事件内核腿修复（2026-12-17）——名单 PIT 接到生产可达的开仓路径**：
+  - **QA 真栈失败证据（2026-12-17，三条判据全失败）**：① 公告后窗口（`2026-11-11..11-20`）仍买入
+    `600000.SH` 4300 股，`Open skipped ... blacklist` 日志 0 条；② 名单 `as_of` 改到 `2026-11-15`、
+    首回放日 `2026-11-11` 的 run 仍 HTTP 200 `completed` 并成交；③ 公告时间回灌到 `2026-11-02` 后，
+    同一笔 `2026-11-03` 买入仍成交。
+  - **根因**：`AttachBlacklistPIT` 只挂在日频 `*backtest.Engine`（`cmd/analysis/wiring/modules_analysis.go`
+    与 walk-forward 窗口工厂 / `cmd/worker`），而 `engine.authority_phase: k3_after` 下同步入口实际走
+    `eventMetricsRunner.RunBacktest` → `event.Kernel.RunBacktest`（`pkg/event` 全仓零 blacklist 引用）；
+    显式 `kernel=go` 又被引擎权威闸 500 拒绝 ⇒ 生产路径上等于没有这道门。
+  - **修复**：判定本体上收到 `pkg/risk/blacklist_pit.go`（`BlacklistPIT` / `Blocked` /
+    `ResolveBlacklistPIT` / `AdmitBlacklistOpen`），日频引擎与事件内核共用同一份名单、同一个谓词与
+    同一句拦截日志；`pkg/event` 的 `DailyConfig` / `KernelConfig` 新增 `Blacklist` 与 `Logger`，
+    run 起点用**首根 bar 的日期**判 `as_of`（早于即失败，错误点名首回放日与名单 id），逐日只拦
+    买入/加仓（卖出/减仓不受限）；`cmd/analysis/setup.go` 与 `cmd/worker/main.go` 把日频引擎上已接线的
+    **同一个视图**（`engine.BlacklistPIT()`）传给 `RegisterEventKernel`。
+  - **判据**：`go test ./pkg/event -run 'TestEventKernelBlacklistGate|TestEventKernelRunBacktestHonoursBlacklist' -v`
+    （公告前放行 / 公告后拦截 + `Open skipped` 日志 / 公告回灌改变结果 / 首回放日早于 as_of 失败 /
+    `Kernel.RunBacktest` 生产入口三腿）；结构守卫
+    `go test ./internal/repoguard -run TestBlacklistPITGateCoversEventKernel -v`（判定本体恰好一份 +
+    事件内核有门 + 两个装配入口传 `engine.BlacklistPIT()` + 三个 legacy 装配点仍装视图）。
+    既有日频判据（`TestBlacklistPIT*` / `TestAttachBlacklistPIT` / `TestBlacklistAdmitOpen_*`）与
+    `pkg/risk`、`pkg/backtest`、`pkg/event`、`cmd/analysis/wiring`、`cmd/worker`、`internal/repoguard`
+    全绿（`SKIP_DB_TESTS=1`；`cmd/analysis` 仅 `TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv`
+    因沙箱 egress 403 既有噪声失败，干净 HEAD 复现同一红）。
+  - **破坏验证（独立 worktree，真做真还原）**：① 摘掉事件内核的 `AdmitBlacklistOpen` 调用 ⇒
+    「公告后拦截」「公告回灌改变结果」两腿红；② 摘掉 run 起点守卫 ⇒ 两条 as_of 失败腿红；
+    ③ 装配改传 `nil` 代替 `engine.BlacklistPIT()` ⇒ 结构守卫红。
+  - **状态**：`E-V31-3` 保持 **🔶** —— 代码与进程内判据已齐，**真栈复验待用户本地 agent 在 merge
+    后执行**（本条不把未跑的真栈写成通过）。
 
 > **🔍 2026-12-16 收口核验（docs-governance，只改文档；状态保持 🔶）**：
 > **结论已被上方「QA 真栈验收报告回填（2026-12-16，leg1/leg2/leg4/leg5）」取代**——`E-V31-2` / `E-V32-3`

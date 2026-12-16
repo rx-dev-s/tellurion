@@ -297,7 +297,13 @@ func buildDataServices(
 	// K3（2026-12-15 权威切换 + 收尾）：事件内核**总是**注册（`kernel:"event_kernel"`
 	// 可路由）；k3_after 下它同时是 batch / walk-forward 的执行内核 —— 这两条入口
 	// 不再因为「只有日频 runner」而被权威闸拒绝。k3_before 下行为与切换前逐字节一致。
-	eventRunner, err := wiring.RegisterEventKernel(engineRegistry, eventRouter, store, authorityPhase, logger)
+	//
+	// E-V31-3：名单 PIT 用**日频引擎上已接线的同一个视图**（engine.BlacklistPIT()）。
+	// k3_after 下同步入口只走事件内核，若只把门挂在日频引擎上，生产路径等于没有
+	// 这道门（QA 2026-12-17 真栈实测：公告后仍买入、`Open skipped` 日志为 0）。
+	// 传同一个指针而不是再解析一次：两条内核共用一份名单、一个判定谓词。
+	eventRunner, err := wiring.RegisterEventKernel(engineRegistry, eventRouter, store, authorityPhase,
+		engine.BlacklistPIT(), logger)
 	if err != nil {
 		logger.Fatal().Err(err).Msg("event_kernel registration failed")
 	}
