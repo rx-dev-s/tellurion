@@ -2658,3 +2658,98 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 - **宿主工具链与三动词运行期验收补完（2026-12-16，对应上文「未纳入本次运行期验收」）**：QA 宿主实装 `gh 2.80.0`（`~/qa-bin/gh`，`gh auth login --with-token` + `setup-git`）并复用既有 `terraform v1.9.8`；`qa-ops` 重编部署（旧版备份 `qa-ops.prev`），`~/qa-ops.env` 的 `QA_OPS_ADMIN_DSN` 从 `127.0.0.1:15432` 改为 `10.43.53.157:5432`、`start-qa-ops.sh` 动态导出 `TF_VAR_*` 后启动。三动词全 `status=ok` / HTTP 200：`infra_plan`（`create=0 update=0 delete=0 replace=0 no-op=6`）、`gitops_patch`（开 `k8s-gitops#11`，仅改 `apps/analytics/workload.yaml` image 一行）、`gitops_revert`（开 `k8s-gitops#12`，精确 revert `1ac3039` 对 `apps/strategy/workload.yaml` 的单行）；工具只开 PR 不改集群（集群镜像仍为 `c4663c7` / `33f7a03`），`ops.audit` 有 started/finished 记录；`silence_alert` 按裁决不接、跳过。证据 `/home/ruoxi/qa-evidence/2026-12-16/02-agentic-ops-runtime.log`。
 
 **收口（2026-12-16）**：P0–P4 主面已落，宿主工具链（`gh 2.80.0` + `terraform v1.9.8`）与 `gitops_patch` / `gitops_revert` / `infra_plan` 三个动词运行期验收补完（验收 PR `k8s-gitops#11/#12` 按「只产出 PR、不改集群」关闭未合并）。残余按上文「未做」另立单：异步 worker 业务 span；UI 浏览器侧 traceparent（`tellurion-ui` PR #3）与 kit `otel.NewProvider` base-URL 修复（`v0.9.1`）已落地；`silence_alert` 与飞书中继按裁决不做。
+
+---
+
+## 2026-12-16 台账归档搬入（V42 手工单输入腿单收口）
+
+> 来源：2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-governance，只改文档、零业务代码）。
+> 原文自 `docs/TASKS.md` 搬入；按主任裁决改写 ⑥ / 开工完成条件与 ② 现状的 UI 闸门句（原文保留在下方
+> 「收口核验与裁决」块），其余验收条件与施工记录逐字未改；标题上方补 `<a id>` 锚供索引跳转。
+
+| ID | 标题 | 收口日期 | 依据 | 原文 |
+|---|---|---|---|---|
+| `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` | 手工单剩余四道闸门的输入腿（触发源 / 取数口） | 2026-12-16 | 后端腿 + QA 真栈验收齐全；UI 后置独立项 `UI-V2-W5-V42-RISK-PARAMS-ENTRY` | [原文](#task-CORE-V2-W5-V42-MANUAL-ORDER-SOURCES) |
+
+<a id="task-CORE-V2-W5-V42-MANUAL-ORDER-SOURCES"></a>
+
+### CORE-V2-W5-V42-MANUAL-ORDER-SOURCES · 手工单剩余四道闸门的输入腿（触发源/取数口）[P0] ✅ 2026-12-16（后端腿 + QA 真栈验收收口；UI 后置为独立项，不作关闭前置）
+
+> 档 5（v2 门禁）· 来源：2026-12-01 上级裁决「`OrderChain.Evaluate` 必须从 HTTP 入口被走到；未评估的闸门不得显示成通过，也不得因为缺输入就把整单拒掉」。
+>
+> **2026-12-16 主任追加口径（覆盖此前「部署配置项」表述）**：`daily_fraction` 与 `participation_cap` 都走 **config/env**，由**后端配置提供默认值**，改配置即可生效；前端 UI 后置为**独立后续项**，单独登记，不进本条待决策清单。默认值由**实现单**落地；本条在实现单落地前保持**未完成**，不标 ✅。
+
+- **① 目标**：让 HTTP 手工单在 `risk.SourceManualOrder` 下逐门有真实输入；把可调阈值/比例收成**后端默认值 + config/env 覆盖**，部署方改配置即可生效，不依赖改代码。
+- **② 现状（2026-12-16）**：四条输入腿（接口/取数口/写入口）已落地；`daily_fraction` 与 `participation_cap` 的「后端默认值 + config/env 生效」已由本批实现单收口（见下方施工记录 2026-12-16 第七笔）⇒ 后端腿 ✅；QA 真栈已复跑（同笔 ⑤）⇒ 后端腿与 QA 真栈均满足；UI 配置面归独立项（见下），不构成关闭前置。
+  - **新鲜度（V-42）**：取数口与 as-of 生产者已接；阈值当前由部署配置给出，后续实现单统一到后端默认值 + config/env。
+  - **熔断（V-36）/ 冷静期（V-35.P1）**：接管态与持久化读面已接；外部成交回报流仍缺，残余指向 `CORE-V2-W5-LIVE-FILL-FEED`。
+  - **换手（V-35.P3）**：账本读写与成交侧写入口已接；`daily_fraction` 目标走 config/env，后端默认值由实现单落地。
+  - **流动性（V-34）**：ADT 取数口已接；`participation_cap` 目标走 config/env，后端默认值由实现单落地。现实现仍从治理面 `parameter_bounds` 读取，实现单统一到 config/env，迁移期不得出现两个默认值真相。
+- **③ 要求（实现单）**：① `daily_fraction` / `participation_cap` 均由后端配置提供默认值，支持 config/env 覆盖，改配置即可生效；② 默认值必须有来源、文档与判据，不得以「未配置」作为最终态；③ 前端 UI 单列为后续项（单独任务，不阻塞后端默认值，不进本条待决策清单）。
+- **④ 约束与非目标**：不把逐笔 / 逐 bar 裁决做成远程调用；不伪造不可判输入来凑 pass；不在本条改 `CheckOrder` 的职责边界；UI 不在本条施工。
+- **⑤ 验收（实现单）**：改 config/env 的 `daily_fraction` / `participation_cap` 后无需改代码即生效；默认值有文档与判据；破坏验证 = 去掉默认值或覆盖逻辑 ⇒ 对应用例红。
+- **⑥ 边界**：后端配置与默认值归 core；UI 为独立后续项（`tellurion-ui:UI-V2-W5-V42-RISK-PARAMS-ENTRY`，ADR-055，ui PR #4 已交付），**不作为本条关闭前置**；触发源/取数口归属见原条（权益曲线归组合状态机，ADT 口径归 `pkg/backtest`，时戳归行情面）。
+- **开工/完成条件（2026-12-16 收口裁决后）**：后端腿 ✅（后端配置默认值 + config/env 覆盖 + 判据 + QA 真栈复跑）；UI 配置面已独立立项 `UI-V2-W5-V42-RISK-PARAMS-ENTRY`（ui PR #4），**不作为本条关闭前置** ⇒ 本条转 ✅。仍未验证项照旧（`turnover_status=account_unresolved` 真实装配下不可达、长回测换手记账开销未实测）。
+
+> **2026-12-16 第七笔（后端腿）：两个手工单风险参数改为「后端配置默认值 + 改配置即生效」，UI 后置。**
+> ① **换手日度比例**：`risk.turnover.daily_fraction: 0.2`（权益比例，(0,1]）登记在
+> `config/analysis-service.yaml`；账户优先取 `risk.turnover.account_id`，未配置时取订单实际
+> 报送账户 `BROKER_ACCOUNT_ID`（不编默认账户；两者都空 ⇒ 门不接线并点名账户）。默认配置下
+> 换手门**声明适用**：读账本 + 惰性开账 ⇒ pass/reject；账读不到/未开账/超限都拒（strict 不裁剪）。
+> ② **参与率上限**：`risk.liquidity.participation_cap: 0.1`（(0,1]）登记在同一文件；
+> 治理面 `parameter_bounds.participation_cap` 登记时**治理面优先**，后端默认值只在未登记时生效
+> （启动 WARN 点名 `participation_cap_source=config_seed`，换手为 `daily_fraction_source=config_seed`；
+> 来源词表以 ADR-055 D2 为准，不把默认值冒充治理裁决）。默认配置下流动性门
+> 声明适用：有 ADT ⇒ pass/reject（超限按设计裁剪，裁后不足 1 股才拒），取不到 ADT ⇒
+> `not_evaluated` 点名缺读数。
+> ③ **依据与影响**：设计原先写「不写默认值」，本笔按 2026-12-16 主任指令改为「后端配置给默认值」；
+> 取值依据与影响写在配置注释里（0.2 ≈ 5 个交易日走完全仓；0.1 与 NT 侧车 K14 的
+> `DEFAULT_D_MAX` = 0.10 同口径）。删键 = 本部署不登记该口径，门回到「不适用」；
+> 显式非法值（≤0 / >1 / NaN / Inf）⇒ 拒绝启动，不静默回落。代码只在 `cmd/analysis` 读这两个键，
+> **不新增 pkg/risk 代码默认值**。换手门按交易日历判「今天是不是交易日」：非交易日 / 日历不可用
+> ⇒ 当日账开不出来 ⇒ 手工单 fail-closed 被拒（声明适用后的必然代价，启动日志会写
+> `turnover_status`）。同一键也控制研究/回测侧的成交记账（`wiring.AttachTurnoverRecorder`）：
+> 登记默认值后每个回测 run 会逐交易日开账并记录成交（run 作用域 `backtest:<run_id>`），
+> 记账失败会让该 run 失败 —— 对长回测的额外耗时与 `quant.turnover_*` 行数增长**未实测**（🔶）。
+> ④ **判据**：`TestManualOrderRiskParams_ShippedDefaults`（shipped 默认值生效 + 键真的登记）、
+> `_EnvOverrides`（env 压过 yaml）、`_RejectsIllegal`（非法值拒绝 / 缺键=未登记）、
+> `_TurnoverAccount`（账户解析）、`TestManualOrderDefaults_OverLimitRejected`（默认值下换手超限拒单、
+> 流动性超限裁剪 + 裁后不足 1 股拒单）；`e2e/v2` 的 `checkManualOrderChainAdjudicatedByBounds`
+> 与 golden 同步改为「换手/流动性可判（pass/reject），退回『未配置/未登记』即红」。
+> ⑤ **真栈复核（2026-12-16，QA 隔离栈）**：`e2e/v2/TestManualOrderChain_RealStack` 对隔离 core
+> （commit `8c3bb48` + 隔离库 `env_v42_manual_1216` + 真 risk 快照 / broker / data-service）PASS；
+> 真实响应 `verdict=adjudicated`、`evaluated=5`、`not_evaluated=1`（熔断接管态），换手 `pass`、
+> 流动性 `pass`（ADT 读取成功）。启动日志实读：`daily_fraction=0.2` / `daily_fraction_source=config_seed`、
+> `participation_cap=0.1` / `participation_cap_source=config_seed` + WARN、`account_from_config=false`
+> （env 覆盖 `RISK_TURNOVER_DAILY_FRACTION=0.3` / `RISK_LIQUIDITY_PARTICIPATION_CAP=0.05` 生效，
+> 显式 `RISK_TURNOVER_ACCOUNT_ID=mock` 时 `account_from_config=true`，`daily_fraction_source=config_seed`）。
+> 破坏验证（隔离副本，不碰共享树）：删两键 ⇒ 启动 `turnover_status=not_configured`、`gates_evaluated=4`，
+> e2e 转红；`daily_fraction=1.5` ⇒ 装配期 `exit 1` 拒绝启动。证据：QA 主机
+> `~/qa-evidence/2026-12-16/09-core-v42-manual-order-sources/`。
+> **仍未验证**：`turnover_status=account_unresolved` 在真实装配下不可达（broker 构造要求
+> `BROKER_ACCOUNT_ID` 非空，账户回退来源恒存在；只有单测覆盖）；长回测换手记账耗时/行数增长未实测。
+> ⑥ **未完成（指向后续单，不伪装完成）**：熔断阈值触发、冷静期**触发侧**与换手账的外部成交
+> 仍缺成交回报流 —— 归 `CORE-V2-W5-LIVE-FILL-FEED`；换手账的「当日已用」只累计本服务确认的成交，
+> 外部成交不入账，因此默认配置下换手 pass 仍只说明「本服务记的成交没超限」。
+> **UI 后续项**：两个参数的前端配置面（编辑 + 生效提示 + 范围校验）归 `tellurion-ui` 独立后续单
+> `UI-V2-W5-V42-RISK-PARAMS-ENTRY`；core 侧读写面与热生效见下方
+> `CORE-V2-W5-V42-RISK-PARAMS-EDITABLE`（ADR-055，2026-12-16），本条不再以「改 yaml + 重启」为唯一路径。
+
+> **🔍 2026-12-16 收口核验与裁决（docs-governance，只改文档）**：⑤ 的三条后端验收腿复核齐全 ——
+> ① 本机复跑 `go test ./cmd/analysis -run 'TestManualOrderRiskParams|TestManualOrderDefaults'` 绿、
+> `config/analysis-service.yaml` 实读 `risk.turnover.daily_fraction: 0.2` / `risk.liquidity.participation_cap: 0.1`；
+> ② QA 隔离真栈 `e2e/v2/TestManualOrderChain_RealStack` PASS（commit `8c3bb48`：`verdict=adjudicated`、
+> `evaluated=5`、换手/流动性 `pass`），证据在 QA 主机
+> `~/qa-evidence/2026-12-16/09-core-v42-manual-order-sources/`（本沙箱不可达，属台账自述、未独立核验）；
+> ③ 启动字段实读：`turnover_status`（`not_configured` / 接线成功）、`account_from_config`（bool）、
+> `daily_fraction_source` / `participation_cap_source`（`config_seed` = 后端配置默认值；**来源词表以 ADR-055 D2 为准，
+> 不存在 `backend_config_default` 这个词**）；破坏验证：删两键 ⇒ `turnover_status=not_configured`、`gates_evaluated=4`、e2e 红；
+> `daily_fraction=1.5` ⇒ 装配期 `exit 1`。
+> **收口裁决**：⑥ 与 ② 的「UI 后续项收口后才转 ✅」与顶部 2026-12-16 追加口径互斥，按主任裁决统一为
+> 「UI 归独立项 `tellurion-ui:UI-V2-W5-V42-RISK-PARAMS-ENTRY`（ADR-055，ui PR #4），不作为本条关闭前置」；
+> 其余验收条件未改。据此本条 🔶 → ✅，原文与施工记录移入归档。
+> **原文保留（收口前的 ⑥ / 开工完成条件，已被上面的裁决取代）**：
+> `- **⑥ 边界**：后端配置与默认值归 core；UI 为独立后续项；触发源/取数口归属见原条（权益曲线归组合状态机，ADT 口径归 pkg/backtest，时戳归行情面）。`
+> `- **开工/完成条件**：实现单已交付上述默认值与 config/env 覆盖（后端腿 ✅）且 QA 真栈已复跑；本条不转 ✅ —— UI 后续项收口后才转 ✅。`
+> **仍未验证（如实，不当通过）**：`turnover_status=account_unresolved` 真实装配下不可达（仅单测覆盖）；
+> 长回测换手记账耗时/行数增长未实测。
