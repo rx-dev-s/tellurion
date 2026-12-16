@@ -108,11 +108,13 @@ ok  	tellurion/internal/repoguard	0.115s
 ```
 --- FAIL: TestOvernightDegrade_FailureRetainsOldState (0.00s)
     handlers_governance_overnight_test.go:315: replay status = 409, want 200 (old state retained);
-      body={"applied":false,"error":"overnight_not_configured",...}
+      body={"applied":false,"error":"overnight_not_configured","message":"本部署快照没有 overnight_budget 族；缺数据不得当作无规则放行"}
 --- FAIL: TestOvernightDegrade_RestartReplayReturnsPersistedDecision (0.00s)
     handlers_governance_overnight_test.go:599: snapshot without overnight family status = 409, want 200
-      (persisted decision replayed); body={"applied":false,"error":"overnight_not_configured",...}
-FAIL	tellurion/cmd/analysis
+      (persisted decision replayed); body={"applied":false,"error":"overnight_not_configured","message":"本部署快照没有 overnight_budget 族；缺数据不得当作无规则放行"}
+FAIL
+FAIL	tellurion/cmd/analysis	0.047s
+FAIL
 ```
 
 变异体 sha256 `ff157966…c8c153e`；还原后 `35f23815…d12d07`，复绿：
@@ -125,10 +127,16 @@ ok  	tellurion/cmd/analysis	0.046s
 
 ```
 --- FAIL: TestOvernightLimit_ReplayDoesNotCompound (0.00s)
-    overnight_limits_test.go:125: （0.10 × 0.5 变成 0.0125）
-    overnight_limits_test.go:131: 重放不得二次收紧
-FAIL	tellurion/pkg/risk
+    overnight_limits_test.go:125: 
+        	Error Trace:	/tmp/wt-ovd/pkg/risk/overnight_limits_test.go:125
+    overnight_limits_test.go:131: 
+        	Error Trace:	/tmp/wt-ovd/pkg/risk/overnight_limits_test.go:131
+FAIL
+FAIL	tellurion/pkg/risk	0.010s
+FAIL
 ```
+
+（注：`.go:125` 是生效上限断言，累乘后 0.10 × 0.5 会变成 0.0125；`.go:131` 是「4% 买单仍放行」的二次收紧断言。）
 
 变异体 sha256 `8b43b317…25d235c`；还原后 `20973c08…a43bfe7`，复绿：
 
