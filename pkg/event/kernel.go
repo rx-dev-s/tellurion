@@ -28,9 +28,12 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/rs/zerolog"
 	"github.com/ruoxizhnya/tellurion-contracts/domain/market"
 	cengine "github.com/ruoxizhnya/tellurion-contracts/engine"
 	"github.com/ruoxizhnya/tellurion-contracts/fees"
+
+	"tellurion/pkg/risk"
 )
 
 // KernelName 是事件内核的注册名，必须等于 `backtest.EngineEventKernel`。
@@ -58,6 +61,12 @@ type KernelConfig struct {
 	Fill FillConfig
 	// Fees 是费率表；零值按监管默认补全。
 	Fees fees.AShareFees
+	// Blacklist 是治理黑名单的 PIT 视图（I-V31.P5 / E-V31-3）。nil = 未接线
+	// （该门 not_evaluated，行为与接线前逐位一致）。装配层把与日频引擎**同一个**
+	// 视图注入这里，两条内核因此共用同一份名单和同一个判定谓词。
+	Blacklist *risk.BlacklistPIT
+	// Logger 是开仓拦截日志的出口（nil = 不落日志）。
+	Logger *zerolog.Logger
 }
 
 // StrategySourceFactory 为一次 run 构造策略信号源（K3 切片 B/C）。
@@ -150,6 +159,8 @@ func (k *Kernel) dailyConfig(req cengine.BacktestRequest) DailyConfig {
 		InitialCapital: req.InitialCapital,
 		Fill:           k.cfg.Fill,
 		Fees:           k.cfg.Fees,
+		Blacklist:      k.cfg.Blacklist,
+		Logger:         k.cfg.Logger,
 	}
 }
 

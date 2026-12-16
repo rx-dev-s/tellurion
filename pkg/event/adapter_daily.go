@@ -20,12 +20,14 @@ import (
 	"sort"
 	"time"
 
+	"github.com/rs/zerolog"
 	cdom "github.com/ruoxizhnya/tellurion-contracts/domain"
 	"github.com/ruoxizhnya/tellurion-contracts/domain/market"
 	cengine "github.com/ruoxizhnya/tellurion-contracts/engine"
 	"github.com/ruoxizhnya/tellurion-contracts/fees"
 
 	"tellurion/pkg/portfolio"
+	"tellurion/pkg/risk"
 	"tellurion/pkg/tradingrule"
 )
 
@@ -72,6 +74,12 @@ type DailyConfig struct {
 	Fill FillConfig
 	// Fees 是费率表；零值字段按 contracts 的监管默认值补全。
 	Fees fees.AShareFees
+	// Blacklist 是治理黑名单在本 run 时间轴上的 PIT 视图（I-V31.P5 / E-V31-3）。
+	// nil = 本部署未接线（该门 not_evaluated，行为与接线前逐位一致）。
+	// 非 nil 时：run 起点判 `as_of` 知识边界，逐日拦开仓/加仓（卖出不受限）。
+	Blacklist *risk.BlacklistPIT
+	// Logger 是开仓拦截日志的出口；nil = 不落日志（测试 / 无日志调用方）。
+	Logger *zerolog.Logger
 }
 
 // DailyResult 是一次事件内核 run 的产出。
@@ -135,6 +143,14 @@ func runDaily(ctx context.Context, bars []market.MarketBar, src SignalSource, cf
 		}
 		return ordered[i].Symbol() < ordered[j].Symbol()
 	})
+	if len(ordered) > 0 {
+		// I-V31.P5 / E-V31-3：名单 PIT 的知识边界在 run 起点定论。首个回放日早于
+		// 名单 as_of ⇒ run 失败（事后名单不得回灌），不得静默完成。
+		if err := blacklistStartGuard(cfg.Blacklist, time.UnixMilli(ordered[0].TimestampUTCms())); err != nil {
+			return DailyResult{}, err
+		}
+	}
+	logger := cfg.logger()
 
 	port := NewPortfolio(cfg.InitialCapital)
 	lastPrice := make(map[string]float64)
@@ -188,8 +204,13 @@ func runDaily(ctx context.Context, bars []market.MarketBar, src SignalSource, cf
 
 		sells, buys := planOrders(port, active, closePrices, totalValue)
 
-		apply := func(plans []orderPlan) error {
+		apply := func(plans []orderPlan, gateOpen bool) error {
 			for _, pl := range plans {
+				// I-V31.P5 / E-V31-3：治理黑名单只拦开仓/加仓（卖出放行，否则无法退出）。
+				// 判不了也拒绝（`risk.AdmitBlacklistOpen` 的 fail-closed 口径）。
+				if gateOpen && !risk.AdmitBlacklistOpen(cfg.Blacklist, pl.symbol, dayTime, logger) {
+					continue
+				}
 				bar, ok := findBar(dayBars, pl.symbol)
 				if !ok {
 					continue
@@ -235,10 +256,10 @@ func runDaily(ctx context.Context, bars []market.MarketBar, src SignalSource, cf
 			return nil
 		}
 
-		if err := apply(sells); err != nil {
+		if err := apply(sells, false); err != nil {
 			return DailyResult{}, err
 		}
-		if err := apply(buys); err != nil {
+		if err := apply(buys, true); err != nil {
 			return DailyResult{}, err
 		}
 
@@ -260,6 +281,14 @@ func runDaily(ctx context.Context, bars []market.MarketBar, src SignalSource, cf
 
 	res.Digest = hex.EncodeToString(h.Sum(nil))
 	return res, nil
+}
+
+// logger 返回本 run 的日志出口（nil 配置退回 no-op：不因缺日志改判据）。
+func (c DailyConfig) logger() zerolog.Logger {
+	if c.Logger == nil {
+		return zerolog.Nop()
+	}
+	return *c.Logger
 }
 
 // orderPlan 是一条待发委托。

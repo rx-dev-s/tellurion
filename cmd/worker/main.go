@@ -129,7 +129,10 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("parse engine.authority_phase: %w", err)
 	}
-	if _, err := wiring.RegisterEventKernel(registry, marketdata.NewRouter(store.DB()), store, authorityPhase, logger); err != nil {
+	// E-V31-3：名单 PIT 传日频引擎上已接线的**同一个视图** —— k3_after 下 worker
+	// 领到的 run 走事件内核，名单门只挂日频引擎等于异步车道没有这道门。
+	if _, err := wiring.RegisterEventKernel(registry, marketdata.NewRouter(store.DB()), store, authorityPhase,
+		engine.BlacklistPIT(), logger); err != nil {
 		return fmt.Errorf("register event_kernel: %w", err)
 	}
 
