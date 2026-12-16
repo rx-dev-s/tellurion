@@ -52,6 +52,13 @@ const GovernanceBlacklistSourceGap = "本部署未配置或不可用的名单内
 	"core 按数据归属只经 tellurion-risk 的 POST /api/risk/blacklist/resolve 读名单，不读 risk.* 表" +
 	" ⇒ 名单内容在 core 侧判不了"
 
+// GovernanceBlacklistNotEnabledGap 是「快照没有下发 governance_blacklist 族」的唯一文本。
+//
+// 未启用是可选族的合法状态（ADR-046 D1）：既不是「判不了」（那是 not_configured），
+// 也不是「已生效」。缺口语义必须与状态一致 —— wired 时不得残留任何缺口文本。
+const GovernanceBlacklistNotEnabledGap = "risk 快照没有下发 governance_blacklist 族（ADR-046 D1 可选族）" +
+	" ⇒ 订单与回测都不按名单拦截（未启用 ≠ 判不了）"
+
 // GovernanceOvernightHookGap 是「本进程装配未绑定盘前隔夜降级入口」的唯一文本。
 const GovernanceOvernightHookGap = "本进程装配未绑定盘前隔夜降级入口" +
 	"（POST /api/risk/overnight_degrade，入口实现在 cmd/analysis/handlers_governance_overnight.go）" +
@@ -178,20 +185,25 @@ type GovernanceReadiness struct {
 
 // Readiness 按快照、名单来源与盘前入口装配事实计算三条门禁的状态。
 func (g GovernanceSource) Readiness(policy Policy) GovernanceReadiness {
-	r := GovernanceReadiness{BlacklistGap: g.gap()}
+	r := GovernanceReadiness{}
 	if g.Available() {
 		r.Source = g.Origin
 	}
+	// 缺口文本必须与状态同源：wired 时为空，其余三态各带对应文案。
+	// 旧实现无条件写 `g.gap()`，wired 也会输出「本部署未配置或不可用…」——
+	// 与真实状态矛盾（QA 真栈 2026-12-16 日志实测），运维会照着它去查一个不存在的配置。
 	switch {
 	case policy.Blacklist == nil:
 		r.OrderBlacklist = GovernanceGateNotEnabled
 		r.BacktestBlacklist = GovernanceGateNotEnabled
+		r.BlacklistGap = GovernanceBlacklistNotEnabledGap
 	case g.Available():
 		r.OrderBlacklist = GovernanceGateWired
 		r.BacktestBlacklist = GovernanceGateWired
 	default:
 		r.OrderBlacklist = GovernanceGateNotConfigured
 		r.BacktestBlacklist = GovernanceGateNotConfigured
+		r.BlacklistGap = g.gap()
 	}
 	// 隔夜降级：先看入口有没有绑上（装配事实），再看开关，最后看风险快照里的族。
 	// 顺序不能倒：「开关关闭」不能盖掉「入口根本没绑」，否则装配回归会被看成一个

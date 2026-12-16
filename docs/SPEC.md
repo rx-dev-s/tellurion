@@ -2893,8 +2893,14 @@ POST /api/risk/overnight_degrade      - 盘前缺数据保守降级（service-on
   `overnight_budget` 族 `not_configured`（端点 409 `overnight_not_configured`）；三者齐备
   `wired`。2026-12-16 前固定写「core 无挂点 / `no_core_hook`」是假值（入口早已接线），已订正；
   订正后**不**一律报 `wired`，开关与快照族的真实缺口继续可见。
+- **黑名单就绪态与缺口文本**（同一 `Readiness`）：`governance_blacklist_order_gate` /
+  `governance_blacklist_backtest_gate` 为 `wired` 时 `blacklist_gap` **必须为空**；只有
+  `not_enabled`（快照没有 `governance_blacklist` 可选族，ADR-046 D1）与 `not_configured`
+  （快照带该族但名单读取面不可用，fail-closed）才带对应缺口文案。2026-12-16 前 `wired` 仍输出
+  「本部署未配置或不可用的名单内容读取面…」是假值（QA 真栈验收报告 2026-12-16，leg1/leg2/leg4/leg5）。
 - 判据：`pkg/risk.TestOvernightLimit_*`、`cmd/analysis.TestOvernightDegrade_*` /
-  `TestRestoreOvernightLimit_*`、`pkg/storage.TestIntegration_OvernightDecisions_*`（`-tags=integration`）。
+  `TestRestoreOvernightLimit_*`、`pkg/storage.TestIntegration_OvernightDecisions_*`（`-tags=integration`）、
+  `pkg/risk.TestGovernanceSource_ReadinessGapMatchesState`（四态缺口文本与状态一致）。
 
 > **Source**: `cmd/analysis/handlers_governance_overnight.go`、`pkg/risk/overnight_limits.go`、
 > `pkg/storage/overnight_decisions.go`；选型与代价见 [TASKS.md](TASKS.md)
