@@ -106,8 +106,10 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
      `append([]risk.Option{WithRiskManager(...)}, govSource.RiskGateOptions()...)`。来源不可用 ⇒
      不注入 ⇒ 快照带该族时构造期失败（服务拒绝启动）。启动日志逐列写三态：
      `governance_blacklist_order_gate` / `governance_blacklist_backtest_gate` / `overnight_degrade`，
-     取值只有 `wired` / `not_enabled` / `not_configured` / `no_core_hook`（四态必须分开：
-     前三者在行为上都可能表现为「没拒单」）。
+     取值只有 `wired` / `not_enabled` / `not_configured` / `hook_unwired`（四态必须分开：
+     前三者在行为上都可能表现为「没拒单」）。**2026-12-16 就绪态订正**：隔夜入口已接线，
+     `overnight_degrade` 不再固定报 `no_core_hook`（旧文本「零生产调用点」是假值），
+     改按「入口绑定 / 开关 / 快照族」分四态，见下方「就绪态与事实对齐」小节。
   3. **回测 PIT 装配**：新增 `(*backtest.Engine).AttachBlacklistPIT(ctx, risk.GovernanceSource, risk.Policy)`，
      接在**三个**生产引擎构造点：analysis 主引擎（`cmd/analysis/wiring/modules_analysis.go`）、
      walk-forward 窗口工厂（`cmd/analysis/main.go`）、异步车道（`cmd/worker/main.go`）。
@@ -166,7 +168,7 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
    在装配面已可判（部署是否真的提供名单由 `risk_service.resolve_enabled` + service token 决定；
    `not_configured` 是 `Readiness()` 的纯判定态，由 `TestGovernanceSource_UnavailableKeepsFailClosed` 覆，
    真实 config 下 policy 与来源同由 `risk_service.resolve_*` 驱动，可启进程日志里只会出现 wired /
-   not_enabled / no_core_hook 三态）；
+   not_enabled（黑名单）与 wired / not_enabled / not_configured（隔夜，取决于入口开关与快照族））；
   ② orchestration 落地盘前作业并需要 core 执行降仓 ⇒ 接 `E-V32-3`（届时先改
   `governance_overnight_unwired_test.go` 的白名单并在本条写清「哪个作业、哪个交易日、审计写哪里」）。
   **状态（2026-12-16）**：该条件已转为编排侧条目 `tellurion-orchestration:docs/TASKS.md` 的
@@ -207,6 +209,29 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
     ③ ~~未跑真栈~~ **已跑（2026-12-16，见下节）**；④ ~~编排侧盘前作业真实数据可用性探针未接线~~
     **探针已接线（2026-12-16）**：orchestration 已落 `preopen_probe.go`（orchestration PR #14 / merge `0ec6329`），
     并在真栈验过。剩下的不是探针没接线，而是「缺数据 ⇒ `degraded`」的端到端证据行尚未落地（见下节与收口核验）。
+- **就绪态与事实对齐（2026-12-16）——`overnight_degrade` 不再报 `no_core_hook`**：
+  - **改前（假值）**：`pkg/risk/governance.go` 的 `Readiness` 只要快照带 `overnight_budget` 族就写
+    `no_core_hook`，缺口文本称 `ApplyOvernightDegrade`「在 core 侧零生产调用点」。事实是盘前入口
+    `POST /api/risk/overnight_degrade` 已在调它（E-V32-3 收口 / PR #43 / merge `e21e651`），
+    启动日志因此把已接线的门报成未接线，误导排障。
+  - **改后（四态按事实分开）**：`GovernanceSource` 新增盘前入口装配事实 `OvernightHook`，装配层
+    `cmd/analysis/kernel_wiring.go` 经 `BindOvernightHook(route, enabled)` 传入（`enabled` 与 handler
+    同读 `governance.overnight_degrade.enabled`，不另立配置）：入口未绑定 ⇒ `hook_unwired`
+    （原 `no_core_hook` 更名，只描述本进程装配，不再声称 core 缺实现）；已接线但开关关闭 ⇒
+    `not_enabled`；已接线且启用但快照没有 `overnight_budget` 族 ⇒ `not_configured`（端点 409
+    `overnight_not_configured`）；三者齐备 ⇒ `wired`。**不一律报 `wired`**：开关与快照族的真实缺口
+    继续可见。
+  - **判据**：`pkg/risk.TestGovernanceSource_OvernightReadiness`（未绑定 / 关闭 / 族缺失 / 可用四腿）+
+    `TestGovernanceSource_UnavailableKeepsFailClosed`（黑名单 `not_enabled` 与隔夜 `not_configured`
+    分开）+ `internal/repoguard.TestOvernightDegradeIsWiredThroughPremarketEntry`（生产调用点恰好一个 +
+    启动装配必须绑定 `BindOvernightHook(`）。
+  - **破坏验证（独立 worktree `git worktree add --detach`，真做真还原）**：① 摘掉盘前入口里
+    `ApplyOvernightDegrade` 的调用 ⇒ 接线守卫红（「退回到零生产调用点」），还原复绿；② 摘掉
+    `kernel_wiring.go` 的 `BindOvernightHook` ⇒ 同一守卫的就绪态绑定断言红（「已接线的门报成
+    hook_unwired」），还原复绿。
+  - **未验证（如实）**：未在真栈观察启动日志的三态输出（本机沙箱无隔离 risk 快照与 PG；判据为
+    单元 / 结构测试 + 既有注入点）。`no_core_hook` 的字符串值改为 `hook_unwired`，若外部看板按旧
+    字符串匹配需同步（本仓无该消费方）。
 - **真栈验收（2026-12-16，QA 隔离栈）**：
   - **环境**：隔离 risk（risk 仓 HEAD `ea58f98` 二进制，独立库 `env_gov_1216`，真 `JWT_SECRET` 鉴权开启）
     + 隔离 core（commit `8c3bb48`，同一隔离库，真 `JWT_SECRET`）复用 QA 的 broker / data-service；
@@ -232,6 +257,8 @@ verified-by: 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口（docs-only
     `not_enabled`）；`not_configured` 由 `go test ./pkg/risk -run TestGovernanceSource -v` 覆（快照带该族但
     来源不可用 ⇒ 构造期拒绝开跑）；真实 config 下 policy 与来源同由 `risk_service.resolve_*` 驱动，该态
     不会出现在可启动的进程日志里（不可达即更强 fail-closed）。
+    **注（2026-12-16 订正）**：该次实读发生在就绪态订正前，`overnight_degrade=no_core_hook` 是假值
+    （入口已接线）；订正后的取值见下方「就绪态与事实对齐」，`no_core_hook` 已更名 `hook_unwired`。
 
 > **🔍 2026-12-16 收口核验（docs-governance，只改文档；状态保持 🔶）**：标题原写「E-V31-2/E-V31-3/E-V32-3
 > 真栈已验收」，与正文及邻仓台账**不一致**；按 risk §3.1「可判≠通过、任何仓不得声称通过」改窄为

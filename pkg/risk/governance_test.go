@@ -8,7 +8,10 @@ package risk
 //     服务不启动），就绪态是 `not_configured`；
 //   - 来源可用 ⇒ 装配项非空，命中名单的买单被拒、卖出与名单外标的放行；
 //   - 快照没有该族 ⇒ `not_enabled`（与「判不了」分开），不凭空拦截；
-//   - 隔夜降级 ⇒ `no_core_hook`（盘前作业在 orchestration），core 不假装已生效。
+//   - 隔夜降级 ⇒ 四态按事实分开：入口未绑定 `hook_unwired` / 已接线但开关关闭
+//     `not_enabled` / 已接线且开启但快照没有 `overnight_budget` 族 `not_configured` /
+//     已接线且可用 `wired`。core 有盘前入口（2026-12-16），不再把已接线的门报成
+//     `no_core_hook`。
 //
 // 破坏验证（独立 worktree，见 reports/v2/E-V31-2/mutation.log 的装配腿）：
 // 把 `RiskGateOptions` 改成恒返回 nil ⇒ 本文件的 wired 腿红；把
@@ -38,7 +41,8 @@ func governanceTestList(t *testing.T) (BlacklistList, string) {
 func TestGovernanceSource_UnavailableKeepsFailClosed(t *testing.T) {
 	t.Parallel()
 
-	src := ResolveGovernanceSource(nil, "")
+	src := ResolveGovernanceSource(nil, "").
+		BindOvernightHook("POST /api/risk/overnight_degrade", true)
 	require.False(t, src.Available(), "reader 为 nil 时来源必须解析为不可用（不伪造来源）")
 	assert.NotEmpty(t, src.Gap, "不可用必须带缺口说明 —— 空原因会被读成「配个开关就好」")
 	assert.Empty(t, src.RiskGateOptions(), "来源不可用时不得注入任何 reader 装配项")
@@ -48,7 +52,8 @@ func TestGovernanceSource_UnavailableKeepsFailClosed(t *testing.T) {
 		readiness := src.Readiness(gatePolicy())
 		assert.Equal(t, GovernanceGateNotEnabled, readiness.OrderBlacklist)
 		assert.Equal(t, GovernanceGateNotEnabled, readiness.BacktestBlacklist)
-		assert.Equal(t, GovernanceGateNotEnabled, readiness.OvernightDegrade)
+		assert.Equal(t, GovernanceGateNotConfigured, readiness.OvernightDegrade,
+			"隔夜入口已接线且开启，但快照没有 overnight_budget 族 ⇒ 判不了（不是「未启用」）")
 
 		engine, err := NewStandardRiskEngine(gatePolicy(),
 			&fakePortfolio{view: AccountView{Equity: 1_000_000}}, nil, src.RiskGateOptions()...)
@@ -79,19 +84,69 @@ func TestGovernanceSource_UnavailableKeepsFailClosed(t *testing.T) {
 		assert.Contains(t, err.Error(), "名单来源不可用")
 	})
 
-	t.Run("隔夜族已启用但 core 无挂点 ⇒ no_core_hook", func(t *testing.T) {
-		t.Parallel()
-		policy := gatePolicy()
-		policy.Overnight = &OvernightPolicy{
+}
+
+// TestGovernanceSource_OvernightReadiness 钉隔夜降级就绪态的四种事实，防止再
+// 把「已接线的入口」报成未接线，也防止一律报 `wired` 盖掉真实配置问题：
+//
+//   - 本进程装配没绑定入口 ⇒ `hook_unwired`（装配缺口，不是 core 缺实现）；
+//   - 入口已接线但 `governance.overnight_degrade.enabled=false` ⇒ `not_enabled`；
+//   - 入口已接线且启用，但 risk 快照没有 `overnight_budget` 族 ⇒ `not_configured`
+//     （端点 409 `overnight_not_configured`，缺数据不得当无规则放行）；
+//   - 入口已接线、启用且族在 ⇒ `wired`，且不留缺口文本。
+func TestGovernanceSource_OvernightReadiness(t *testing.T) {
+	t.Parallel()
+
+	base := ResolveGovernanceSource(nil, "")
+	overnightPolicy := func() *OvernightPolicy {
+		return &OvernightPolicy{
 			ThresholdSetVersion:   "overnight-v1",
 			ExposureCapMultiplier: 0.5,
 			LeverageCap:           1.2,
 			ConservativeDefault:   OvernightConservativeDegrade,
 		}
-		readiness := src.Readiness(policy)
-		assert.Equal(t, GovernanceGateNoCoreHook, readiness.OvernightDegrade,
-			"盘前作业在 orchestration（I-V32.P3），core 不得声称已生效")
+	}
+
+	t.Run("入口未绑定 ⇒ hook_unwired", func(t *testing.T) {
+		t.Parallel()
+		policy := gatePolicy()
+		policy.Overnight = overnightPolicy()
+
+		readiness := base.Readiness(policy)
+		assert.Equal(t, GovernanceGateHookUnwired, readiness.OvernightDegrade,
+			"装配没绑入口时必须如实说未接线，不能因为族在就报 wired")
 		assert.Equal(t, GovernanceOvernightHookGap, readiness.OvernightGap)
+	})
+
+	t.Run("已接线但开关关闭 ⇒ not_enabled", func(t *testing.T) {
+		t.Parallel()
+		policy := gatePolicy()
+		policy.Overnight = overnightPolicy()
+
+		readiness := base.BindOvernightHook("POST /api/risk/overnight_degrade", false).Readiness(policy)
+		assert.Equal(t, GovernanceGateNotEnabled, readiness.OvernightDegrade,
+			"入口默认关闭时必须报未启用，不能报 wired")
+		assert.Equal(t, GovernanceOvernightDisabledGap, readiness.OvernightGap)
+	})
+
+	t.Run("已接线且开启但快照无 overnight_budget 族 ⇒ not_configured", func(t *testing.T) {
+		t.Parallel()
+		policy := gatePolicy() // 没有 Overnight 族
+
+		readiness := base.BindOvernightHook("POST /api/risk/overnight_degrade", true).Readiness(policy)
+		assert.Equal(t, GovernanceGateNotConfigured, readiness.OvernightDegrade,
+			"启用但族缺失是「判不了」，不能与「未启用」或「已生效」混为一谈")
+		assert.Equal(t, GovernanceOvernightPolicyGap, readiness.OvernightGap)
+	})
+
+	t.Run("已接线、开启且族在 ⇒ wired", func(t *testing.T) {
+		t.Parallel()
+		policy := gatePolicy()
+		policy.Overnight = overnightPolicy()
+
+		readiness := base.BindOvernightHook("POST /api/risk/overnight_degrade", true).Readiness(policy)
+		assert.Equal(t, GovernanceGateWired, readiness.OvernightDegrade)
+		assert.Empty(t, readiness.OvernightGap, "可用时不得留缺口文本（否则会被读成仍有问题）")
 	})
 }
 

@@ -2887,6 +2887,12 @@ POST /api/risk/overnight_degrade      - 盘前缺数据保守降级（service-on
   `503 ..._store_unreadable` / `..._store_unwritable`；应用失败 `500 overnight_limit_apply_failed`
   ——**全部带 `applied=false` 且保留旧限额**（应用失败时 `persisted=true`，说明重启会重新 apply）。
   启动期读不到当日决策 ⇒ **拒绝启动**（读不到不等于无决策）。
+- **启动就绪态**（`risk.GovernanceSource.Readiness`，只进启动日志，不是 HTTP 读面）：
+  `overnight_degrade` 按事实分四态 —— 本进程装配未绑定入口 `hook_unwired`；入口已接线但
+  `governance.overnight_degrade.enabled=false` `not_enabled`；入口已接线且启用但快照没有
+  `overnight_budget` 族 `not_configured`（端点 409 `overnight_not_configured`）；三者齐备
+  `wired`。2026-12-16 前固定写「core 无挂点 / `no_core_hook`」是假值（入口早已接线），已订正；
+  订正后**不**一律报 `wired`，开关与快照族的真实缺口继续可见。
 - 判据：`pkg/risk.TestOvernightLimit_*`、`cmd/analysis.TestOvernightDegrade_*` /
   `TestRestoreOvernightLimit_*`、`pkg/storage.TestIntegration_OvernightDecisions_*`（`-tags=integration`）。
 
