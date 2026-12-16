@@ -2890,4 +2890,4 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 > 重放 `replayed=true`、`recorded_at` 与首次相同、DB 同日 1 行；重启 `overnight_limit:"applied"` 后买单仍 422；
 > day+1 决策后买单 201（回 0.12）；更早交易日 apply 失败 500 `applied=false` `persisted=true` 且旧限额保留；
 > 8 并发只落 1 行；`conservative_default=degrade` 实例验 0.12×0.5=0.06、7% 买单 422、重放仍 0.06。
-> ⇒ 状态 🔶 → ✅。重开条件：无（若未来改 DDL 只增语义或降级乘数口径，按新单重新取证）。
+> ⇒ 状态 🔶 → ✅。**归档落地：PR #57 / merge `ba62ecd`**。重开条件：无（若未来改 DDL 只增语义或降级乘数口径，按新单重新取证）。

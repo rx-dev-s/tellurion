@@ -22,7 +22,7 @@ verified-by: 2026-12-16 readiness `blacklist_gap` 假值修复（wired 不再带
 > 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` 收口：🔶 → ✅（后端腿 + QA 真栈齐全；UI 后置独立项 `UI-V2-W5-V42-RISK-PARAMS-ENTRY` 不作关闭前置），原文移入归档（归档 **PR #51 / merge `d694d66`**）；挂起计数不变。
 > 2026-12-16 新立 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS`（⛔，设计 + 阻塞登记，零代码）：把隔夜降级决策落到执行期单票权重上限，跨重启需 DDL、halt 需新运行期状态，按 Ask First 未施工。
 > 2026-12-16 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` 选型裁决（A）并解除 Ask First：按「限界上下文 / 单一真相 / 可重启正确性 / 最小公开语义扩展」逐项比较后选 **A（core 自有决策表 + 生效限额覆盖层 + halt 运行期状态）**，B/C 被否理由见该条「选型裁决」小节；状态 ⛔ → 🔶；实现 **PR #53 / merge `c18f235`**。
-> 2026-12-16 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` 收口：CI `Integration tag tests` 实跑三条 `TestIntegration_OvernightDecisions_*` 均 **PASS**（run `49690986124` @ `c18f235`、main 最近 run `49783700571` @ `800e48c`），真栈 leg1/leg2/leg4/leg5 通过（QA 真栈验收报告 2026-12-16）⇒ 🔶 → ✅，原文移入归档（锚 `#task-CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS`）；同批修 readiness `blacklist_gap` 在 `wired` 下输出假值的缺陷。
+> 2026-12-16 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` 收口：CI `Integration tag tests` 实跑三条 `TestIntegration_OvernightDecisions_*` 均 **PASS**（run `49690986124` @ `c18f235`、main 最近 run `49783700571` @ `800e48c`），真栈 leg1/leg2/leg4/leg5 通过（QA 真栈验收报告 2026-12-16）⇒ 🔶 → ✅，原文移入归档（锚 `#task-CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS`）；同批修 readiness `blacklist_gap` 在 `wired` 下输出假值的缺陷；合并 **PR #57 / merge `ba62ecd`**。
 
 > **台账口径订正（2026-11-12 复核查出）**：
 > - **挂起计数 18 条**（2026-11-12 只读复核后，按**活跃层实际条目逐条计数**，不再用「加减推算」）：§一 5 条（`CORE-ANALYSISARTIFACT-RETENTION` / `CORE-BROKER-RUNTIME-RECHECK` / `CORE-RISK-SNAPSHOT-RELOAD` / `CORE-MARKET-INDEX-DAILY-EXCEPTION` 不改 / `CORE-AUDIT-FULLSTACK-2026-11` 🔶；`CORE-DATA-MIGRATIONS-EXIT` 已标 ✅ 作废，不计）+ §三 13 条 = 18。此前写 23 是错的：处置稿收口的 8 条从未从计数里减掉，`CORE-BENCH-CALENDAR-FIXTURE` 又漏加，两处误差叠在旧数上。
@@ -307,7 +307,7 @@ verified-by: 2026-12-16 readiness `blacklist_gap` 假值修复（wired 不再带
 > `go test ./internal/repoguard` 全绿（`SKIP_DB_TESTS=1`）。QA 宿主侧真栈日志（`~/qa-evidence/2026-12-16/10-core-governance-overnight/`）
 > 不在本沙箱，**仅文档自述、未独立核验**。
 
-> ✅ 2026-12-16 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` · 收口（CI 三条 integration 用例 PASS + QA 真栈 leg1/leg2/leg4/leg5 通过）；原文与施工记录见 [归档 · OVERNIGHT-APPLY-LIMITS 收口](archive/tasks-archive-2026-12.md#task-CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS)。
+> ✅ 2026-12-16 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` · 收口（CI 三条 integration 用例 PASS + QA 真栈 leg1/leg2/leg4/leg5 通过）；**PR #57 / merge `ba62ecd`**；原文与施工记录见 [归档 · OVERNIGHT-APPLY-LIMITS 收口](archive/tasks-archive-2026-12.md#task-CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS)。
 
 > ✅ 2026-12-16 `CORE-AI-GEN-WASM-CARRIER` · 收口（C1–C6 已落；⑤ 压测票池只有 20 票、缺 2023 数据，写为数据面重开条件，不声称完成）；原文与重开条件见 [归档 §三十三](archive/tasks-archive-2026-12.md#task-CORE-AI-GEN-WASM-CARRIER)。
 
