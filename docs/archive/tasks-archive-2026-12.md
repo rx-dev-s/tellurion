@@ -2754,3 +2754,140 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 > `- **开工/完成条件**：实现单已交付上述默认值与 config/env 覆盖（后端腿 ✅）且 QA 真栈已复跑；本条不转 ✅ —— UI 后续项收口后才转 ✅。`
 > **仍未验证（如实，不当通过）**：`turnover_status=account_unresolved` 真实装配下不可达（仅单测覆盖）；
 > 长回测换手记账耗时/行数增长未实测。
+
+## 2026-12-16 台账归档搬入（CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS 收口）
+
+<a id="task-CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS"></a>
+### CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS · 盘前隔夜降级决策落到执行期限额（E-V32-3 尾段）[P0] 🔶 2026-12-16（A 路线已裁决并施工）
+
+> 来源：`CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 的 🔶 ①「决策落到执行期限额属另立单」（2026-12-16 收口核验原样保留）；
+> 端点现状见同条「E-V32-3 收口」：`POST /api/risk/overnight_degrade` 只产出并锁定当日权威决策，
+> `RiskManager` / `StandardRiskEngine` / `OrderChain` 的限额一行未动。
+>
+> **选型裁决（2026-12-16，A）**：三条路线按四个维度比较后选 **A（core 新表 + 生效限额覆盖层 + halt 运行期状态）**。
+> - **限界上下文**：盘前作业是 orchestration 的 job，但「今天这一笔买单能不能下」是 core 的同步裁决域；
+>   B 把权威决策放到 orchestration 再回传，等于让订单闸门的输入来自一次跨进程回放（每笔盘前一次 HTTP），
+>   失败面从「库里读一行」扩大成「对端健康 + 请求形状 + 重放口径」。C 直接失去 `conservative_default=halt`
+>   这一最保守姿态（默认值会变成不可执行），等于把缺数据降级改成「缺数据只降一点」。
+> - **单一真相**：A 的新表只回答「今天有没有既定决策」（PK `(job_kind, trading_day)`、首写赢、只增），
+>   **不是第二本审计账**——审计仍归 orchestration `run.run_evidence`；这与 2026-12-16 `E-V32-3`
+>   「core 只写结构化日志 + 幂等缓存」的口径一致，只是把「幂等缓存」从进程内存升级为可跨重启的单行状态，
+>   没有新增第二个「审计写者」。ADR-055（`quant.risk_param_changes`：core 持真相 + 同表即审计）证明
+>   「core 自有决策/参数表」不违反本仓数据归属（`quant.*` 派生域、可重建、写者唯一）。
+> - **可重启 / 多副本正确性**：B 的「快照变化后重算可能不同」会让同一天两台副本得出两个上限；
+>   A 的首写赢单行让所有副本 `LoadToday` 后 apply 同一决策，结果逐位一致（幂等基于「快照 base × multiplier」，
+>   不由当前生效值累乘）。C 在「当天先 degrade、次日改判 halt」时无法表达。
+> - **最小公开语义扩展**：A 不改 `Policy.Validate` / `Bounds.ValidateWeightLeverage` 的 (0,1] 定义，
+>   不把 0 写进任何 `MaxPositionWeight` 字段；halt 用 `StandardRiskEngine` 内部的运行期覆盖层表达
+>   （`CapMultiplier=0` 只在裁决时投影为「当日禁止新开仓」），HTTP 入口与请求形状不变，只在失败响应里
+>   显式补 `applied=false`（任务单 ③.4 已写明）。B 需要改请求形状（把既定决策原样回传），
+>   C 需要新增「放弃 halt」的语义，两者都比 A 更大。
+> - **被否路线原因**：**B** 否决——跨进程回放把单一真相放在不拥有订单裁决上下文的仓，且无法消除
+>   「重算可能不同」；**C** 否决——默认 `conservative_default=halt` 会变成不可执行，等于默认值失效。
+> - **A 的代价（如实登记）**：core 新增一张 `quant.*` 表（Migration 091）与一个运行期覆盖层状态；
+>   多写一份「决策」的读模型。缓解：表只存一行/交易日、不写审计叙事、可 DROP 重建（数据归属 = C 派生）。
+
+
+- **① 目标**：把 `(preopen, trading_day)` 的权威降级决策（posture / cap_multiplier / threshold_set_version）
+  真正作用到**订单执行期**的单票权重上限，且同一天只作用一次、跨重启与多副本只有一份口径；
+  卖出 / 保护性减仓不受影响。
+- **② 上下文（2026-12-16 施工前实测；本单已按下方「施工记录」补齐）**：
+  - **决策面**：`pkg/risk/overnight.go` 的 `Policy.ApplyOvernightDegrade` 会算出
+    `RiskManagerConfig.MaxPositionWeight = pre × multiplier`（halt ⇒ 0）；handler 把它写进
+    `overnightDegradeDecision` 后只放进程内存（`memoryOvernightDecisionStore`），
+    **零调用方把 `config` / `record` 落到任何运行期限额**（施工前现状；本单已改为 PG 决策表 + 启动 `LoadToday`，见施工记录）。
+  - **执行面**：手工单先过 `StandardRiskEngine.CheckOrder`（④ 单票权重上限，**仅买单**，
+    `pkg/risk/checkorder.go:365-393`），再过 `OrderChain.Evaluate`（`bounds.MaxPositionWeight` 裁剪，
+    买卖同权，`pkg/risk/order_chain.go:1042-1046`）；策略 run 走 `OrderChain` / `Firewall`。
+    `RiskManager.CalculatePosition` 不是订单闸门（2026-12-01 裁决）。
+  - **两条写入口冲突**：`StandardRiskEngine.ApplyPolicy` 是限额唯一写入口，但
+    `wiring.RiskSnapshotReloader` 也经它换出快照；若降级直接把 policy 换成 `pre×multiplier`，
+    下一次快照换出会**覆盖降级**，而 reloader 用 hash 判断「没变化 ⇒ 不动作」，两者在施工前没有组合层（本单已补组合层，见施工记录）。
+  - **词表事实**：`OvernightPolicy.LeverageCap` 已解析但**无消费点**；手工单杠杆是结构性 1
+    （`ManualOrderLeverage`），所以今天的「执行期限额」实际只有单票权重上限一个维度。
+- **③ 设计要求（施工前必须落定）**：
+  1. **时点**：决策生成（handler）与限额应用分离。应用发生在「决策首次持久化成功」与
+     「进程启动装配完成」两处，共用同一 applier；只对决策自己的 `trading_day` 生效，
+     跨日自动回到快照值（不永久收紧）。
+  2. **身份**：applier 入参必须带 `(job_kind, trading_day, threshold_set_version, triggered_by, recorded_at)`，
+     日志与响应同源可追；只传乘数的接口不予接受。
+  3. **落点**：只改 `StandardRiskEngine` 的生效单票权重上限（`CheckOrder` 买单闸门）；
+     **不改** `OrderChain.bounds`（裁剪对买卖同权，halt=0 会把保护性减仓裁掉）、
+     **不改** `RiskManager.config`（不是订单闸门）。
+  4. **失败语义**：决策应用失败 ⇒ **保留旧限额**并响亮失败（启动期拒绝启动 / 运行期 5xx +
+     `applied=false`）；绝不「没生效却报成功」。读不到当日决策 ⇒ 不收紧并点名
+     （不把读不到当数据齐备）。
+  5. **幂等 / 不重复收紧**：applier 必须基于**快照 base × multiplier** 计算，不得基于
+     「当前生效值」累乘；重放只返回既有决策、不二次收紧。
+  6. **跨重启 / 多副本**：core 需要一张自己拥有的决策表（PK `(job_kind, trading_day)`，
+     首写赢 + 只增审计），启动期 `LoadToday` 后 apply；多副本共享同库，各自 apply 同一决策，结果一致。
+  7. **halt 的表达**：不得把 `MaxPositionWeight` 写 0（`Policy.Validate` 与
+     `Bounds.ValidateWeightLeverage` 都要求 (0,1]；0 还会让裁剪链裁掉减仓）。需要显式
+     「当日禁止新开仓」运行期状态，在买单路径拒绝、卖出路径放行。
+- **④ 约束与非目标**：不放宽或绕过 `CheckOrder` 六门与 `OrderChain` 任何门；不引入静默兜底
+  （读不到 / 应用失败不得回落到「不降级」却报成功）；不改 `Policy.Validate` 让 0 合法；
+  不做盘前作业调度（归 orchestration `I-V32.P3`）；不在 core 落第二本审计账
+  （审计仍归 orchestration `run.run_evidence`，本表只回答「今天有没有既定决策」）。
+- **⑤ 验收（实现时）**：① 降级生效（halt 拒新开仓、degrade 按乘数拒超限买单；卖出放行）；
+  ② 重放不重复收紧（连续两次 apply 后上限仍等于 `base×multiplier`）；③ 应用失败保留旧限额
+  （构造校验失败的 policy ⇒ 旧值不变 + 明确错误）；④ 跨日恢复（day+1 回到快照值）；
+  ⑤ 并发（同一 `(preopen, day)` 两请求只落一行、只收紧一次）；⑥ 真库腿（重启后读回并 apply）。
+  破坏验证：去掉 applier 接线 ⇒ ① 红；把乘数改成基于当前值 ⇒ ② 红。
+- **⑥ 边界**：`pkg/risk`（applier / 运行期 halt 状态及其判据）、`pkg/storage`（决策表 DDL + 读写）、
+  `cmd/analysis`（handler 持久化 + 启动恢复 + 与 `RiskSnapshotReloader` 的组合顺序）及其用例；
+  不动 contracts、不改 HTTP 契约形状（若必须改请求 / 响应或新增端点，先回主任裁决）。
+- **⛔ 阻塞（2026-12-16 立单时实测；同日选型 A 后已解除）**：
+  1. **DDL**：跨重启 / 多副本的单一口径需要 core 侧新表（建议
+     `quant.overnight_degrade_decisions`，Migration 091）。按 `AGENTS.md` §9
+     「Ask First：修改数据库 schema」与本次派工「必须改 DDL 先停下」⇒ 未施工。
+  2. **公开 API / 语义**：halt 需要「当日禁止新开仓」的新运行期状态与写入入口；
+     `ApplyPolicy` 与 `Bounds` 的 (0,1] 校验不能表达 0；`RiskSnapshotReloader` 与降级 applier
+     还需要**唯一组合层**，否则快照换出会覆盖降级、hash 判定又看不出。两项都超出「不改公开 API」的边界。
+  3. **与既有裁决的张力**：「决策可持久」若指 core 落账，则与 2026-12-16 `E-V32-3` 的
+     「审计归 orchestration `run.run_evidence`，core 只写结构化日志 + 幂等缓存」冲突；
+     若指 orchestration 持久化后回放，则需改请求形状（把既定决策原样回传）并接受
+     「快照变化后重算可能不同」的口径风险。
+- **重开条件**：主任裁决以下任一路线并解除 Ask First ——
+  (A) 批准新表 + `StandardRiskEngine` 新增「当日禁止新开仓 / 降级上限覆盖层」
+  （推荐：单一 writer 组合 `ApplyPolicy` 与快照换出）；
+  (B) 明确 core 不持久化，改由 orchestration 持有权威决策并在每次盘前作业把原样记录回传
+  （需改 HTTP 请求形状）；
+  (C) 只做 degrade 不做 halt（放弃最保守姿态，不推荐：默认 `conservative_default=halt` 会变成不可执行）。
+  **2026-12-16 裁决 = A**，Ask First 解除。
+- **施工记录（A 路线，2026-12-16）**：
+  - **DDL**：`quant.overnight_degrade_decisions`（Migration 091，只加在
+    `pkg/storage/postgres.go` 的 `allMigrationStatements()` 末尾；`migrations/*.sql` 未动）。
+    PK `(job_kind, trading_day)`、`ON CONFLICT DO NOTHING` 首写赢、触发器拒 UPDATE/DELETE。
+    只回答「今天有没有既定决策」，不写审计叙事（审计仍归 orchestration `run.run_evidence`）。
+  - **运行期覆盖层**：`pkg/risk/overnight_limits.go` 的 `OvernightLimit` +
+    `StandardRiskEngine.ApplyOvernightLimit` / `OvernightLimit` / `EffectiveLimits`。
+    `Policy` 仍是快照 base（`ApplyPolicy` 唯一写入口），覆盖层是独立原子指针；
+    裁决期投影为 `base.MaxPositionWeight × CapMultiplier`（halt ⇒ 0），**不把 0 写进 `Policy`**，
+    不改 `Policy.Validate` / `Bounds.ValidateWeightLeverage` 的 (0,1] 定义。
+    只对决策自己的 `trading_day` 生效（跨日自动回快照值），且拒绝比当前覆盖层更旧的交易日。
+  - **组合层**：`ApplyPolicy`（快照换出）与 `ApplyOvernightLimit`（降级）互不覆盖；
+    `EffectiveLimits` 同时给出 `base_risk_rules_hash` 与覆盖层字段，快照轮询日志补
+    `effective_max_position_weight` / `overnight_*`，差异可从 hash + 生效值对读。
+  - **接线**：handler 在「决策首次持久化成功」后 apply（重放也 apply，幂等）；
+    启动 `LoadToday` 后 apply（读失败拒绝启动）；应用/持久化失败保留旧限额并回
+    5xx + `applied=false`，不静默降级。
+  - **未验证（如实）**：真库腿（`-tags=integration`）本机无 PG ⇒ SKIP，见 §4 交付说明；
+    QA 真栈未复跑。
+  - **合并记录**：实现 **PR #53 / merge `c18f235`**（2026-12-16，代码 + 文档；真库腿 / QA 真栈未复跑）。
+
+> **✅ 收口核验（2026-12-16，本会话；CI 只读核验 + QA 真栈证据回填）**：
+> ① **CI 已真实执行「只增触发器」的三条 integration 断言**，不是 SKIP：core CI run **`49690986124`**
+> （merge `c18f235`，job `Build & Test` / job id `153064352389`，step **`Integration tag tests`**）
+> 与 main 最近一次 run **`49783700571`**（`800e48c`，同 job/step）的 `-tags=integration ./pkg/storage/...`
+> 日志中均为 `--- PASS`：
+> `TestIntegration_OvernightDecisions_FirstWriteWinsAndReload` / `_ConcurrentFirstWrite` / `_RejectsContradictoryRow`。
+> 该 step 的 fail-loud 守卫同时生效（Detect Docker + `--- PASS:` 计数 > 0），日志尾部 `ok tellurion/pkg/storage`。
+> 说明：这三条用例由 `pkg/storage/integration_test.go` 的 dockertest 自起 `postgres:16-alpine`，
+> 不消费 `TEST_DATABASE_DSN`；QA 本机 Docker 未启动时 SKIP 属环境原因，CI runner 自带 Docker，故为真跑。
+> ② **QA 真栈验收报告 2026-12-16，leg1/leg2/leg4/leg5** 覆盖执行期落点：
+> `POST /api/risk/overnight_degrade` 200 `applied=true` `posture=halt` `cap_multiplier=0` `pre=0.12/post=0`；
+> 超限买单 422 且错误含 `overnight_halt: trading_day=2026-12-16 当日禁止新开仓`；卖出 201 放行；
+> 重放 `replayed=true`、`recorded_at` 与首次相同、DB 同日 1 行；重启 `overnight_limit:"applied"` 后买单仍 422；
+> day+1 决策后买单 201（回 0.12）；更早交易日 apply 失败 500 `applied=false` `persisted=true` 且旧限额保留；
+> 8 并发只落 1 行；`conservative_default=degrade` 实例验 0.12×0.5=0.06、7% 买单 422、重放仍 0.06。
+> ⇒ 状态 🔶 → ✅。重开条件：无（若未来改 DDL 只增语义或降级乘数口径，按新单重新取证）。

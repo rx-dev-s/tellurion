@@ -52,6 +52,8 @@ func TestGovernanceSource_UnavailableKeepsFailClosed(t *testing.T) {
 		readiness := src.Readiness(gatePolicy())
 		assert.Equal(t, GovernanceGateNotEnabled, readiness.OrderBlacklist)
 		assert.Equal(t, GovernanceGateNotEnabled, readiness.BacktestBlacklist)
+		assert.Equal(t, GovernanceBlacklistNotEnabledGap, readiness.BlacklistGap,
+			"未启用不是「判不了」：缺口文案必须点名快照没有该可选族")
 		assert.Equal(t, GovernanceGateNotConfigured, readiness.OvernightDegrade,
 			"隔夜入口已接线且开启，但快照没有 overnight_budget 族 ⇒ 判不了（不是「未启用」）")
 
@@ -150,6 +152,103 @@ func TestGovernanceSource_OvernightReadiness(t *testing.T) {
 	})
 }
 
+// TestGovernanceSource_ReadinessGapMatchesState 钉「缺口文本与状态一致」：四态里
+// 只有 wired 的缺口为空，其余三态各带与状态对应的文案。
+//
+// 来源（QA 真栈验收报告 2026-12-16，leg1/leg2/leg4/leg5）：启动日志
+// `governance_blacklist_order_gate:"wired"` 时 `blacklist_gap` 仍输出
+// 「本部署未配置或不可用的名单内容读取面…」，与真实状态矛盾。旧实现
+// `Readiness` 无条件写 `g.gap()`，wired 也会落缺口文本。
+func TestGovernanceSource_ReadinessGapMatchesState(t *testing.T) {
+	t.Parallel()
+
+	list, hash := governanceTestList(t)
+	blacklistPolicy, err := PolicyFromSnapshot(snapshotWithBlacklist(t, governanceParamsJSON(t, list, hash)))
+	require.NoError(t, err, "快照必须可解析出 governance_blacklist 族")
+	overnightPolicy := func(p Policy) Policy {
+		p.Overnight = &OvernightPolicy{
+			ThresholdSetVersion:   "overnight-v1",
+			ExposureCapMultiplier: 0.5,
+			LeverageCap:           1.2,
+			ConservativeDefault:   OvernightConservativeDegrade,
+		}
+		return p
+	}
+	reader := &fakeBlacklistReader{list: list}
+	route := "POST /api/risk/overnight_degrade"
+
+	cases := []struct {
+		name            string
+		source          GovernanceSource
+		policy          Policy
+		wantOrder       string
+		wantBlacklist   string
+		wantOvernight   string
+		wantOvernightGp string
+	}{
+		{
+			name:          "wired 双门 ⇒ 两个缺口都为空",
+			source:        GovernanceSource{Reader: reader, Origin: "test-stub"}.BindOvernightHook(route, true),
+			policy:        overnightPolicy(blacklistPolicy),
+			wantOrder:     GovernanceGateWired,
+			wantBlacklist: "",
+			wantOvernight: GovernanceGateWired,
+		},
+		{
+			name:            "not_enabled（快照无该族 / 入口开关关闭）⇒ 各带未启用文案",
+			source:          GovernanceSource{Reader: reader, Origin: "test-stub"}.BindOvernightHook(route, false),
+			policy:          gatePolicy(),
+			wantOrder:       GovernanceGateNotEnabled,
+			wantBlacklist:   GovernanceBlacklistNotEnabledGap,
+			wantOvernight:   GovernanceGateNotEnabled,
+			wantOvernightGp: GovernanceOvernightDisabledGap,
+		},
+		{
+			name:            "not_configured（来源不可用 / 快照无隔夜族）⇒ 各带判不了文案",
+			source:          ResolveGovernanceSource(nil, "").BindOvernightHook(route, true),
+			policy:          blacklistPolicy,
+			wantOrder:       GovernanceGateNotConfigured,
+			wantBlacklist:   GovernanceBlacklistSourceGap,
+			wantOvernight:   GovernanceGateNotConfigured,
+			wantOvernightGp: GovernanceOvernightPolicyGap,
+		},
+		{
+			name:            "hook_unwired（本进程未绑定入口）⇒ 隔夜带装配缺口，黑名单仍 wired 无缺口",
+			source:          GovernanceSource{Reader: reader, Origin: "test-stub"},
+			policy:          overnightPolicy(blacklistPolicy),
+			wantOrder:       GovernanceGateWired,
+			wantBlacklist:   "",
+			wantOvernight:   GovernanceGateHookUnwired,
+			wantOvernightGp: GovernanceOvernightHookGap,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			readiness := tc.source.Readiness(tc.policy)
+			assert.Equal(t, tc.wantOrder, readiness.OrderBlacklist)
+			assert.Equal(t, tc.wantOrder, readiness.BacktestBlacklist)
+			assert.Equal(t, tc.wantBlacklist, readiness.BlacklistGap)
+			assert.Equal(t, tc.wantOvernight, readiness.OvernightDegrade)
+			assert.Equal(t, tc.wantOvernightGp, readiness.OvernightGap)
+
+			// 不变量：wired ⇔ 缺口为空。缺口非空而状态为 wired 就是假值。
+			if readiness.OrderBlacklist == GovernanceGateWired {
+				assert.Empty(t, readiness.BlacklistGap, "wired 不得残留黑名单缺口文本")
+			} else {
+				assert.NotEmpty(t, readiness.BlacklistGap, "非 wired 必须带缺口文本")
+			}
+			if readiness.OvernightDegrade == GovernanceGateWired {
+				assert.Empty(t, readiness.OvernightGap, "wired 不得残留隔夜缺口文本")
+			} else {
+				assert.NotEmpty(t, readiness.OvernightGap, "非 wired 必须带缺口文本")
+			}
+		})
+	}
+}
+
 // TestGovernanceSource_WiredRejectsBlacklistedBuy 钉「来源可用」那一半：
 // 装配项真的把 reader 接进闸门，且拒单/放行的三条口径不变。
 func TestGovernanceSource_WiredRejectsBlacklistedBuy(t *testing.T) {
@@ -172,6 +271,8 @@ func TestGovernanceSource_WiredRejectsBlacklistedBuy(t *testing.T) {
 	assert.Equal(t, GovernanceGateWired, readiness.OrderBlacklist)
 	assert.Equal(t, GovernanceGateWired, readiness.BacktestBlacklist)
 	assert.Equal(t, "test-stub", readiness.Source)
+	assert.Empty(t, readiness.BlacklistGap,
+		"wired 时缺口文本必须为空 —— 旧实现在 wired 下仍输出「未配置或不可用…」是假值")
 
 	listed := buyIntent("600000.SH", 100, 10)
 	listed.Ts = time.Date(2026, 3, 5, 10, 0, 0, 0, time.UTC)
