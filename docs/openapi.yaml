@@ -3194,12 +3194,19 @@ paths:
         **默认关闭**：`governance.overnight_degrade.enabled=false` 时一律
         `503 overnight_degrade_disabled`（不静默成功）。
 
-        幂等键 = `(job_kind=preopen, trading_day)`：同一交易日首次成功即锁定，
-        重复调用返回既有决策（`replayed=true`），不重算、不覆盖（失败保留旧态）。
+        幂等键 = `(job_kind=preopen, trading_day)`：同一交易日首次成功即锁定
+        （`quant.overnight_degrade_decisions` 首写赢），重复调用返回既有决策
+        （`replayed=true`），不重算、不覆盖（失败保留旧态）。
+
+        **决策落到执行期**（A 路线）：首次持久化成功后投影成运行期覆盖层，作用到
+        `StandardRiskEngine` 的买单单票权重上限 = 快照 base × 乘数（`halt` ⇒ 0 =
+        当日禁止新开仓；卖出 / 保护性减仓不受影响）。启动期读回当日决策再 apply，
+        跨重启 / 多副本同口径，跨日自动回快照值。快照热刷新与降级覆盖层互不覆盖。
 
         判不了如实失败：快照没有 `overnight_budget` 族 ⇒ `409 overnight_not_configured`；
         请求非法（job_kind / trading_day / 缺 triggered_by）⇒ `400 invalid_params`。
         审计事实由 orchestration 落 `run.run_evidence`（`kind=premarket_job`）。
+        持久化 / 应用失败一律 5xx 且响应体带 `applied=false`（保留旧限额，绝不假装成功）。
       operationId: applyOvernightDegrade
       requestBody:
         required: true
@@ -3274,8 +3281,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '500':
+          description: |
+            `overnight_limit_apply_failed`：决策已落库（`persisted=true`）但本次未能作用到
+            执行期限额（保留旧限额，重启会重新 apply）；或重放时应用失败。响应体带 `applied=false`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
-          description: '`overnight_degrade_disabled`：本部署未启用该入口'
+          description: |
+            `overnight_degrade_disabled`：本部署未启用该入口；
+            `overnight_degrade_store_unwired`：未装配决策表（不回落到进程内存）；
+            `overnight_degrade_store_unreadable` / `_store_unwritable`：决策表读 / 写失败。
+            以上均带 `applied=false` 且不收紧限额。
           content:
             application/json:
               schema:

@@ -2861,6 +2861,39 @@ PUT  /api/risk/manual-order-params     - 写入并热换出（admin）
 > **Source**: `cmd/analysis/handlers_manual_order_risk_params.go`、`pkg/storage/risk_params.go`；
 > 裁决见 [`docs/design/adr-055-manual-order-risk-params.md`](design/adr-055-manual-order-risk-params.md)。
 
+### 3.2 盘前隔夜降级决策（E-V32-3 尾段 / A 路线）✅ *core 侧 Implemented — 2026-12-16*
+
+```
+POST /api/risk/overnight_degrade      - 盘前缺数据保守降级（service-only；默认关闭）
+     {"job_kind":"preopen","trading_day":"2026-12-17",
+      "triggered_by":"preopen-job","missing_inputs":["overnight_budget_snapshot"]}
+```
+
+- **决策唯一真相**：`quant.overnight_degrade_decisions`（PK `(job_kind, trading_day)`，
+  `ON CONFLICT DO NOTHING` 首写赢，触发器拒 UPDATE / DELETE）。它只回答「某个交易日有没有
+  既定决策」，**不是**审计账本 —— 审计仍由 orchestration 落 `run.run_evidence`
+  （`kind=premarket_job`）。
+- **落到执行期**：决策首次持久化成功后投影成 `risk.OvernightLimit`，换出到
+  `StandardRiskEngine` 的运行期覆盖层；生效单票权重上限 = **快照 base × 乘数**
+  （`halt` ⇒ 0 = 当日禁止新开仓），卖出 / 保护性减仓不受影响。
+  `Policy.Validate` 与 `Bounds.ValidateWeightLeverage` 的 (0,1] 定义未改，0 只存在于覆盖层。
+- **组合层**：快照热刷新（`ApplyPolicy`）与降级覆盖层（`ApplyOvernightLimit`）各自换出、
+  互不覆盖；`EffectiveLimits` 同时给出 `base_risk_rules_hash` 与 `effective_max_position_weight`，
+  差异可从 hash + 生效值对读。
+- **跨重启 / 多副本**：启动期 `LoadOvernightDecision(preopen, 今天)` 读回并 apply；
+  只对决策自己的 `trading_day` 生效，跨日自动回快照值；重放按 `base × multiplier` 重算，
+  不二次收紧；拒绝比当前覆盖层更旧的交易日。
+- **失败语义**：决策表未装配 `503 overnight_degrade_store_unwired`；读 / 写库失败
+  `503 ..._store_unreadable` / `..._store_unwritable`；应用失败 `500 overnight_limit_apply_failed`
+  ——**全部带 `applied=false` 且保留旧限额**（应用失败时 `persisted=true`，说明重启会重新 apply）。
+  启动期读不到当日决策 ⇒ **拒绝启动**（读不到不等于无决策）。
+- 判据：`pkg/risk.TestOvernightLimit_*`、`cmd/analysis.TestOvernightDegrade_*` /
+  `TestRestoreOvernightLimit_*`、`pkg/storage.TestIntegration_OvernightDecisions_*`（`-tags=integration`）。
+
+> **Source**: `cmd/analysis/handlers_governance_overnight.go`、`pkg/risk/overnight_limits.go`、
+> `pkg/storage/overnight_decisions.go`；选型与代价见 [TASKS.md](TASKS.md)
+> `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS`。
+
 ### 4. Execution API (/api/execution/* on :8085) ✅ *Implemented — P1-15 (ODR-021)*
 > **Status**: LiveTrader interface defined. **2026-11-10（SVC-CORE-BROKER-RETIRE）**：进程内 MockTrader / 订单存储 / XTP 适配已删除，`/api/execution/*` 的执行面是 broker HTTP（`pkg/brokerhttp`，`BROKER_URL` 缺失即装配失败）。券商适配 owner 在 `tellurion-broker`。Merged from standalone execution-service(8084) per ODR-021 (P1-15, 2026-06-12).
 
