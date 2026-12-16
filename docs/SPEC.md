@@ -2993,6 +2993,15 @@ GET  /account                        - legacy alias
 > 两层都把「空 `decision_id` ⇒ 拒绝」当不变量，而不是靠调用方自觉。
 > 风控拒绝（`422`）的 body 另带 `gate`（命中的闸门常量）与 `decision_id`（回链）。
 >
+> **闸门链裁剪结果会被执行（2026-12-17，CORE-V2-W5-V42-CLIP-CONSUME）**：
+> `risk.OrderChain.Evaluate` 的裁剪结论（`OrderChainDecision.Clip`）随 201 响应的
+> `risk_chain.clip` 带出，并在报送 broker **之前**落成实际委托量：裁后量 > 0 ⇒ 按
+> 裁后量报送（日志留原量 / 裁后量 / 原因 / 边界版本与 hash）；裁后无可行量 ⇒ `422`
+> `code=order_clip_unexecutable` + `gate`（裁剪来源），broker **零调用**；无裁剪时
+> 行为不变（按请求量报送）。减仓（`short` / `close`）**不套开仓侧裁剪**（与
+> `CheckOrder` ④ 跳过卖出权重、`Firewall.AdmitReduce` 不阻断减仓同源）：否则一次
+> 「清仓」会被单票权重上限截成「只卖一部分」，那是新增风险而不是执行风控结论。
+>
 > **回测 run 的订单与这里不是同一条链（V3A-04 · 2026-12-09 钉住）**：上面这条
 > 「报送前同步裁决」只覆盖**手工执行单**（`POST /api/execution/orders`，经
 > `risk.RiskEngine.CheckOrder` 与六门闸门链 `risk.OrderChain.Evaluate`）。**回测

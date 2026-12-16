@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 )
 
 // Bounds 是参数包的硬边界（`parameter_bounds` 规则在 core 执行侧的最小字段集）。
@@ -113,19 +114,45 @@ type ClipRequest struct {
 }
 
 // ClipResult 是裁剪后的可执行参数；`Clipped` 为真时 `Reasons` 点名被裁的维度。
+//
+// JSON tag 是 HTTP 执行入口的响应形状（`risk_chain.clip`）：与同响应里的
+// `gate_order_version` / `not_evaluated` 共用 snake_case 口径，避免同一报文
+// 混出两套命名。审计要的是「原量 / 裁后量 / 原因 / 边界身份」四件套。
 type ClipResult struct {
-	Symbol   string
-	Weight   float64
-	Quantity float64
-	Clipped  bool
-	Reasons  []string
+	Symbol   string   `json:"symbol"`
+	Weight   float64  `json:"weight"`
+	Quantity float64  `json:"quantity"`
+	Clipped  bool     `json:"clipped"`
+	Reasons  []string `json:"reasons,omitempty"`
 	// BoundsVersion / BoundsHash 是**产生本次结果**的边界身份（I-V33.P4）。
 	//
 	// 审计问题永远是「这笔成交量是被哪一版、哪一组数值裁出来的」：只留版本号时，
 	// 原地改数值的边界无法被发现；只留 hash 时，说不清是哪一版。两者随结果一起
 	// 走，provenance 才有东西可记（`pkg/backtest.ClipProvenance`）。
-	BoundsVersion string
-	BoundsHash    string
+	BoundsVersion string `json:"bounds_version,omitempty"`
+	BoundsHash    string `json:"bounds_hash,omitempty"`
+}
+
+// ClippingGate 返回本次裁剪里**第一道收紧**的闸门（顺序 turnover → bounds → liquidity）。
+//
+// 为什么按 `Reasons` 前缀判定：那几条 reason 是本包（`clipState.apply*`）唯一产出
+// 的裁剪记录，映射留在同一处，调用方（HTTP 执行入口）就不必去解析散文。认不出
+// （没有裁剪）返回空串 —— 空串不是 `GateBounds`，调用方必须显式处理这种情况。
+//
+// 它回答的是「这笔量是被哪一道门先收下的」，不是「哪道门最严格」：裁剪单调只减，
+// 先收紧的门给出了后续门无法放大的上界。
+func (r ClipResult) ClippingGate() Gate {
+	for _, reason := range r.Reasons {
+		switch {
+		case strings.HasPrefix(reason, "turnover_budget→"):
+			return GateTurnover
+		case strings.HasPrefix(reason, "position_weight"):
+			return GateBounds
+		case strings.HasPrefix(reason, "participation→"):
+			return GateLiquidity
+		}
+	}
+	return ""
 }
 
 // ClipFailure 是裁剪失败的结构化原因：`Gate` 指出是哪道闸门拒的。

@@ -153,6 +153,71 @@ func TestOrderChainManualBoundsRejectsOversize(t *testing.T) {
 	assert.Equal(t, ChainVerdictAdjudicated, decision.Verdict())
 }
 
+// TestOrderChainLiquidityClipExposesQuantity 钉住「流动性裁剪结果必须出现在
+// `Decision.Clip` 里」——2026-12-17 V42 真栈缺陷的链侧回归腿。
+//
+// 真栈场景：participation_cap=0.005、ADT≈65,743,697、请求 350,000 股 @10。
+// 链必须给出 floor(ADT×cap)=328,718 股与 `participation→0.005` 依据；执行入口
+// 消费这份结论（`cmd/analysis/handlers_execution.go` 的 `clipSubmission`）。
+func TestOrderChainLiquidityClipExposesQuantity(t *testing.T) {
+	t.Parallel()
+
+	bounds := Bounds{
+		MaxPositionWeight: 0.10,
+		MaxLeverage:       ManualOrderLeverage,
+		ParticipationCap:  0.005,
+		BoundsVersion:     "clip-consume-regression",
+	}
+	preset, err := ManualOrderPresetWith(GateLiquidity)
+	require.NoError(t, err)
+	chain, err := NewOrderChain(OrderChainConfig{Bounds: bounds, Presets: []GatePreset{preset}})
+	require.NoError(t, err)
+
+	decision, err := chain.Evaluate(OrderChainRequest{
+		Source:       SourceManualOrder,
+		Symbol:       "600000.SH",
+		TargetWeight: 350_000 * 10 / 1e8,
+		Leverage:     ManualOrderLeverage,
+		Price:        10,
+		Equity:       1e8,
+		ADT:          65_743_697,
+		ADTAsOf:      time.Now(),
+	})
+	require.NoError(t, err)
+	require.True(t, decision.Allowed, decision.Reason)
+	require.True(t, decision.Clip.Clipped, "350,000 股超过 ADT×cap，必须被裁剪")
+	assert.Equal(t, math.Floor(65_743_697*0.005), decision.Clip.Quantity,
+		"裁后量 = floor(ADT×参与率)，必须随链结论给出（否则执行入口只能按原量报单）")
+	assert.Contains(t, decision.Clip.Reasons, "participation→0.005",
+		"裁剪依据必须可回查")
+	assert.Equal(t, GateLiquidity, decision.Clip.ClippingGate(),
+		"裁剪来源必须能被调用方映射回闸门，而不是解析散文")
+}
+
+// TestClipResultClippingGate 钉住 reason → 闸门的单点映射（空 reasons 不得被读成 bounds）。
+func TestClipResultClippingGate(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		reasons []string
+		want    Gate
+	}{
+		{"无裁剪", nil, ""},
+		{"换手最先收紧", []string{"turnover_budget→1000.00", "participation→0.1"}, GateTurnover},
+		{"边界最先收紧", []string{"position_weight_rounding"}, GateBounds},
+		{"流动性最先收紧", []string{"participation→0.005"}, GateLiquidity},
+		{"认不出的前缀", []string{"unknown→1"}, ""},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, ClipResult{Reasons: tc.reasons}.ClippingGate())
+		})
+	}
+}
+
 // TestOrderChainApplicableButUnconfigured：声明适用却没配置 = 装配错误（不是放行）。
 func TestOrderChainApplicableButUnconfigured(t *testing.T) {
 	t.Parallel()

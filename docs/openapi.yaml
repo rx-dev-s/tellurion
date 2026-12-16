@@ -3344,6 +3344,10 @@ paths:
             prediction / ADT / breaker feed today, so every gate is reported as
             `not_evaluated` and `verdict` is `not_adjudicated` — an explicit
             "this order was not adjudicated by any risk gate", never a pass.
+
+            When a clip gate constrained the order (`risk_chain.clip.clipped`),
+            `quantity` is the **submitted** (clipped) quantity, not the requested
+            one; `risk_chain.clip.reasons` records which dimension clipped it.
           content:
             application/json:
               schema:
@@ -3389,6 +3393,12 @@ paths:
             halted / position weight) or by the gate chain. The body carries
             `rule` for the former and `risk_chain` for the latter, plus the
             decision identity the verdict was rendered against.
+
+            A clip gate that produced no executable quantity (e.g. only the
+            weight cap was clipped and the liquidity gate did not run) lands
+            here with `code=order_clip_unexecutable` and `gate` naming the
+            clipping gate — the order is **not** submitted at the requested
+            size.
           content:
             application/json:
               schema:
@@ -8022,6 +8032,39 @@ components:
           description: 逐门明细，顺序与 `gate_order_version` 一致（含未评估的门）。
           items:
             $ref: '#/components/schemas/GateAssessment'
+        clip:
+          $ref: '#/components/schemas/ClipResult'
+
+    ClipResult:
+      description: |
+        裁剪类闸门（turnover → bounds → liquidity）的结论。
+
+        只在**确实发生裁剪**时出现（`clipped=true`）；无裁剪或缺省表示入口按
+        请求量报送。执行入口按 `quantity` 决定实际委托量，它不供展示用。
+      type: object
+      required: [symbol, weight, quantity, clipped]
+      properties:
+        symbol:
+          type: string
+        weight:
+          type: number
+          description: 裁剪后的目标权重（可能因整手取整而略低于请求）。
+        quantity:
+          type: number
+          description: 裁剪后的可执行股数；执行入口按它报送（不是请求量）。
+        clipped:
+          type: boolean
+        reasons:
+          type: array
+          description: 被裁维度（如 `participation→0.005` / `position_weight→0.1`）。
+          items:
+            type: string
+        bounds_version:
+          type: string
+          description: 产生本次结果的边界版本（与 `bounds_hash` 一起进审计）。
+        bounds_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
 
     GateAssessment:
       description: 单道闸门在一次裁决里的结论（未评估是第三态，不是通过）。

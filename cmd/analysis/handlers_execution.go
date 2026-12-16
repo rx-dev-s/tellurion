@@ -228,6 +228,14 @@ type riskChainReport struct {
 	Evaluated        int                   `json:"evaluated"`
 	NotEvaluated     int                   `json:"not_evaluated"`
 	Gates            []risk.GateAssessment `json:"gates"`
+	// Clip 是裁剪类门的结论（V-33/V-34）：裁剪后的数量/权重、被裁维度原因与
+	// 边界身份（版本 + 内容摘要）。
+	//
+	// 它**不是展示字段**：执行入口按 `Clipped` + `Quantity` 决定实际报送量
+	// （2026-12-17 V42 真栈缺陷：裁剪在 `applyLiquidity` 内生效，但结论没有
+	// 传出链，入口仍按请求量报单）。nil = 本次没有可消费的裁剪结论（无裁剪，
+	// 或该方向不适用裁剪语义——见 `evaluateOrderChain` 的方向判定）。
+	Clip *risk.ClipResult `json:"clip,omitempty"`
 }
 
 // createOrderResponse 保持与 `trading.OrderResult` 的既有字段一致（嵌入展平），
@@ -340,6 +348,20 @@ func (h *ExecutionHandler) evaluateOrderChain(ctx context.Context, req createOrd
 	}
 	report.Evaluated = evaluated
 	report.NotEvaluated = notEvaluated
+	// 裁剪结论必须随报告带出（V42 真栈缺陷根因）：`Evaluate` 已经在
+	// `decision.Clip` 里给出裁剪后的数量/权重，但此前 `riskChainReport` 只
+	// 搬了逐门明细，入口拿不到「裁后量」就只能按请求量报单。
+	//
+	// 只搬**已发生裁剪**且**方向适用**的结论：
+	//   - 未裁剪时留 nil —— 入口按请求量报单，行为逐字节不变；
+	//   - 卖出/平仓不搬 —— 闸门链的裁剪是开仓侧语义（与 `CheckOrder` ④ 跳过
+	//     卖出权重、`Firewall.AdmitReduce` 不阻断减仓同源）；把买入侧的权重/
+	//     流动性上限套到减仓上会把「全部卖出」截成「卖 10%」，那是新增风险
+	//     而不是执行风控结论。
+	if decision.Clip.Clipped && !isSellDirection(req.Direction) {
+		clip := decision.Clip
+		report.Clip = &clip
+	}
 	// 转换点：Gate 与 DecisionID 一并带出（`ToOrderVerdict` 是唯一转换实现，
 	// 拒绝时 Gate 非空；放行时留空）。丢掉 Gate 等于让调用方去猜。
 	verdict := decision.ToOrderVerdict(req.DecisionID)
@@ -496,6 +518,46 @@ type createOrderRequest struct {
 // （400），调用方应当补上决策引用后重试，而不是改参数。
 const errCodeDecisionIDRequired = "decision_id_required"
 
+// errCodeOrderClipUnexecutable 是「裁剪类闸门产出 0 股」的错误码。
+//
+// 与 `risk.ErrCodeRiskRejected` 区分：那不是某道门命中拒绝，而是链给出的裁后量
+// 无法成为一笔可申报订单（例如只裁了权重、流动性门本链未参与，链说不出可执行
+// 股数）。调用方应按响应里的 `gate`（裁剪来源）与 `risk_chain.clip.reasons`
+// 调整请求或补输入后重试 —— **不得**按原量重下（那正是本条要治的缺陷）。
+const errCodeOrderClipUnexecutable = "order_clip_unexecutable"
+
+// clipSubmission 把链的裁剪结论落成**实际报送量**（2026-12-17 V42 真栈缺陷）。
+//
+// 语义只取 `risk.ClipResult` 既有定义：`Clipped=false` ⇒ 没有裁剪，原样返回；
+// `Clipped=true` ⇒ 只能按 `Quantity` 提交，且它必须是正数（不可执行即拒绝）。
+// 这里不做整手再取整：`pkg/risk/lot.go` 明确「last hop 静默改单会掩盖 sizing
+// bug」，裁后量由链负责（整手取整缺口见 `docs/design/kernel/kernel-pluggable-nt-ready.md`
+// 的 C 项，不可在执行入口发明第二套口径）。
+func clipSubmission(report *riskChainReport, requested float64) (float64, error) {
+	if report == nil || report.Clip == nil || !report.Clip.Clipped {
+		return requested, nil
+	}
+	if !(report.Clip.Quantity > 0) {
+		return 0, fmt.Errorf(
+			"risk: 裁剪后数量 %v 不是可申报的正数（原因：%s）—— 拒绝上报，不按原量 %v 提交",
+			report.Clip.Quantity, strings.Join(report.Clip.Reasons, ", "), requested)
+	}
+	return report.Clip.Quantity, nil
+}
+
+// assessmentReason 取某道门在本次裁决里的 reason（不存在返回空串）。
+//
+// 裁剪依据（participation / ADT / as-of）由流动性门自己写进 reason，执行入口
+// 原样搬进审计日志，不在 handler 里重算第二套口径。
+func assessmentReason(gates []risk.GateAssessment, target risk.Gate) string {
+	for _, gate := range gates {
+		if gate.Gate == target {
+			return gate.Reason
+		}
+	}
+	return ""
+}
+
 func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	var req createOrderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -630,6 +692,47 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 		return
 	}
 
+	// 裁剪结论在执行前落成实际报送量（V42 真栈缺陷：裁后量此前停在链里）。
+	// 无裁剪 ⇒ 原量；裁剪后为 0 ⇒ 拒绝（不得静默按原量提交）。
+	submitQuantity, clipErr := clipSubmission(chainReport, req.Quantity)
+	if clipErr != nil {
+		spanErr = clipErr
+		gate := chainReport.Clip.ClippingGate()
+		h.logger.Error().Err(clipErr).Str("symbol", req.Symbol).
+			Str("gate", string(gate)).
+			Str("decision_id", req.DecisionID).
+			Strs("clip_reasons", chainReport.Clip.Reasons).
+			Msg("order clipped to a non-executable quantity — order NOT submitted")
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"error":       clipErr.Error(),
+			"status":      "rejected",
+			"code":        errCodeOrderClipUnexecutable,
+			"rule":        "clip",
+			"gate":        string(gate),
+			"decision_id": req.DecisionID,
+			"risk_chain":  chainReport,
+		})
+		return
+	}
+	if chainReport != nil && chainReport.Clip != nil {
+		// 审计留痕：原量 / 裁后量 / 裁剪维度 / 边界身份 / 流动性门依据
+		// （participation、ADT、as-of 由门的 reason 原样带出，不重算）。
+		h.logger.Info().
+			Str("symbol", req.Symbol).
+			Str("decision_id", req.DecisionID).
+			Float64("requested_quantity", req.Quantity).
+			Float64("submitted_quantity", submitQuantity).
+			Strs("clip_reasons", chainReport.Clip.Reasons).
+			Str("bounds_version", chainReport.Clip.BoundsVersion).
+			Str("bounds_hash", chainReport.Clip.BoundsHash).
+			Str("liquidity_gate", assessmentReason(chainReport.Gates, risk.GateLiquidity)).
+			Msg("order clipped by gate chain — submitting clipped quantity instead of requested")
+		span.SetAttributes(
+			attribute.Float64("order.quantity_requested", req.Quantity),
+			attribute.Float64("order.quantity_submitted", submitQuantity),
+		)
+	}
+
 	// 冷静期触发侧需要**成交前**的持仓成本：成交后均价已并入本次成交，再算
 	// 已实现盈亏会得到 0。只在卖出且装配了触发侧时才取；取不到（通道失败 /
 	// 无该持仓）留 0，成交后不产生观测（不拿默认成本编一笔盈亏）。
@@ -638,7 +741,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 		preTradeAvgCost = h.positionAvgCost(ctx, req.Symbol)
 	}
 
-	result, err := h.trader.SubmitOrder(ctx, req.Symbol, req.Direction, req.OrderType, req.Quantity, req.Price)
+	result, err := h.trader.SubmitOrder(ctx, req.Symbol, req.Direction, req.OrderType, submitQuantity, req.Price)
 	if err != nil {
 		spanErr = err
 		// 错误分类（AUD-58 口径的延伸）：broker 不可达 / 超时 / 5xx 是
@@ -662,7 +765,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 						Symbol:        req.Symbol,
 						Direction:     string(req.Direction),
 						OrderType:     string(req.OrderType),
-						Quantity:      req.Quantity,
+						Quantity:      submitQuantity,
 						Price:         req.Price,
 						Status:        recovered.Status,
 						Message:       "submit timed out/unknown; recovered by client_order_id",
@@ -698,7 +801,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 		Symbol:        req.Symbol,
 		Direction:     string(req.Direction),
 		OrderType:     string(req.OrderType),
-		Quantity:      req.Quantity,
+		Quantity:      submitQuantity,
 		Price:         req.Price,
 		Status:        result.Status,
 		Message:       result.Message,
