@@ -3292,4 +3292,5 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
   - 自查：`go build ./...`、`go vet ./...`、`gofmt -l` 干净；`internal/repoguard` 绿；`tools/check_doc_links.py --include-archive` 0 断链；受影响包在 `SKIP_DB_TESTS=1` 下全绿。真库腿本机无 PG / Docker，未本地执行，由 CI Test job（已迁移库）执行。
   - 文档同步：`docs/ARCHITECTURE.md` §3（`quant.reference_runs` 幂等口径补 metrics）与 `docs/SPEC.md`（事件内核 reference 账本口径）同批更新。
 - **⑦ 边界**：只改 reference run 账本的写入语义与错误映射；`run_provenance` / `run.backtest_results` / 订单链 / `clipSubmission` 零改动。
-- **交付**：PR #65（分支 `trae/p0-reference-run-metrics-conflict`），merge commit 见下条回填。
+- **交付**：PR [#65](https://github.com/rx-dev-s/tellurion/pull/65)（分支 `trae/p0-reference-run-metrics-conflict`），merge `25207e17743f13cbcf777b4103c57e065f526b3a`（2026-12-18）。
+- **CI 验证结论**：run `50159155978`（head `5cdd5a6`）`success`；Build & Test 的 `Test`、`Integration tag tests`、`gofmt`、`Apply core migrations` 全部通过；另 Doc link check / agent-compat / NT sidecar / Dual-run alignment gate / Docker image build 均通过。真库腿（`TestIntegration_ReferenceRuns_MetricsDriftIsConflict` / `TestReferenceRunDB_BlacklistAnnounceTimeBackfill`）在 CI 的已迁移库上实际执行。

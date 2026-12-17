@@ -41,7 +41,7 @@ verified-by: 2026-12-18 `CORE-REFERENCE-RUN-METRICS-CONFLICT` 收口（P0：`Sav
 
 > ✅ 2026-12-17 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` · 收口（E-V31-2 / E-V32-3 / E-V31-3 三条腿均已 ✅；B-1 真栈复验四条判据全过）；原文与施工记录见 [归档 · GOVERNANCE-OVERNIGHT-CORE 收口](archive/tasks-archive-2026-12.md#task-CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE)。
 
-> ✅ 2026-12-18 `CORE-REFERENCE-RUN-METRICS-CONFLICT` · 收口（P0：同内容寻址 run_id 换 metrics 即 `ErrReferenceRunConflict` + HTTP 409；旧 metrics 不再静默保留；真库回归见 `pkg/storage` 与 `cmd/analysis/wiring` 两条 DSN 腿）；原文、选型理由与施工记录见 [归档 · REFERENCE-RUN-METRICS-CONFLICT 收口](archive/tasks-archive-2026-12.md#task-CORE-REFERENCE-RUN-METRICS-CONFLICT)（PR #65；merge 待回填）。
+> ✅ 2026-12-18 `CORE-REFERENCE-RUN-METRICS-CONFLICT` · 收口（P0：同内容寻址 run_id 换 metrics 即 `ErrReferenceRunConflict` + HTTP 409；旧 metrics 不再静默保留；真库回归见 `pkg/storage` 与 `cmd/analysis/wiring` 两条 DSN 腿）；原文、选型理由与施工记录见 [归档 · REFERENCE-RUN-METRICS-CONFLICT 收口](archive/tasks-archive-2026-12.md#task-CORE-REFERENCE-RUN-METRICS-CONFLICT)（PR [#65](https://github.com/rx-dev-s/tellurion/pull/65)；merge `25207e1`；CI run `50159155978` `success`，含 Test / Integration tag tests）。
 
 ### CORE-V2-W5-LIVE-FILL-FEED · 实盘路径缺成交回报流：冷却 / 熔断 / 换手预算在真实链上不可达 [P0] ⛔ 2026-12-01 登记
 
