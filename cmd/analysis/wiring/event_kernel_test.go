@@ -9,13 +9,16 @@ package wiring
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ruoxizhnya/tellurion-contracts/domain/market"
 	cengine "github.com/ruoxizhnya/tellurion-contracts/engine"
+	"github.com/ruoxizhnya/tellurion-kit/httpserver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -198,6 +201,55 @@ func TestEventMetricsRunnerUsesSharedMetrics(t *testing.T) {
 	require.Len(t, resp.ID, 64, "派生坐标是 64 位 hex（sha256）")
 	assert.Equal(t, resp.ID, rec.rec.RunID)
 	assert.Contains(t, string(rec.rec.MetricsJSON), `"total_return"`)
+
+	// E-V31-3 P0（2026-12-18）：账本里的 metrics 必须就是响应里的 metrics。
+	// 两者一旦分叉，读侧会拿到一组与响应不同的结论（真栈复验的原始缺陷形态）。
+	var recorded referenceMetrics
+	require.NoError(t, json.Unmarshal(rec.rec.MetricsJSON, &recorded), "metrics_json 必须是可解码的摘要求")
+	assert.Equal(t, resp.TotalTrades, recorded.TotalTrades, "响应与账本的成交笔数必须同源")
+	assert.Equal(t, resp.TotalReturn, recorded.TotalReturn, "响应与账本的总收益必须同源")
+	assert.Equal(t, resp.SharpeRatio, recorded.SharpeRatio)
+	assert.Equal(t, resp.FillTiming, recorded.FillTiming)
+}
+
+// conflictReferenceRecorder 模拟账号本的冲突分支：同一个 run_id 被要求承载
+// 第二组 metrics（环境身份回灌后重发同一请求）。
+type conflictReferenceRecorder struct{}
+
+func (conflictReferenceRecorder) SaveReferenceRun(context.Context, *storage.ReferenceRunRecord) error {
+	return errors.Join(storage.ErrReferenceRunConflict, errors.New("metrics_json differs"))
+}
+
+// TestReferenceRunConflictIsExplicitConflict 钉住冲突的**外层语义**：同一个
+// 内容寻址坐标对应第二组 metrics 时，run 必须失败且按 409/CONFLICT 上报，
+// 不能回一份 200 的响应（那正是「响应 0 成交、库里 1 笔」的来源）。
+func TestReferenceRunConflictIsExplicitConflict(t *testing.T) {
+	day1 := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)
+	reader := fakeReader{rows: map[string][]market.OHLCV{
+		"600000.SH": {dailyRow("600000.SH", day1, 10), dailyRow("600000.SH", day2, 10.5)},
+	}}
+	runner := &eventMetricsRunner{
+		kernel:   event.NewKernel(&eventBarSource{router: reader, asm: testAssembler(t)}, event.KernelConfig{}),
+		recorder: conflictReferenceRecorder{},
+		phase:    backtest.PhaseBeforeK3,
+	}
+
+	resp, err := runner.RunBacktest(context.Background(), cengine.BacktestRequest{
+		Strategy:       event.WeightReplayStrategy,
+		StockPool:      []string{"600000.SH"},
+		StartDate:      "2026-09-01",
+		EndDate:        "2026-09-02",
+		InitialCapital: 100_000,
+		Signals: []cengine.SignalWeight{
+			{Symbol: "600000.SH", Weight: 0.5, AsOf: "2026-09-01"},
+		},
+	})
+	require.Error(t, err, "同坐标 + 新 metrics 不得返回成功响应")
+	assert.Nil(t, resp)
+	assert.ErrorIs(t, err, storage.ErrReferenceRunConflict)
+	assert.Equal(t, http.StatusConflict, httpserver.StatusForAppError(err),
+		"冲突必须映射为 409/CONFLICT，不能拍平成 500")
 }
 
 // captureReferenceRecorder 是 reference 账本的测试替身（捕获最近一次写入）。

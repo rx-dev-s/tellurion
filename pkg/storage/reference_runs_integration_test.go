@@ -6,11 +6,14 @@ package storage
 //
 // 判据：`go test -tags=integration ./pkg/storage -run TestIntegration_ReferenceRuns -count=1`。
 //
-// 钉住四件事：
+// 钉住五件事：
 //  1. Migration 085 之后表真实存在，写入后读回字段逐一对得上；
 //  2. 同 run_id + 同输入身份重复写入是幂等的（重试 / 断点续写）；
 //  3. 同 run_id 换 definition_hash → ErrReferenceRunConflict（不静默覆盖）；
-//  4. 形状非法（空 run_id / 非 hex64 / 非法 JSON）在进库前拒绝。
+//  4. 同 run_id + 同输入身份但 **metrics 不同** → ErrReferenceRunConflict
+//     （E-V31-3 真栈复验：环境身份回灌后重发同一请求，派生坐标不变、metrics 变了，
+//     旧实现会把旧 metrics 静默保留 ⇒ 响应与库不一致）；
+//  5. 形状非法（空 run_id / 非 hex64 / 非法 JSON）在进库前拒绝。
 
 import (
 	"strings"
@@ -65,6 +68,44 @@ func TestIntegration_ReferenceRuns_RoundTripAndConflict(t *testing.T) {
 	conflict := referenceRunFixture(runID, strings.Repeat("c", 64), sigHash)
 	err = store.SaveReferenceRun(ctx, conflict)
 	require.ErrorIs(t, err, ErrReferenceRunConflict, "同 run_id 换 definition_hash 必须报冲突")
+}
+
+func TestIntegration_ReferenceRuns_MetricsDriftIsConflict(t *testing.T) {
+	store, ctx := setUp(t)
+	const runID = "k3-ref-int-metrics-drift"
+	defHash := strings.Repeat("d", 64)
+	sigHash := strings.Repeat("e", 64)
+
+	t.Cleanup(func() {
+		_, _ = store.pool.Exec(ctx, `DELETE FROM quant.reference_runs WHERE run_id = $1`, runID)
+	})
+
+	// 第一次 run：环境身份（名单公告时间 / 数据版本）让策略成交 1 笔。
+	first := referenceRunFixture(runID, defHash, sigHash)
+	first.MetricsJSON = []byte(`{"status":"completed","total_return":0.02,"total_trades":1}`)
+	require.NoError(t, store.SaveReferenceRun(ctx, first))
+
+	// 同一份 metrics 的键序不同 → JSONB 语义相等，重复写入仍幂等
+	// （冲突条件用 jsonb 比较，不能因序列化顺序不同就误报冲突）。
+	reordered := referenceRunFixture(runID, defHash, sigHash)
+	reordered.MetricsJSON = []byte(`{"total_trades":1,"total_return":0.02,"status":"completed"}`)
+	require.NoError(t, store.SaveReferenceRun(ctx, reordered), "语义相同的 metrics 必须幂等")
+
+	// 环境身份回灌后重发同一请求：派生坐标不变（definition / signals 没变），
+	// 但名单公告时间生效 ⇒ 成交 0 笔。旧实现会 no-op 并保留 total_trades=1。
+	drifted := referenceRunFixture(runID, defHash, sigHash)
+	drifted.MetricsJSON = []byte(`{"status":"completed","total_return":0,"total_trades":0}`)
+	err := store.SaveReferenceRun(ctx, drifted)
+	require.ErrorIs(t, err, ErrReferenceRunConflict,
+		"同 run_id 换 metrics 必须报冲突（不得静默保留旧 metrics）")
+	assert.Contains(t, err.Error(), "metrics_json", "冲突诊断必须点名 metrics_json")
+
+	// 旧行原样保留，且它能回答「库里这次 run 的结论是什么」。
+	got, err := store.GetReferenceRun(ctx, runID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.JSONEq(t, string(first.MetricsJSON), string(got.MetricsJSON),
+		"冲突后旧 metrics 不得被覆盖（也不得被静默替换成新 metrics）")
 }
 
 func TestIntegration_ReferenceRuns_RejectsMalformed(t *testing.T) {

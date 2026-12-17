@@ -22,12 +22,20 @@ package storage
 //
 // 幂等边界与 run_provenance 同口径：同 run_id 且输入身份全同的重复写入允许，
 // 任何一项不同即 ErrReferenceRunConflict —— 静默覆盖会让一个坐标指向两份输入。
+//
+// E-V31-3 真栈复验（2026-12-18）：派生 run_id 只含 definition / signals（不含
+// 名单公告时间、规则 hash、数据版本、引擎版本），所以环境身份回灌后重发同一
+// 请求会派生同一个 run_id，却算出一组不同的 metrics。冲突条件必须把
+// `metrics_json` 也算进去：同 run_id ⇒ 同一份输入**且**同一组 metrics，
+// 否则 fail-loud（ErrReferenceRunConflict）—— 不允许「冲突条件命中但旧
+// metrics 静默保留」，那正是「响应显示 0 成交、库里仍是 total_trades=1」的成因。
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -76,9 +84,15 @@ type ReferenceRunRecord struct {
 
 // SaveReferenceRun 写入一行 reference run 账本。
 //
-// 幂等边界：同 run_id 且 (engine, authority_phase, definition_hash, signals_hash)
-// 全同的重复写入是允许的（重试 / 断点续写）；任何一项不同 → ErrReferenceRunConflict。
-// 判断与写入在同一条语句内完成，不留「先查后写」的竞态窗口。
+// 幂等边界：同 run_id 且 (engine, authority_phase, definition_hash, signals_hash,
+// identity_json, metrics_json) 全同的重复写入是允许的（重试 / 断点续写）；任何
+// 一项不同 → ErrReferenceRunConflict。判断与写入在同一条语句内完成，不留
+// 「先查后写」的竞态窗口。
+//
+// metrics_json 进入冲突条件不是装饰：run_id 由 definition / signals 派生，
+// 环境身份（名单公告时间 / 数据版本 / 引擎版本）变化不会改 run_id，却会改
+// metrics。少了这一项，同一个坐标会在「响应算出一组新 metrics」时静默保留
+// 旧 metrics —— 读侧无法判断哪个才是这次 run 的结论。
 func (s *PostgresStore) SaveReferenceRun(ctx context.Context, rec *ReferenceRunRecord) error {
 	if rec == nil {
 		return fmt.Errorf("SaveReferenceRun: nil record")
@@ -125,6 +139,7 @@ func (s *PostgresStore) SaveReferenceRun(ctx context.Context, rec *ReferenceRunR
 		  AND quant.reference_runs.definition_hash = EXCLUDED.definition_hash
 		  AND quant.reference_runs.signals_hash    = EXCLUDED.signals_hash
 		  AND quant.reference_runs.identity_json   = EXCLUDED.identity_json
+		  AND quant.reference_runs.metrics_json    = EXCLUDED.metrics_json
 	`
 	tag, err := s.pool.Exec(ctx, q,
 		rec.RunID, rec.Engine, rec.AuthorityPhase, rec.DefinitionHash, rec.SignalsHash,
@@ -133,10 +148,67 @@ func (s *PostgresStore) SaveReferenceRun(ctx context.Context, rec *ReferenceRunR
 		return fmt.Errorf("save reference run %s: %w", rec.RunID, err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: run_id %q already recorded with a different input identity "+
-			"(definition_hash=%s)", ErrReferenceRunConflict, rec.RunID, rec.DefinitionHash)
+		return s.referenceRunConflictError(ctx, rec, string(identityJSON), string(metricsJSON))
 	}
 	return nil
+}
+
+// referenceRunConflictError 给出冲突的**诊断**（哪些列不一致）。
+//
+// 冲突判定仍由上面那条单语句完成（RowsAffected == 0）；这里只做一次读回，
+// 把「哪一项不同」写进错误里。读回失败不改变结论：仍然返回
+// ErrReferenceRunConflict，只是文案不含逐列差异。
+func (s *PostgresStore) referenceRunConflictError(ctx context.Context, rec *ReferenceRunRecord, identityJSON, metricsJSON string) error {
+	const q = `
+		SELECT engine <> $2,
+		       authority_phase <> $3,
+		       definition_hash <> $4,
+		       signals_hash <> $5,
+		       identity_json <> $6::jsonb,
+		       metrics_json <> $7::jsonb
+		FROM quant.reference_runs
+		WHERE run_id = $1
+	`
+	var engineDiff, phaseDiff, defDiff, sigDiff, identityDiff, metricsDiff bool
+	err := s.pool.QueryRow(ctx, q,
+		rec.RunID, rec.Engine, rec.AuthorityPhase, rec.DefinitionHash, rec.SignalsHash,
+		identityJSON, metricsJSON).
+		Scan(&engineDiff, &phaseDiff, &defDiff, &sigDiff, &identityDiff, &metricsDiff)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// 行在冲突判定与诊断之间被删：结论仍是冲突（调用方需要重放）。
+			return fmt.Errorf("%w: run_id %q already recorded with a different input identity", ErrReferenceRunConflict, rec.RunID)
+		}
+		return fmt.Errorf("%w: run_id %q already recorded with a different input identity (diagnose: %v)",
+			ErrReferenceRunConflict, rec.RunID, err)
+	}
+	var diffs []string
+	if engineDiff {
+		diffs = append(diffs, "engine")
+	}
+	if phaseDiff {
+		diffs = append(diffs, "authority_phase")
+	}
+	if defDiff {
+		diffs = append(diffs, "definition_hash")
+	}
+	if sigDiff {
+		diffs = append(diffs, "signals_hash")
+	}
+	if identityDiff {
+		diffs = append(diffs, "identity_json")
+	}
+	if metricsDiff {
+		diffs = append(diffs, "metrics_json")
+	}
+	if len(diffs) == 0 {
+		// 理论上不可达（RowsAffected==0 必有差异）；留一条可诊断的兜底。
+		diffs = append(diffs, "unknown")
+	}
+	return fmt.Errorf("%w: run_id %q already recorded with different %s "+
+		"(same content-addressed id must map to one execution identity and one metrics set; "+
+		"refusing to keep the previous metrics while returning a new result)",
+		ErrReferenceRunConflict, rec.RunID, strings.Join(diffs, ", "))
 }
 
 // GetReferenceRun 读回一行；不存在时返回 (nil, nil)。
