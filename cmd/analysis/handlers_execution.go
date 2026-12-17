@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/ruoxizhnya/tellurion-kit/httpserver"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -247,6 +248,13 @@ type createOrderResponse struct {
 	// 按同一 client_order_id 查单确认订单已在柜台存在（F9）。调用方据此知道
 	// 「不是新成交、是之前那笔被找回来了」，不得重复下单。
 	Recovered bool `json:"recovered,omitempty"`
+	// 三个数量让「风控口径」与「订单有效性」可区分（2026-12-18 B-2 整手取整）：
+	// requested_quantity = 请求量；clipped_quantity = 裁剪门给出的原始裁后量
+	// （与 risk_chain.clip.quantity 同值，风控口径不做整手取整）；submitted_quantity
+	// = 按 A 股整手向下取整后真正报送 broker 的量。未裁剪时 clipped 省略。
+	RequestedQuantity float64 `json:"requested_quantity,omitempty"`
+	ClippedQuantity   float64 `json:"clipped_quantity,omitempty"`
+	SubmittedQuantity float64 `json:"submitted_quantity,omitempty"`
 }
 
 // accountFacts 暴露 CheckOrder 的账户事实读取面（权重与参考价的**单一来源**）。
@@ -526,23 +534,56 @@ const errCodeDecisionIDRequired = "decision_id_required"
 // 调整请求或补输入后重试 —— **不得**按原量重下（那正是本条要治的缺陷）。
 const errCodeOrderClipUnexecutable = "order_clip_unexecutable"
 
-// clipSubmission 把链的裁剪结论落成**实际报送量**（2026-12-17 V42 真栈缺陷）。
+// clipSubmissionResult 是裁剪结论落成报送量的三量记录：
+// requested = 请求量；Clipped = 链给出的原始裁后量（风控口径）；
+// submitted = 实际报送 broker 的量（裁后开仓量按 A 股整手向下取整后）。
+type clipSubmissionResult struct {
+	RequestedQuantity float64
+	ClippedQuantity   float64
+	SubmittedQuantity float64
+}
+
+// roundDownToLot 把开仓量按 A 股主板/创业板整手（risk.LotSize = 100 股）向下取整。
+//
+// 只用于**已被裁剪**的开仓量：未裁剪订单按原量提交（请求量已由 CheckOrder 的
+// 数量规则校验），减仓/卖出不套用。复用 pkg/risk 的 `LotSize` 常量，避免在执行层
+// 散落第二份 100 的硬编码；只向下取整、不抬升到最小整手 —— 裁后不足一手必须由
+// 调用方判成不可执行，而不是放大成 100 股。
+func roundDownToLot(quantity float64) float64 {
+	lot := float64(risk.LotSize)
+	return math.Floor(quantity/lot) * lot
+}
+
+// clipSubmission 把链的裁剪结论落成**实际报送量**（2026-12-17 V42 真栈缺陷；
+// 2026-12-18 B-2 补整手取整）。
 //
 // 语义只取 `risk.ClipResult` 既有定义：`Clipped=false` ⇒ 没有裁剪，原样返回；
-// `Clipped=true` ⇒ 只能按 `Quantity` 提交，且它必须是正数（不可执行即拒绝）。
-// 这里不做整手再取整：`pkg/risk/lot.go` 明确「last hop 静默改单会掩盖 sizing
-// bug」，裁后量由链负责（整手取整缺口见 `docs/design/kernel/kernel-pluggable-nt-ready.md`
-// 的 C 项，不可在执行入口发明第二套口径）。
-func clipSubmission(report *riskChainReport, requested float64) (float64, error) {
-	if report == nil || report.Clip == nil || !report.Clip.Clipped {
-		return requested, nil
+// `Clipped=true` ⇒ 只能按 `Quantity` 提交：先把裁后量按 A 股整手向下取整
+// （执行提交层负责整手，风控上限口径不改——链给出的 `Quantity` 仍是原始裁剪值，
+// 保留在 `ClippedQuantity` 与 `risk_chain.clip.quantity` 里）；原始裁后量非正、
+// 或整手取整后为 0 ⇒ 返回错误（不可执行即拒绝，不得静默按原量或抬升到一手）。
+func clipSubmission(report *riskChainReport, requested float64) (clipSubmissionResult, error) {
+	out := clipSubmissionResult{
+		RequestedQuantity: requested,
+		SubmittedQuantity: requested,
 	}
+	if report == nil || report.Clip == nil || !report.Clip.Clipped {
+		return out, nil
+	}
+	out.ClippedQuantity = report.Clip.Quantity
 	if !(report.Clip.Quantity > 0) {
-		return 0, fmt.Errorf(
+		return out, fmt.Errorf(
 			"risk: 裁剪后数量 %v 不是可申报的正数（原因：%s）—— 拒绝上报，不按原量 %v 提交",
 			report.Clip.Quantity, strings.Join(report.Clip.Reasons, ", "), requested)
 	}
-	return report.Clip.Quantity, nil
+	rounded := roundDownToLot(report.Clip.Quantity)
+	if rounded <= 0 {
+		return out, fmt.Errorf(
+			"risk: 裁剪后数量 %v 按 %d 股整手向下取整后为 0（原因：%s）—— 不足以构成一笔可执行的整手单，拒绝上报，不按原量 %v 提交",
+			report.Clip.Quantity, risk.LotSize, strings.Join(report.Clip.Reasons, ", "), requested)
+	}
+	out.SubmittedQuantity = rounded
+	return out, nil
 }
 
 // assessmentReason 取某道门在本次裁决里的 reason（不存在返回空串）。
@@ -692,43 +733,53 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 		return
 	}
 
-	// 裁剪结论在执行前落成实际报送量（V42 真栈缺陷：裁后量此前停在链里）。
-	// 无裁剪 ⇒ 原量；裁剪后为 0 ⇒ 拒绝（不得静默按原量提交）。
-	submitQuantity, clipErr := clipSubmission(chainReport, req.Quantity)
+	// 裁剪结论在执行前落成实际报送量（V42 真栈缺陷：裁后量此前停在链里；
+	// 2026-12-18 B-2：裁后开仓量按 A 股整手向下取整后再报送）。
+	// 无裁剪 ⇒ 原量；裁剪后为 0 或不足一手 ⇒ 拒绝（不得静默按原量提交）。
+	clipResult, clipErr := clipSubmission(chainReport, req.Quantity)
+	submitQuantity := clipResult.SubmittedQuantity
 	if clipErr != nil {
 		spanErr = clipErr
 		gate := chainReport.Clip.ClippingGate()
 		h.logger.Error().Err(clipErr).Str("symbol", req.Symbol).
 			Str("gate", string(gate)).
 			Str("decision_id", req.DecisionID).
+			Float64("requested_quantity", clipResult.RequestedQuantity).
+			Float64("clipped_quantity", clipResult.ClippedQuantity).
+			Float64("submitted_quantity", clipResult.SubmittedQuantity).
 			Strs("clip_reasons", chainReport.Clip.Reasons).
 			Msg("order clipped to a non-executable quantity — order NOT submitted")
 		c.JSON(http.StatusUnprocessableEntity, gin.H{
-			"error":       clipErr.Error(),
-			"status":      "rejected",
-			"code":        errCodeOrderClipUnexecutable,
-			"rule":        "clip",
-			"gate":        string(gate),
-			"decision_id": req.DecisionID,
-			"risk_chain":  chainReport,
+			"error":              clipErr.Error(),
+			"status":             "rejected",
+			"code":               errCodeOrderClipUnexecutable,
+			"rule":               "clip",
+			"gate":               string(gate),
+			"decision_id":        req.DecisionID,
+			"requested_quantity": clipResult.RequestedQuantity,
+			"clipped_quantity":   clipResult.ClippedQuantity,
+			"submitted_quantity": clipResult.SubmittedQuantity,
+			"risk_chain":         chainReport,
 		})
 		return
 	}
 	if chainReport != nil && chainReport.Clip != nil {
-		// 审计留痕：原量 / 裁后量 / 裁剪维度 / 边界身份 / 流动性门依据
+		// 审计留痕：原量 / 原始裁后量 / 实际报送量 / 裁剪维度 / 边界身份 / 流动性门依据
 		// （participation、ADT、as-of 由门的 reason 原样带出，不重算）。
 		h.logger.Info().
 			Str("symbol", req.Symbol).
 			Str("decision_id", req.DecisionID).
-			Float64("requested_quantity", req.Quantity).
+			Float64("requested_quantity", clipResult.RequestedQuantity).
+			Float64("clipped_quantity", clipResult.ClippedQuantity).
 			Float64("submitted_quantity", submitQuantity).
 			Strs("clip_reasons", chainReport.Clip.Reasons).
 			Str("bounds_version", chainReport.Clip.BoundsVersion).
 			Str("bounds_hash", chainReport.Clip.BoundsHash).
 			Str("liquidity_gate", assessmentReason(chainReport.Gates, risk.GateLiquidity)).
-			Msg("order clipped by gate chain — submitting clipped quantity instead of requested")
+			Msg("order clipped by gate chain — submitting lot-rounded clipped quantity instead of requested")
 		span.SetAttributes(
-			attribute.Float64("order.quantity_requested", req.Quantity),
+			attribute.Float64("order.quantity_requested", clipResult.RequestedQuantity),
+			attribute.Float64("order.quantity_clipped", clipResult.ClippedQuantity),
 			attribute.Float64("order.quantity_submitted", submitQuantity),
 		)
 	}
@@ -774,9 +825,12 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 					h.logger.Warn().Str("client_order_id", id).Str("symbol", req.Symbol).
 						Msg("submit timed out/unknown; recovered existing order by client_order_id")
 					c.JSON(http.StatusOK, createOrderResponse{
-						OrderResult: recovered,
-						RiskChain:   chainReport,
-						Recovered:   true,
+						OrderResult:       recovered,
+						RiskChain:         chainReport,
+						Recovered:         true,
+						RequestedQuantity: clipResult.RequestedQuantity,
+						ClippedQuantity:   clipResult.ClippedQuantity,
+						SubmittedQuantity: submitQuantity,
 					})
 					return
 				}
@@ -812,7 +866,13 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	h.recordExecutionFacts(ctx, req, result, chainFacts, preTradeAvgCost)
 
 	span.SetAttributes(attribute.String("order.id", result.OrderID), attribute.String("order.status", result.Status))
-	c.JSON(http.StatusCreated, createOrderResponse{OrderResult: result, RiskChain: chainReport})
+	c.JSON(http.StatusCreated, createOrderResponse{
+		OrderResult:       result,
+		RiskChain:         chainReport,
+		RequestedQuantity: clipResult.RequestedQuantity,
+		ClippedQuantity:   clipResult.ClippedQuantity,
+		SubmittedQuantity: submitQuantity,
+	})
 }
 
 // rememberOrder 把订单放进 listOrders/getOrder 的进程内缓存（FIFO 上限）。

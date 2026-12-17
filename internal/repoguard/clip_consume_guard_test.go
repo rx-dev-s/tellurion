@@ -30,7 +30,7 @@ func TestExecutionOrderSubmitConsumesChainClip(t *testing.T) {
 	file, err := parser.ParseFile(fset, path, nil, 0)
 	require.NoError(t, err)
 
-	var createOrder, clipSubmission *ast.FuncDecl
+	var createOrder, clipSubmission, roundDownToLot *ast.FuncDecl
 	ast.Inspect(file, func(n ast.Node) bool {
 		fn, ok := n.(*ast.FuncDecl)
 		if !ok {
@@ -43,17 +43,24 @@ func TestExecutionOrderSubmitConsumesChainClip(t *testing.T) {
 			}
 		case "clipSubmission":
 			clipSubmission = fn
+		case "roundDownToLot":
+			roundDownToLot = fn
 		}
 		return true
 	})
 	require.NotNil(t, createOrder, "createOrder 不存在 —— 扫描口径失效")
 	require.NotNil(t, clipSubmission, "clipSubmission 不存在 —— 裁剪结论没有被落成报送量")
+	require.NotNil(t, roundDownToLot, "roundDownToLot 不存在 —— 裁后开仓量未做整手取整（B-2 真栈 328,718 被 broker 400）")
 
-	// ① 裁剪函数真的读 Clipped / Quantity。
+	// ① 裁剪函数真的读 Clipped / Quantity，且裁后量经过整手取整（复用 risk.LotSize）。
 	assert.True(t, hasNestedSelector(clipSubmission.Body, "Clip", "Clipped"),
 		"clipSubmission 没有读 Clip.Clipped —— 无裁剪/有裁剪将无法区分")
 	assert.True(t, hasNestedSelector(clipSubmission.Body, "Clip", "Quantity"),
 		"clipSubmission 没有读 Clip.Quantity —— 裁后量没有进入报送量")
+	assert.True(t, callsIdent(clipSubmission.Body, "roundDownToLot"),
+		"clipSubmission 没有调用 roundDownToLot —— 裁后量可能再次以非整手量（如 328,718）直报 broker")
+	assert.True(t, usesPkgSelector(roundDownToLot.Body, "risk", "LotSize"),
+		"roundDownToLot 没有复用 risk.LotSize —— 执行层不得散落第二份整手硬编码")
 
 	// ② createOrder 必须调用 clipSubmission。
 	assert.True(t, callsIdent(createOrder.Body, "clipSubmission"),
@@ -92,6 +99,22 @@ func hasNestedSelector(body *ast.BlockStmt, inner, outer string) bool {
 		}
 		innerSel, ok := sel.X.(*ast.SelectorExpr)
 		if ok && innerSel.Sel.Name == inner {
+			found = true
+		}
+		return true
+	})
+	return found
+}
+
+// usesPkgSelector 报告 body 里是否出现 `pkg.<name>`（如 `risk.LotSize`）。
+func usesPkgSelector(body *ast.BlockStmt, pkg, name string) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != name {
+			return true
+		}
+		if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == pkg {
 			found = true
 		}
 		return true
