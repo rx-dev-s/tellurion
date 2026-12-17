@@ -102,6 +102,18 @@ func TestReferenceRunDB_BlacklistAnnounceTimeBackfill(t *testing.T) {
 		},
 	}
 
+	// 预清派生坐标：同一请求的 run_id 是确定性的，重复本地跑不能撞上一次的残留行。
+	defHash, err := referenceDefinitionHash(req)
+	require.NoError(t, err)
+	sigHash, err := referenceSignalsHash(req.Signals)
+	require.NoError(t, err)
+	expectedID := referenceRunID(event.KernelName, string(backtest.PhaseBeforeK3), defHash, sigHash)
+	_, err = store.DB().Exec(ctx, `DELETE FROM quant.reference_runs WHERE run_id = $1`, expectedID)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = store.DB().Exec(context.Background(), `DELETE FROM quant.reference_runs WHERE run_id = $1`, expectedID)
+	})
+
 	// 名单快照 as_of 固定在窗口首日；只改条目公告时间。
 	asOf := day1
 	newView := func(announce time.Time) *risk.BlacklistPIT {
@@ -136,9 +148,7 @@ func TestReferenceRunDB_BlacklistAnnounceTimeBackfill(t *testing.T) {
 	before, err := newRunner(newView(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC))).RunBacktest(ctx, req)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, before.TotalTrades, 1, "公告未生效时应当开仓")
-	t.Cleanup(func() {
-		_, _ = store.DB().Exec(context.Background(), `DELETE FROM quant.reference_runs WHERE run_id = $1`, before.ID)
-	})
+	assert.Equal(t, expectedID, before.ID, "派生坐标必须是 definition / signals 的确定性函数")
 
 	stored, err := store.GetReferenceRun(ctx, before.ID)
 	require.NoError(t, err)
