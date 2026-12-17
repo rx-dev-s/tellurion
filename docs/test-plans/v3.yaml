@@ -14,7 +14,7 @@
 meta:
   plan_id: v3
   repo: tellurion
-  version: 0.2.1
+  version: 0.3.0
   last_verified: 2026-12-09
   last_verified_sha: 353f338
   owner: core
@@ -113,6 +113,22 @@ cases:
     owner_gate: {required: false, scope: none}
 
   # ---------------- G1 契约与身份 ----------------
+  - id: TP-G1-01
+    goal: 未知字段 / 未知枚举一律拒绝，且错误点名具体字段或枚举值
+    layer: contract
+    env: hermetic
+    cross_repo: tellurion-contracts   # 只读调用兄弟仓，不在本仓写任何文件
+    preconditions: [../tellurion-contracts 存在]
+    steps:
+      - cd ../tellurion-contracts && go test ./lifecycle/ -run 'TestParseTransitionRejectsUnknownField|TestParseTransitionRejectsUnknownState' -count=1 -v
+    oracle: 退出码 0；未知键返回 ErrUnknownField 且错误点名该键；未知枚举状态被拒
+    oracle_strength: exact
+    negative_control: 去掉 decodeStrict 的 DisallowUnknownFields 或放开未知状态校验 → 本条红
+    evidence: [junit, 错误原文]
+    forbidden_changes: [../tellurion-contracts/lifecycle/wire.go, ../tellurion-contracts/lifecycle/transition.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
   - id: TP-G1-02
     goal: canonical 编码归一后，同语义对象 hash 逐字节一致
     layer: contract
@@ -129,6 +145,21 @@ cases:
     ci: gate
     owner_gate: {required: false, scope: none}
 
+  - id: TP-G1-03
+    goal: 「改了字节却不换 hash」必被检出（spec 内容被改但保留旧 SpecHash → 400）
+    layer: unit
+    env: hermetic
+    preconditions: [none]
+    steps:
+      - go test ./cmd/paperday/ -run TestRunDaySpecHashTamperRejected -count=1 -v
+    oracle: 退出码 0；篡改 AccountID 但保留旧 spec_hash 的请求返回 400 spec_hash_mismatch
+    oracle_strength: exact
+    negative_control: 去掉 spec_hash 复算（信任请求自带指纹）→ 本条红
+    evidence: [junit, 响应 error_code]
+    forbidden_changes: [cmd/paperday/handlers_paper.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
   - id: TP-G1-04
     goal: 三态不互借（unavailable 不得渲染成 absent 或 present）
     layer: unit
@@ -142,6 +173,22 @@ cases:
     negative_control: 让 unavailable 回落成 absent → 本条红
     evidence: [exit_code, junit]
     forbidden_changes: [../tellurion-orchestration/internal/evidencebundle/bundle.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
+  - id: TP-G1-05
+    goal: 八级晋级相邻迁移与八态退役闭集（跳级 / 终态出边 / 非法边一律拒）
+    layer: contract
+    env: hermetic
+    cross_repo: tellurion-contracts
+    preconditions: [../tellurion-contracts 存在]
+    steps:
+      - cd ../tellurion-contracts && go test ./promotion/... ./lifecycle/... -count=1
+    oracle: 退出码 0；八级晋级只允许相邻步（Next/Prev 相邻）；八态闭集、跳级与终态出边被拒
+    oracle_strength: invariant
+    negative_control: 在边表里放开一条跳级边或终态出边 → 本条红
+    evidence: [exit_code, junit]
+    forbidden_changes: [../tellurion-contracts/promotion/, ../tellurion-contracts/lifecycle/lifecycle.go]
     ci: gate
     owner_gate: {required: false, scope: none}
 
@@ -178,6 +225,36 @@ cases:
     ci: diagnostic
     owner_gate: {required: true, scope: "这列是否真由生产 run 写入（形状≠写入路径）"}
 
+  - id: TP-G3-03
+    goal: 组合构建确定性（同输入 TargetPortfolio 逐字节一致，不受 map 迭代序影响）
+    layer: unit
+    env: hermetic
+    preconditions: [none]
+    steps:
+      - go test ./pkg/portfolio/... -count=1
+    oracle: 退出码 0；同输入重复 200 次（含输入顺序反转）Target 逐字节一致且 golden hash 匹配
+    oracle_strength: exact
+    negative_control: 引入 map 迭代序参与排序 / tie-break → 本条红
+    evidence: [exit_code, junit]
+    forbidden_changes: [pkg/portfolio/policy/, pkg/portfolio/rebalance/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
+  - id: TP-G3-04
+    goal: 三跳身份与失败原因（TargetPortfolio→RebalanceDecision→OrderIntent 每步带身份与 failure_reason）
+    layer: e2e-inprocess
+    env: hermetic
+    preconditions: [none]
+    steps:
+      - go test ./e2e/v3m1/ -run 'TestV3M1ChainReplayable|TestV3M1ChainMissingDefinitionFailsClosed|TestV3M1ChainTurnoverExceededNoPartial' -count=1 -v
+    oracle: 退出码 0；主链产出 decision_id / content_hash / OrderIntent；缺 definition 或换手超限时 failure_reason 点名且零 OrderIntent
+    oracle_strength: invariant
+    negative_control: 把失败吞成空单或丢掉 failure_reason → 本条红
+    evidence: [junit, 链结构输出]
+    forbidden_changes: [pkg/portfolio/rebalance/, e2e/v3m1/chain_test.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
   - id: TP-G3-05
     goal: 生产导入者判定不把 _test.go 计入（V3A-10 探针）
     layer: unit
@@ -193,7 +270,87 @@ cases:
     ci: diagnostic
     owner_gate: {required: true, scope: "生产导入点是否被装配层真正注入"}
 
+  - id: TP-G3-06
+    goal: Batch/Event 同版本只到装配层的事实被钉住（事件内核已注册但不具权威，K3 切换前不得冒充）
+    layer: e2e-inprocess
+    env: hermetic
+    preconditions: [none]
+    steps:
+      # 2026-12-18 订正：设计表的 TestV3M1EventKernelAbsentIsDeclared 按当前代码
+      # 已更名为 TestV3M1EventKernelRegisteredButNotAuthoritative。
+      - go test ./e2e/v3m1/ -run 'TestV3M1EventKernelRegisteredButNotAuthoritative|TestV3M1SameVersionAcrossEntries|TestV3M1BatchEventHandshake' -count=1 -v
+    oracle: 退出码 0；事件内核注册状态与权威性按当前事实断言，批次 / 事件握手同版本
+    oracle_strength: invariant
+    negative_control: 把「已注册但非权威」改成「已是权威」或改注册集合 → 本条红
+    evidence: [junit]
+    forbidden_changes: [e2e/v3m1/chain_test.go, pkg/backtest/authority_phase.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
   # ---------------- G4 晋级与证据 ----------------
+  - id: TP-G4-01
+    goal: 缺证据不得晋级且逐项点名（缺任一 V1 要素 / OOS 结论都以 missing_evidence 拒绝）
+    layer: unit
+    env: hermetic
+    preconditions: [none]
+    steps:
+      - go test ./internal/champion/ -run TestV1Gate -count=1 -v
+    oracle: 退出码 0；缺证据时 Allowed=false、Rejections 含 missing_evidence、Missing 逐项点名具体要素
+    oracle_strength: invariant
+    negative_control: 把缺失证据合并成笼统「证据不足」或默认放行 → 本条红
+    evidence: [junit, 拒绝清单]
+    forbidden_changes: [internal/champion/stage_gate.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
+  - id: TP-G4-02
+    goal: EvidenceBundle 不是第二本账（只读聚合、不物化、不写 run_evidence）
+    layer: unit
+    env: hermetic
+    cross_repo: tellurion-orchestration
+    preconditions: [../tellurion-orchestration 存在]
+    steps:
+      - cd ../tellurion-orchestration && go test ./internal/evidencebundle/... ./internal/httpapi/ -run 'TestBundle|TestEvidenceBundle' -count=1 -v
+    oracle: 退出码 0；bundle 只聚合既有 read 端口，不落表、不写 run_evidence；三态不互借
+    oracle_strength: invariant
+    negative_control: 让 bundle 落表写 run_evidence 或把 unavailable 折成 absent → 本条红
+    evidence: [junit]
+    forbidden_changes: [../tellurion-orchestration/internal/evidencebundle/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
+  - id: TP-G4-03
+    goal: Agent 不得自批（`agent:` 身份作批准人一律拒，HTTP 400 agent_cannot_approve）
+    layer: unit
+    env: hermetic
+    cross_repo: tellurion-orchestration
+    preconditions: [../tellurion-orchestration 存在]
+    steps:
+      - cd ../tellurion-orchestration && go test ./internal/promotion/ ./internal/httpapi/ -run 'TestAgentCannotApprove|TestPromotionReviewEndpoint' -count=1 -v
+    oracle: 退出码 0；agent 身份 approved 被拒（服务层报错、HTTP 400 agent_cannot_approve）
+    oracle_strength: exact
+    negative_control: 去掉 actor 的 `agent:` 前缀校验 → 本条红
+    evidence: [junit, 响应 code]
+    forbidden_changes: [../tellurion-orchestration/internal/promotion/, ../tellurion-orchestration/internal/httpapi/api.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
+  - id: TP-G4-04
+    goal: ForwardPaper 缺相符 spec 时 fail-closed（ErrForwardPaperSpecMissing / 409 forward_paper_spec_missing）
+    layer: unit
+    env: hermetic
+    cross_repo: tellurion-orchestration
+    preconditions: [../tellurion-orchestration 存在]
+    steps:
+      - cd ../tellurion-orchestration && go test ./internal/promotion/ -run 'TestForwardPaperFailsClosed|TestForwardPaperFailsClosedWhenUnwired|TestForwardPaperAdmitsActiveSpec' -count=1 -v
+    oracle: 退出码 0；无相符 spec 或 FP 控制面未接线均返回 ErrForwardPaperSpecMissing；存在 active spec 才放行
+    oracle_strength: invariant
+    negative_control: 缺 spec 仍放行占位 → 本条红
+    evidence: [junit]
+    forbidden_changes: [../tellurion-orchestration/internal/promotion/service.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
   - id: TP-G4-05
     goal: 负结论可作为合法结果被表达（V3A-14 探针，仅表达层）
     layer: contract
@@ -257,6 +414,38 @@ cases:
     negative_control: 缺值填 0 → 本条红
     evidence: [junit]
     forbidden_changes: [e2e/v3m3/revalidation_e2e_test.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
+  - id: TP-G5-04
+    goal: 漂移证据坐标可复核（报告携带可解析的 drift ref / hash，缺测不伪造坐标）
+    layer: unit
+    env: hermetic
+    preconditions: [none]
+    steps:
+      - go test ./pkg/backtest/ -run TestBuildRunMonitorReport_DriftEvidenceCoordinates -count=1 -v
+    oracle: 退出码 0；detected 时 Drift.Ref 以 `core://runs/<run_id>/monitor/drift@` 开头且 Hash 64 位 hex、跨时点稳定；detector=nil 时 Ref/Hash 为空
+    oracle_strength: invariant
+    negative_control: 删掉坐标仍出报告或为未测伪造坐标 → 本条红
+    evidence: [junit]
+    forbidden_changes: [pkg/backtest/monitor_report.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+
+  - id: TP-G5-05
+    goal: 退役八态迁移留痕（每次迁移含 reason / evidence / approver / rollback，append-only 不可改删）
+    layer: unit
+    env: hermetic
+    cross_repo: tellurion-strategy
+    preconditions: [../tellurion-contracts 与 ../tellurion-strategy 存在]
+    steps:
+      - cd ../tellurion-contracts && go test ./lifecycle/ -run 'TestTransitionValidateRejects|TestTransitionGolden|TestTransitionHashIsSensitiveToEveryField' -count=1
+      - cd ../tellurion-strategy && go test ./internal/lifecycle/ -run 'TestAppendDerivesCurrentFromLatest|TestAppendRejectsHistoricalViolations|TestAppendRejectsAgentApprover|TestSnapshotEchoesFreezes' -count=1 -v
+    oracle: 退出码 0；迁移缺 reason/actor/approver/evidence_refs/rollback 校验被拒；历史迁移全量可读、重复 ID 拒、当前态由最新行派生
+    oracle_strength: invariant
+    negative_control: 去掉必填字段校验或允许覆盖/删除历史迁移 → 本条红
+    evidence: [junit]
+    forbidden_changes: [../tellurion-contracts/lifecycle/transition.go, ../tellurion-strategy/internal/lifecycle/lifecycle.go]
     ci: gate
     owner_gate: {required: false, scope: none}
 
@@ -745,23 +934,23 @@ phases:
     gate: stop_on_fail
   - id: G1
     env: hermetic
-    cases: [TP-G1-02, TP-G1-04]
-    budget: {max_cases: 2, max_minutes: 20}
+    cases: [TP-G1-01, TP-G1-02, TP-G1-03, TP-G1-04, TP-G1-05]
+    budget: {max_cases: 5, max_minutes: 25}
     gate: record_and_continue
   - id: G3
     env: hermetic
-    cases: [TP-G3-01, TP-G3-02, TP-G3-05]
-    budget: {max_cases: 3, max_minutes: 25}
+    cases: [TP-G3-01, TP-G3-02, TP-G3-03, TP-G3-04, TP-G3-05, TP-G3-06]
+    budget: {max_cases: 6, max_minutes: 35}
     gate: record_and_continue
   - id: G4
     env: hermetic
-    cases: [TP-G4-05]
-    budget: {max_cases: 1, max_minutes: 10}
+    cases: [TP-G4-01, TP-G4-02, TP-G4-03, TP-G4-04, TP-G4-05]
+    budget: {max_cases: 5, max_minutes: 25}
     gate: record_and_continue
   - id: G5
     env: hermetic
-    cases: [TP-G5-01, TP-G5-02, TP-G5-03]
-    budget: {max_cases: 3, max_minutes: 25}
+    cases: [TP-G5-01, TP-G5-02, TP-G5-03, TP-G5-04, TP-G5-05]
+    budget: {max_cases: 5, max_minutes: 30}
     gate: record_and_continue
   - id: G2
     env: hermetic + isolated-stack

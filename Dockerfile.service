@@ -29,11 +29,15 @@ COPY . .
 # 发行构建（make build-analysis / CI 镜像腿）传 `--build-arg BUILD_COMMIT=$(git rev-parse HEAD)`。
 ARG BUILD_COMMIT=
 
-RUN LDFLAGS=""; \
+RUN LDFLAGS=""; COMMIT_FLAG=""; \
     if [ -n "${BUILD_COMMIT}" ] && [ "${BUILD_COMMIT}" != "none" ]; then \
       LDFLAGS="-X tellurion/pkg/backtest.versionOverride=${BUILD_COMMIT}"; \
+      # CORE-STACK-SMOKE-BASELINE：/healthz 的 commit 字段读 main.Commit。
+      # 只注入 versionOverride 时 /healthz 恒为 "unknown"，devkit 的 e2e-runner
+      # 拿它与基线对拍会永远不成立（镜像里自报不了自己是谁）。
+      COMMIT_FLAG="-X main.Commit=${BUILD_COMMIT}"; \
     fi; \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags "$LDFLAGS" -o /app/analysis-service ./cmd/analysis && \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags "$LDFLAGS $COMMIT_FLAG" -o /app/analysis-service ./cmd/analysis && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags "$LDFLAGS" -o /app/worker ./cmd/worker && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags "$LDFLAGS" -o /app/dualrun ./cmd/dualrun && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags "$LDFLAGS" -o /app/paperday ./cmd/paperday
