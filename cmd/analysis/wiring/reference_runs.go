@@ -17,10 +17,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
 	cengine "github.com/ruoxizhnya/tellurion-contracts/engine"
+	apperrors "github.com/ruoxizhnya/tellurion-kit/errors"
 
 	"tellurion/pkg/backtest"
 	"tellurion/pkg/event"
@@ -178,6 +180,12 @@ func referenceIdentityKey(id *backtest.RunIdentity) string {
 //
 // 写失败即 run 失败：reference 产物没有坐标就等于没算过（对拍读不到），
 // 不能返回一份「看起来完成」但没有账的响应。
+//
+// E-V31-3 真栈复验（2026-12-18）：派生坐标只含 definition / signals，环境身份
+// （名单公告时间 / 规则 hash / 数据版本 / 引擎版本）变化不会改坐标，却会改
+// metrics。账本侧把 metrics 纳入冲突条件（`storage.SaveReferenceRun`），这里
+// 把冲突翻译成 409/CONFLICT —— 不允许「同坐标、新 metrics」的响应悄悄成功，
+// 而库里保留旧 metrics。
 func (r *eventMetricsRunner) recordReferenceRun(ctx context.Context, req cengine.BacktestRequest, resp *cengine.BacktestResponse, identity *backtest.RunIdentity) error {
 	if r.recorder == nil {
 		return fmt.Errorf("event_kernel: reference run 记账未装配（recorder=nil）—— reference 产物必须有坐标")
@@ -222,6 +230,14 @@ func (r *eventMetricsRunner) recordReferenceRun(ctx context.Context, req cengine
 		MetricsJSON:    metricsJSON,
 	}
 	if err := r.recorder.SaveReferenceRun(ctx, rec); err != nil {
+		if errors.Is(err, storage.ErrReferenceRunConflict) {
+			// 409 而不是 500：这不是服务器故障，而是「同一个内容寻址坐标被
+			// 要求承载第二份执行身份 / 第二组 metrics」。调用方需要改定义身份
+			// （或显式给新 run_id）才能重跑，不能把新结论冒充旧坐标。
+			return apperrors.Wrap(err, apperrors.ErrCodeConflict,
+				fmt.Sprintf("reference run %s already recorded with a different execution identity or metrics", resp.ID),
+				"SaveReferenceRun")
+		}
 		return fmt.Errorf("event_kernel: reference run %s 记账失败: %w", resp.ID, err)
 	}
 	return nil
