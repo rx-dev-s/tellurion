@@ -2891,3 +2891,377 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 > day+1 决策后买单 201（回 0.12）；更早交易日 apply 失败 500 `applied=false` `persisted=true` 且旧限额保留；
 > 8 并发只落 1 行；`conservative_default=degrade` 实例验 0.12×0.5=0.06、7% 买单 422、重放仍 0.06。
 > ⇒ 状态 🔶 → ✅。**归档落地：PR #57 / merge `ba62ecd`**。重开条件：无（若未来改 DDL 只增语义或降级乘数口径，按新单重新取证）。
+
+---
+
+## 2026-12-17 台账归档搬入（CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE 收口）
+
+> 来源：2026-12-17 用户提供的 B-1 真栈复验报告。本批只改 `docs/TASKS.md` 与归档文件，零业务代码 / 零测试改动。
+> 原文自 `docs/TASKS.md` 搬入，标题状态由 🔶 改 ✅，正文逐字保留（含收口前「保持 🔶」的历史表述）；
+> 标题下补收口摘要，文末追加「B-1 真栈复验收口（2026-12-17）」与遗留观察。
+
+| ID | 标题 | 收口日期 | 依据 | 原文 |
+|---|---|---|---|---|
+| `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` | 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5） | 2026-12-17 | B-1 真栈复验报告：四条判据全过 | [原文](#task-CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE) |
+
+<a id="task-CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE"></a>
+
+### CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE · 治理黑名单与隔夜缺数据降级的 core 执行面（I-V31.P4/P5、I-V32.P5）[P0] ✅ 2026-12-17（E-V31-2 / E-V32-3 / E-V31-3 三条腿均已真栈通过）
+
+> **收口（2026-12-17，B-1 真栈复验报告）**：三条腿 `E-V31-2`（✅ 2026-12-16 QA 真栈）、`E-V32-3`（✅ 2026-12-16 QA 真栈）、
+> `E-V31-3`（✅ 2026-12-17 B-1 真栈复验）均已通过，父条 🔶 → ✅。B-1 证据坐标与遗留观察见文末「B-1 真栈复验收口」；
+> 下方为收口前原文（含当时「保持 🔶 / 真栈复验待执行」的历史表述，已被本收口取代）。
+
+> 来源：`tellurion-risk:docs/TASKS.md` §3.1（2026-12-01 挂起表）的重开条件「core 立单实现
+> `I-V31.P4` / `I-V31.P5` / `I-V32.P5`」；设计矩阵 `v2-0-implementation-design.md` §3 第 681 / 682 / 697 行
+> （`E-V31-2` / `E-V31-3` / `E-V32-3`）。
+> 依赖（risk 侧已交付，**不重复施工**）：`internal/rule/blacklist.go`（`BlacklistEntry` + `ActiveAt`
+> `[effective_from, expires_at)`、`VerifyBlacklistListHash`）、`internal/rule/overnight.go`
+> （`ConservativeCapMultiplier` / `DegradeReason` / `ValidateForActivation`）；内容寻址编码唯一实现在
+> `tellurion-contracts v0.34.0` 的 `risk/blacklist.go`（`BlacklistList.Hash()`）。本单只改 core，**不碰 contracts**。
+
+- **① 目标**：三条已承诺的门禁在 core 的**订单/回测路径上真的生效**，且判不了的部分如实标 `not_evaluated`
+  ——命中黑名单的买单被拒（`E-V31-2`）、回测按公告时间生效且事后名单回灌即失败（`E-V31-3`）、
+  盘前缺数据按 `conservative_default` 保守降仓而不是放行（`E-V32-3`）。
+- **② 上下文（2026-12-15 实测；2026-12-16 接线后核订）**：三条的**裁决面与单测已在 main**（施工记录 `V2-W2-GOVERNANCE-OVERNIGHT-CORE`，
+  证据 `reports/v2/{E-V31-2,E-V31-3,E-V32-3}/mutation.log`，登记 `reports/v2/COVERAGE.d/w2-governance-overnight-core.md`）：
+  `pkg/risk/blacklist.go` + `checkorder.go` 的 ② 黑名单闸门、`pkg/risk/overnight.go` 的
+  `ApplyOvernightDegrade`、`pkg/backtest/blacklist_pit.go` 的 PIT 视图。**2026-12-16 已把接入点/装配补齐**：
+  risk 侧提供 `POST /api/risk/blacklist/resolve`（service-only），core 的 `pkg/risk/blacklist_http.go`
+  以 `HTTPBlacklistReader` 作为其唯一客户端；`cmd/analysis/wiring/blacklist_reader.go` 的
+  `ResolveGovernanceSourceFromConfig` 把 `risk_service.resolve_*` 解析成同一来源。订单闸门由
+  `cmd/analysis/kernel_wiring.go` 的 `NewStandardRiskEngine` 经 `govSource.RiskGateOptions()`
+  （即 `WithBlacklistReader`）注入真实 reader；回测 PIT 在**三个**生产引擎构造点接
+  `(*backtest.Engine).AttachBlacklistPIT`（analysis 主引擎 `cmd/analysis/wiring/modules_analysis.go` /
+  walk-forward 窗口工厂 `cmd/analysis/main.go` / worker `cmd/worker/main.go`）；`ApplyOvernightDegrade`
+  的唯一生产调用点是盘前入口 `cmd/analysis/handlers_governance_overnight.go`（`POST /api/risk/overnight_degrade`）。
+  来源不可用（未启用 / 缺 URL / 构造失败）⇒ 不注入 reader，快照带 `governance_blacklist` 时构造期 fail-closed
+  （不是静默放行）。core 仍按 schema 归属不读 `risk.*` 表。
+- **③ 要求（本单落地）**：
+  ① `E-V31-3`：`Engine.SetBlacklistPIT` / `BlacklistPIT()`（与 `riskManager` 同一把 `e.mu`，run 期间写装配字段
+  会把 `-race` 变成真竞争）+ run 起点知识边界（首个回放日早于名单 `as_of` ⇒ run 失败）+ 开仓闸门
+  （`processSignalsAndExecuteTrades` 与 `processSignalsFallback` **两条**路径；卖出/减仓不受限）；
+  ② `E-V31-2`：生产调用点的集成判据 —— `ExecEngine.Submit` 上被拒的买单**不得**送达 broker，卖出放行；
+  ③ 未接线（`nil` 视图 / 无 reader）时行为与接线前逐位一致，**不填默认名单、不把不可判当放行**。
+- **④ 约束与非目标**：不新增名单内容通道（不读 `risk.blacklist_entries`，不加 core→risk 的 DB 边）；
+  不改 `CheckOrder` 的职责边界与六门闸门链；不做盘前作业（`I-V32.P3` 在 orchestration）；
+  不给 `RiskManager` 加运行期改配置入口（那会把「降级」变成新的热更新特性，须另立单）；
+  **不得用 0 / 上次值 / 初始资金顶替权益**；测试不得 SKIP 冒充通过。
+- **⑤ 验收（本机实测，2026-12-15）**：
+  - 判据命令：`go test ./pkg/risk -run 'TestBlacklistGate|TestOvernightDegrade' -v`（裁决面，存量）、
+    `go test ./pkg/backtest -run 'TestBlacklistPIT|TestBlacklistPITEngineGate|TestBlacklistAdmitOpen_FailClosedAndSellNotGated' -v`、
+    `go test ./pkg/trading -run TestExecSubmitRejectsBlacklistedBuy -v`；全部 exit 0。
+  - 破坏验证（独立 worktree `git worktree add --detach`）：摘掉开仓闸门两处调用 ⇒ `TestBlacklistPITEngineGate`
+    处理组红（对照组仍绿）；摘掉 run 起点守卫 ⇒ 事后名单腿红；把 `CheckOrder` 的黑名单分支短路 ⇒
+    `TestExecSubmitRejectsBlacklistedBuy` 红。三刀逐字节还原后复绿，留痕见 `reports/v2/E-V31-2/mutation.log`
+    与 `reports/v2/E-V31-3/mutation.log` 的「接线腿」小节。
+- **⑥ 边界**：`pkg/backtest/{engine.go,engine_daily.go,blacklist_pit.go}` 及其用例、
+  `pkg/trading/exec_submit_blacklist_test.go`、本文件与两份 mutation.log；risk 侧名单/参数与 contracts 形状**不在**本单。
+- **未做项与判定（如实）**：
+  1. **`E-V31-2` 装配面 —— 已接线（2026-12-16）**：~~`not_evaluated`~~。risk 仓已交付
+     `POST /api/risk/blacklist/resolve`（service-only，2026-12-16，risk PR #5），core 新增
+     `risk.HTTPBlacklistReader`（`pkg/risk/blacklist_http.go`）与
+     `wiring.ResolveGovernanceSourceFromConfig`，订单闸门由 `govSource.RiskGateOptions()` 注入真实
+     reader。来源不可用（未启用 / 缺 URL / 构造失败）时行为不变：快照带 `governance_blacklist`
+     而未注入 reader ⇒ `NewStandardRiskEngine` 构造失败（fail-closed，不是静默放行）。
+  2. **`E-V31-3` 装配面 —— 已接线（同上）**：~~`not_evaluated`~~。三个生产引擎构造点
+     （analysis 主引擎 / walk-forward 窗口 / worker）都从 `AnalysisWiring.GovernanceSource` /
+     `StrategyRuntimeDeps.GovernanceSource` / `wiring.ResolveGovernanceSourceFromConfig` 取
+     **同一个**来源；HTTP 读取器 + PIT 装配由 `TestAttachBlacklistPIT` 的 httptest 腿自证，
+     决策时点早于 `as_of` 仍判不了即拒（不回灌事后名单）。
+  3. ~~**`E-V32-3` 判据面 —— 已移交 orchestration `I-V32.P3`（2026-12-16）**~~ **已被下方
+     「E-V32-3 收口（2026-12-16）」取代**：core 已提供 service-only 盘前降级应用入口
+     `POST /api/risk/overnight_degrade`，`E-V32-3` 在 core 侧已 ✅（不再只是移交）。
+  4. 逾期/移除/公告未到的条目只放行开仓、不主动平仓：这是 `E-V31-2` 的既有口径（卖出不受限），不是缺口。
+- **生产装配落地（2026-12-16，core 侧）**：
+  1. **单一来源接缝**：新增 `pkg/risk/governance.go`（`ResolveGovernanceSource()` +
+     `GovernanceSource.RiskGateOptions()` / `ResolveVerifiedList()` / `Readiness(policy)`）；
+     名单内容寻址与身份校验抽成 `risk.ResolveVerifiedBlacklist`，订单闸门与回测 PIT 共用一份
+     （`blacklistReason` 原先内联的四段校验改为调用它，拒绝文案逐字保留）。
+  2. **订单闸门装配**：`cmd/analysis/kernel_wiring.go` 的 `NewStandardRiskEngine` 改为
+     `append([]risk.Option{WithRiskManager(...)}, govSource.RiskGateOptions()...)`。来源不可用 ⇒
+     不注入 ⇒ 快照带该族时构造期失败（服务拒绝启动）。启动日志逐列写三态：
+     `governance_blacklist_order_gate` / `governance_blacklist_backtest_gate` / `overnight_degrade`，
+     取值只有 `wired` / `not_enabled` / `not_configured` / `hook_unwired`（四态必须分开：
+     前三者在行为上都可能表现为「没拒单」）。**2026-12-16 就绪态订正**：隔夜入口已接线，
+     `overnight_degrade` 不再固定报 `no_core_hook`（旧文本「零生产调用点」是假值），
+     改按「入口绑定 / 开关 / 快照族」分四态，见下方「就绪态与事实对齐」小节。
+  3. **回测 PIT 装配**：新增 `(*backtest.Engine).AttachBlacklistPIT(ctx, risk.GovernanceSource, risk.Policy)`，
+     接在**三个**生产引擎构造点：analysis 主引擎（`cmd/analysis/wiring/modules_analysis.go`）、
+     walk-forward 窗口工厂（`cmd/analysis/main.go`）、异步车道（`cmd/worker/main.go`）。
+     未放进 `pkg/bootstrap.BuildBacktestEngine` 的原因：限额真相源是 `wiring.LoadRiskPolicy`，
+     名单与限额必须来自同一份快照，在 builder 里再取一次就是第二条真相（worker 在 policy 之后接）。
+  4. **隔夜降级**：不新增日初作业；新增结构护栏
+     `internal/repoguard/governance_overnight_unwired_test.go`，当时钉住「`ApplyOvernightDegrade(`
+     在 core 生产代码里零调用点」+「定义仍在」（防守卫因文件被删空而空转）。
+     **该口径已被下方「E-V32-3 收口」翻转**：盘前入口 `POST /api/risk/overnight_degrade` 成为唯一生产调用点，
+     护栏改为「恰好一个调用点 + 必须是盘前入口文件」的接线断言。
+  5. **风险仓只读核查（2026-12-16，未改 risk / contracts / workflows）**：`internal/httpapi/blacklist.go`
+     只有复核四端点；`rule.BlacklistStore.ListBlacklistEntries(ctx, listID)` 是**进程内** PG 端口
+     （无 HTTP 面），且 `docs/api-schema.md` 的鉴权表明写 `blacklist/*` 不对 `service` 角色开放；
+     risk 台账自身把「按 `list_version_hash` 的内容寻址存储」列为待立单。⇒ **不发明第二份名单来源**。
+  6. **判据（本机 2026-12-16 实跑，`SKIP_DB_TESTS=1`）**：`go test ./pkg/risk -run TestGovernanceSource -v`、
+     `go test ./pkg/backtest -run TestAttachBlacklistPIT -v`、
+     `go test ./internal/repoguard -run TestOvernightDegradeHasNoProductionCaller -v` 全绿（该用例名
+     已在「E-V32-3 收口」后改为 `TestOvernightDegradeIsWiredThroughPremarketEntry`）；
+     破坏验证四刀（gate opts 恒 nil / 去掉 `Available()` 判断 / 吞掉解析错误 / 造假挂点）
+     各自变红、逐字节还原复绿（独立 worktree `/tmp/wt-mut`），留痕见三份 `mutation.log` 的
+     「装配接缝腿」「挂点缺席腿」小节。
+  7. **2026-12-15 时的结论（已被下一小节取代）**：~~`E-V31-2` / `E-V31-3` 缺的是**名单内容来源**~~、
+     ~~`E-V32-3` 缺的是**盘前作业挂点**~~。2026-12-16 risk 端点交付后前两条已接线；`E-V32-3` 已由
+     下方「E-V32-3 收口」补上 core service-only 入口（移交段均作废，不再作为当前状态）。
+- **名单内容来源补完（2026-12-16，第二批）**：
+  1. **risk 侧（另一仓，同批 PR #5 / merge `536cc1e`）**：新增 `POST /api/risk/blacklist/resolve`
+     （`Roles=["service"]`，不并列人角色），按 `{list_id, list_version_hash}` 返回条目 + `resolved_at`；
+     hash 与内容不符（含跨名单 hash）→ `404 blacklist_list_not_found`；空名单是合法内容（200 + `[]`）。
+  2. **core 读取面**：`pkg/risk/blacklist_http.go` 的 `HTTPBlacklistReader`（POST + Bearer service token +
+     超时；非 200 / 超时 / 解析失败 / `list_id` 不符 / `list_version_hash` 不符 / 重新派生 hash 不符
+     一律 fail-closed，**绝不返回空名单**）。
+  3. **`BlacklistReader` 接口签名**改为 `ResolveBlacklist(ctx, listID, listVersionHash)`：`Hash()` 不含
+     `list_id`（同内容不同名单同 hash），只凭 hash 判不了「哪份名单」，也对端无法拒掉「跨名单 hash」。
+  4. **唯一装配入口**：`wiring.ResolveGovernanceSourceFromConfig(v)` 复用 `risk_service.resolve_*`
+     （`resolve_token` 必须是 role=service），解析一次后同时供订单闸门（`AnalysisWiring.GovernanceSource`
+     → `RiskGateOptions()`）与三个回测 PIT 装配点使用；`ResolveGovernanceSource(reader, origin)` 只做
+     形状包装，不读配置。
+  5. **判据（本机 2026-12-16 实跑，`SKIP_DB_TESTS=1`）**：
+     `go test ./pkg/risk -run 'TestHTTPBlacklistReader|TestGovernanceSource' -v`（成功 / 空名单 / 404 /
+     403 / 503 / 超时 / 畸形 JSON / `list_id` 不符 / hash 不符 / 内容与 hash 不符，以及 HTTP reader →
+     闸门：名单内买单拒、卖出放行）、
+     `go test ./pkg/backtest -run TestAttachBlacklistPIT -v`（含 httptest 读取器装配成功 + 首日早于
+     `as_of` 判不了即拒）、`go test ./cmd/analysis/wiring -run TestResolveGovernanceSourceFromConfig -v`；
+     全部 exit 0。破坏验证（独立 worktree）：关掉 `list_id`/hash 比对 ⇒ 两个失败腿红；让
+     `ResolveGovernanceSource` 对 nil reader 伪造来源 ⇒ 不可用腿红；逐字节还原复绿。
+  6. ~~**仍未落地（已移交）**：`E-V32-3`（盘前作业挂点）~~ **已被下方「E-V32-3 收口」取代**：
+     core 已提供 service-only 入口；orchestration 侧条目 `ORCH-V32-P3-PREMARKET-JOB` 负责盘前作业接线，
+     真实数据可用性探针已落 `preopen_probe.go`（orchestration PR #14 / merge `0ec6329`）。
+  7. **合并记录（2026-12-16）**：core 侧 **PR #30 / merge `128319d`**（前置 risk PR #5 / merge `536cc1e`）。
+     据此 `E-V31-2` / `E-V31-3` 从 `not_evaluated` 转为**可判**：HTTP 读取器已落地、三个引擎构造点
+     与订单闸门共用同一来源、判据与破坏验证见上两小节。`E-V32-3` 当时记「已移交 orchestration」——该状态
+     已被下方「E-V32-3 收口」取代（core 提供 service-only 入口并真栈验收）。**本单状态保持 🔶，不标 ✅**
+     （剩执行期限额落点 / 跨重启幂等 / 编排侧「缺数据 ⇒ `degraded`」证据行）。
+- **重开条件**：① ~~risk 提供名单内容按 `list_version_hash` 的读取面~~ **已满足（2026-12-16，risk PR #5）**，
+   core 侧已在 `wiring.ResolveGovernanceSourceFromConfig` 填 `Reader` + `Origin`，`E-V31-2` / `E-V31-3`
+   在装配面已可判（部署是否真的提供名单由 `risk_service.resolve_enabled` + service token 决定；
+   `not_configured` 是 `Readiness()` 的纯判定态，由 `TestGovernanceSource_UnavailableKeepsFailClosed` 覆，
+   真实 config 下 policy 与来源同由 `risk_service.resolve_*` 驱动，可启进程日志里只会出现 wired /
+   not_enabled（黑名单）与 wired / not_enabled / not_configured（隔夜，取决于入口开关与快照族））；
+  ② orchestration 落地盘前作业并需要 core 执行降仓 ⇒ 接 `E-V32-3`（届时先改
+  `governance_overnight_unwired_test.go` 的白名单并在本条写清「哪个作业、哪个交易日、审计写哪里」）。
+  **状态（2026-12-16）**：该条件已转为编排侧条目 `tellurion-orchestration:docs/TASKS.md` 的
+  `ORCH-V32-P3-PREMARKET-JOB`（设计点 `I-V32.P3`，验收 `E-V32-2`）；其重开条件要求 **core 先提供盘前降级应用入口**
+  （HTTP 端点或 core 侧挂点，并把 `governance_overnight_unwired_test.go` 的「零生产调用点」白名单改为接线状态）。
+  **该条件已满足 → `E-V32-3` 收口（见下节）。**
+
+- **E-V32-3 收口（2026-12-16）——core 提供 service-only 盘前降级应用入口**：
+  - **端点**：`POST /api/risk/overnight_degrade`（`cmd/analysis/handlers_governance_overnight.go`），
+    由 `registerRoutes` 装配（`deps.RiskPolicy` = 本次进程采用的限额，来自 `ak.Wiring.RiskPolicy`）。
+    路径沿用 core `/api/risk/<snake_case>` 习惯（同 `calculate_position` / `check_stoploss`）。
+  - **入参**：`job_kind`（今天只接受 `preopen`）、`trading_day`（YYYY-MM-DD）、`triggered_by`（审计要能追，
+    `missing_inputs` 非空时必填）、`missing_inputs`（缺了什么，空 = 数据齐备）。
+  - **出参**：当日保守上限决策（`applied` / `posture` / `cap_multiplier` / `threshold_set_version` /
+    `pre_max_position_weight` / `post_max_position_weight` / `recorded_at` / `replayed`）+ 完整审计事实。
+  - **鉴权**：Service 档（`analysisRoutePolicy.Service`）+ 能力 `run:read`（与 `window-lock` 同档，不跑回测、不下单、
+    不改运行期限额）；handler 内再收一次只留 `role=service`（与 risk `blacklist resolve` 的 `Roles=[service]` 同口径），
+    鉴权未启用（open-access）时不强制身份。
+  - **幂等键**：`(job_kind=preopen, trading_day)`，同一交易日**首次成功即锁定**，重复调用 `replayed=true` 返回既有决策、
+    不重算、不覆盖（失败保留旧态：判不了时不覆盖已记录决策，见下）。
+  - **失败语义**：默认关闭（`governance.overnight_degrade.enabled=false`）⇒ `503 overnight_degrade_disabled`；
+    快照无 `overnight_budget` 族 ⇒ `409 overnight_not_configured`；请求非法 / 缺 `triggered_by` / 交易日不合法 ⇒ `400`；
+    降级判不了 ⇒ `422 overnight_degrade_not_judgeable`。**判不了必须如实失败，不静默成功。**
+  - **审计落点**：**orchestration 的 `run.run_evidence`（`kind=premarket_job`）**，core 只写结构化日志（运维可见）+ 幂等去重缓存。
+    理由：盘前作业是 orchestration 的 job，`run` schema 归它所有，core 不拥有 `run_evidence`；在 core 再落一本账会让同一事实
+    两个写者、两份口径。core 侧缓存**不是审计账本**。
+  - **边界（不在这里改 RiskManager）**：把降级乘数写进运行中的 `RiskManager` 配置属「运行期改配置」——按本单裁决须**另立单**。
+    本端点因此只产出并锁定**当日权威决策**（`halt` 乘数为 0 = 不给新增隔夜敞口），把「决策落到执行期限额」如实保留为 🔶。
+  - **白名单改为接线断言**：`internal/repoguard/governance_overnight_unwired_test.go` 由「零生产调用点」翻转为
+    **恰好一个生产调用点 + 必须是盘前入口文件 + 必须登记 `preopen` / `trading_day` / `run_evidence` 三件事 +
+    不得出现在启动装配（`main.go` / `kernel_wiring.go` / `setup.go`）**——判据不放松，反而更具体。
+  - **测试**：`cmd/analysis/handlers_governance_overnight_test.go` 覆盖鉴权（默认关闭 503 / service-only 403 / open-access 放行）、
+    幂等重放、失败保留旧态、审计事实（halt 归零）、判不了如实失败、参数校验；`internal/repoguard` 接线守卫。
+  - **状态**：`E-V32-3` ✅（core 入口 + 白名单改接线 + **QA 真栈验收报告 2026-12-16 leg2**：启用前 409 / 503、启用后 200 `applied=true` `posture=halt`、risk 快照 `global-overnight-budget-v1` revision 1 active）。编排侧「缺数据 ⇒ `degraded`」审计行属 `E-V32-2`，不在本条冒充已验。**父条仍 🔶** 的唯一未收口项是幂等缓存仍在进程内存（见下方 ②）。
+  - **🔶 未验证（如实登记，不当通过）**：① 决策落到执行期限额：`CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` 已 **✅**
+    （CI 三条 `TestIntegration_OvernightDecisions_*` PASS + QA 真栈报告 2026-12-16 leg1/leg2/leg4/leg5 覆盖执行期落点）；
+    ② 幂等去重缓存是**进程内存**（跨重启会重算一次；强幂等需落库，同 core 同步幂等键现状）——**该条已于 2026-12-16 复用 Migration 091 收口**（见下方「② 收口」；父条保持 🔶 的原因只剩 `E-V31-3` 回测 as-of 未跑）；
+    ③ ~~未跑真栈~~ **已跑（2026-12-16，见下节）**；④ ~~编排侧盘前作业真实数据可用性探针未接线~~
+    **探针已接线（2026-12-16）**：orchestration 已落 `preopen_probe.go`（orchestration PR #14 / merge `0ec6329`），
+    并在真栈验过。剩下的不是探针没接线，而是「缺数据 ⇒ `degraded`」的端到端证据行尚未落地（见下节与收口核验）。
+- **② 收口（2026-12-16）——幂等去重复用 Migration 091，不新增第二张表**：
+  - **判断（复用 091）**：`quant.overnight_degrade_decisions`（PK `(job_kind, trading_day)`）已覆盖
+    「重启后同键重放返回同一结果」所需的全部字段——姿态 / 乘数 / 阈值集版本 / 降前降后权重 /
+    `missing_inputs` / `triggered_by` / `recorded_at`；`applied` 由姿态派生、`replayed` 只进响应，
+    失败态不需要额外行（失败不写行，旧行即旧态）。091 之后没有需要第二张表的语义，**因此不新增
+    Migration 092**，`migrations/*.sql` 保持只读历史。
+  - **实现面（零新增表）**：`cmd/analysis/handlers_governance_overnight.go` 的幂等去重只经
+    `overnightDecisionStore`（生产 = `postgresOvernightDecisionStore`）：先 `Get` 读表回放，未命中才计算并
+    `PutIfAbsent` 首写赢；进程内**不留去重缓存**，无 store 时 503 `overnight_degrade_store_unwired`。
+    原 `memoryOvernightDecisionStore` 已移入 `_test.go`，只作测试替身（语义对齐 PK 首写赢）。
+    本批未改 HTTP 路径 / 字段 / 状态码，未动 091 的 DDL 与约束。
+  - **判据（本机 2026-12-16 实跑，`SKIP_DB_TESTS=1`）**：
+    `go test ./cmd/analysis -run 'TestOvernightDegrade_RestartReplay|TestOvernightDegrade_ConcurrentFirstWrite|TestOvernightDegrade_ApplyFailureKeeps|TestOvernightDegrade_CrossDay' -v`
+    （重启后同键回放同一行、并发首写只落一行且落败方回放赢家、apply 失败保留旧态不写半条、跨日两行不串）、
+    `go test ./internal/repoguard -run TestOvernightDecisionDedupIsPersistedNotInMemory -v`
+    （读表回放在计算之前 / 生产接 PG store / 生产源码零命中内存实现 / 091 首写赢与注册仍在）、
+    `go test -tags=integration ./pkg/storage -run TestIntegration_OvernightDecisions`
+    （Docker 可用时跑：首写赢 + 重启读回 + 拒改行）；本机无 Docker ⇒ SKIP，真库腿由 CI 的
+    Integration tag tests 执行。
+  - **破坏验证（独立 worktree `/tmp/wt-ovd`，真做真还原）**：① 关掉端点读表回放分支
+    （`if found` → `if found && false`）⇒ 重启重放 / 失败保留旧态两条用例红（返回 409 丢掉旧决策），
+    逐字节还原复绿；② `pkg/risk.ApplyOvernightLimit` 改成基于当前生效值累乘 ⇒
+    `TestOvernightLimit_ReplayDoesNotCompound` 红（生效上限从 0.05 掉到 0.0125），还原复绿。
+    留痕见 `reports/v2/E-V32-3/mutation.log` 的「② 幂等落表腿」。
+  - **状态**：② ✅（复用 091，无新增迁移；跨重启 / 并发 / 失败保留 / 跨日语义齐全）。父条**仍 🔶**：
+    `E-V31-3` 的回测 as-of 仍未在真栈跑（订单闸门已验不等于 PIT 已通过）。
+- **就绪态与事实对齐（2026-12-16，PR #56）——`overnight_degrade` 不再报 `no_core_hook`**：
+  - **改前（假值）**：`pkg/risk/governance.go` 的 `Readiness` 只要快照带 `overnight_budget` 族就写
+    `no_core_hook`，缺口文本称 `ApplyOvernightDegrade`「在 core 侧零生产调用点」。事实是盘前入口
+    `POST /api/risk/overnight_degrade` 已在调它（E-V32-3 收口 / PR #43 / merge `e21e651`），
+    启动日志因此把已接线的门报成未接线，误导排障。
+  - **改后（四态按事实分开）**：`GovernanceSource` 新增盘前入口装配事实 `OvernightHook`，装配层
+    `cmd/analysis/kernel_wiring.go` 经 `BindOvernightHook(route, enabled)` 传入（`enabled` 与 handler
+    同读 `governance.overnight_degrade.enabled`，不另立配置）：入口未绑定 ⇒ `hook_unwired`
+    （原 `no_core_hook` 更名，只描述本进程装配，不再声称 core 缺实现）；已接线但开关关闭 ⇒
+    `not_enabled`；已接线且启用但快照没有 `overnight_budget` 族 ⇒ `not_configured`（端点 409
+    `overnight_not_configured`）；三者齐备 ⇒ `wired`。**不一律报 `wired`**：开关与快照族的真实缺口
+    继续可见。
+  - **判据**：`pkg/risk.TestGovernanceSource_OvernightReadiness`（未绑定 / 关闭 / 族缺失 / 可用四腿）+
+    `TestGovernanceSource_UnavailableKeepsFailClosed`（黑名单 `not_enabled` 与隔夜 `not_configured`
+    分开）+ `internal/repoguard.TestOvernightDegradeIsWiredThroughPremarketEntry`（生产调用点恰好一个 +
+    启动装配必须绑定 `BindOvernightHook(`）。
+  - **破坏验证（独立 worktree `git worktree add --detach`，真做真还原）**：① 摘掉盘前入口里
+    `ApplyOvernightDegrade` 的调用 ⇒ 接线守卫红（「退回到零生产调用点」），还原复绿；② 摘掉
+    `kernel_wiring.go` 的 `BindOvernightHook` ⇒ 同一守卫的就绪态绑定断言红（「已接线的门报成
+    hook_unwired」），还原复绿。
+  - **未验证（如实）**：未在真栈观察启动日志的三态输出（本机沙箱无隔离 risk 快照与 PG；判据为
+    单元 / 结构测试 + 既有注入点）。`no_core_hook` 的字符串值改为 `hook_unwired`，若外部看板按旧
+    字符串匹配需同步（本仓无该消费方）。
+- **就绪态缺口文本与状态对齐（2026-12-16，本会话）——`blacklist_gap` 不再在 `wired` 下输出假值**：
+  - **改前（假值）**：`GovernanceSource.Readiness` 无条件写 `BlacklistGap: g.gap()`，而 `gap()` 在
+    `Gap` 为空时回退 `GovernanceBlacklistSourceGap` ⇒ 即使 `governance_blacklist_order_gate:"wired"`，
+    启动日志仍写「本部署未配置或不可用的名单内容读取面…」，与状态矛盾（与 overnight 的
+    `no_core_hook` 同类问题；QA 真栈验收报告 2026-12-16 实测）。
+  - **改后（缺口只随非 wired 态出现）**：`wired` ⇒ `BlacklistGap` 为空；`not_enabled`（快照没有
+    `governance_blacklist` 可选族，ADR-046 D1）⇒ 新增 `GovernanceBlacklistNotEnabledGap`；
+    `not_configured`（快照带该族但名单读取面不可用，fail-closed）⇒ `GovernanceBlacklistSourceGap`。
+    不在 `wired` 时输出「去配一个不存在的开关」的误导文案。
+  - **判据**：`pkg/risk.TestGovernanceSource_ReadinessGapMatchesState`（四态：wired / not_enabled /
+    not_configured / hook_unwired，含「wired 且 gap 为空」不变量）+ 既有
+    `TestGovernanceSource_UnavailableKeepsFailClosed` / `TestGovernanceSource_WiredRejectsBlacklistedBuy`。
+  - **破坏验证（独立 worktree `git worktree add --detach`，真做真还原）**：把 `Readiness` 的
+    `BlacklistGap` 强行置回 `g.gap()` ⇒ `TestGovernanceSource_ReadinessGapMatchesState` 的 wired 腿红
+    （实际输出「本部署未配置或不可用…」），删除该行后复绿。
+- **真栈验收（2026-12-16，QA 隔离栈）**：
+  - **环境**：隔离 risk（risk 仓 HEAD `ea58f98` 二进制，独立库 `env_gov_1216`，真 `JWT_SECRET` 鉴权开启）
+    + 隔离 core（commit `8c3bb48`，同一隔离库，真 `JWT_SECRET`）复用 QA 的 broker / data-service；
+    证据在 QA 主机 `~/qa-evidence/2026-12-16/10-core-governance-overnight/`。
+  - **真 risk 写面与真 service JWT**：trader 令牌建 `governance_blacklist` 规则（201）→ admin 令牌 approve（200），
+    再建/激活 `overnight_budget`；service 令牌 `POST /api/risk/blacklist/resolve` 200（返回条目与
+    `list_version_hash` 自洽）；admin 令牌同端点 403、无令牌 401。
+  - **E-V31-2 拒单**：core `POST /api/execution/orders`（trader 令牌）买 `600000.SH` ⇒ `HTTP 422`
+    `code=risk_rejected, gate=blacklist, rule=blacklist`，文案含 list_id 与公告/生效时间；不在名单的
+    `000001.SZ` 买单 `HTTP 201`（`verdict=adjudicated`）。
+  - **E-V31-3 PIT 按公告时间生效**：同一名单放两条 —— `600000.SH` `announce_time=2026-12-14T00:00:00Z`
+    （已公告 ⇒ 拒单）与 `000001.SZ` `announce_time=2026-12-16T12:00:00Z`（决策时点 2026-12-15T22:54Z 早于公告
+    ⇒ 不拦、201）；启动日志实读 `治理黑名单 PIT 已接入回测引擎 (E-V31-3)`（`list_id=gov-qa-1216`、
+    `as_of=2026-12-10T00:00:00Z`）。
+  - **E-V32-3 端点**：`GOVERNANCE_OVERNIGHT_DEGRADE_ENABLED=true` + service 令牌（带 `run:read`）调用
+    `POST /api/risk/overnight_degrade`（`job_kind=preopen, trading_day=2026-12-16, missing_inputs=[...]`）
+    ⇒ `200` `applied=true posture=halt cap_multiplier=0 pre=0.12 post=0`；同日重放 `replayed=true` 且不覆盖；
+    trader 令牌 `403 service_only_endpoint`。注：隔离库的 `overnight_budget` 激活行是**直接 SQL 注入的
+    fixture**（生产审批被校准白名单拒绝：`threshold_set_version=qa-v1` 不在白名单，属设计内 fail-closed）。
+  - **四态分开**：启动日志实读 `wired`（隔离 risk 带黑名单族，`governance_blacklist_order_gate` /
+    `governance_blacklist_backtest_gate` = `wired`）、`no_core_hook`（快照带 `overnight_budget` 族，
+    `overnight_degrade=no_core_hook`）、`not_enabled`（指向 QA 共享 risk 快照 `84a95d7d…`，三列皆
+    `not_enabled`）；`not_configured` 由 `go test ./pkg/risk -run TestGovernanceSource -v` 覆（快照带该族但
+    来源不可用 ⇒ 构造期拒绝开跑）；真实 config 下 policy 与来源同由 `risk_service.resolve_*` 驱动，该态
+    不会出现在可启动的进程日志里（不可达即更强 fail-closed）。
+    **注（2026-12-16 订正）**：该次实读发生在就绪态订正前，`overnight_degrade=no_core_hook` 是假值
+    （入口已接线）；订正后的取值见下方「就绪态与事实对齐」，`no_core_hook` 已更名 `hook_unwired`。
+- **QA 真栈验收报告回填（2026-12-16，leg1/leg2/leg4/leg5）**：
+  - **`E-V31-2` ✅（leg4）**：名单 `gov-qa-applylimits-1216` 下 `600000.SH` 买单 422 `code=risk_rejected`
+    `gate=blacklist`，文案含 `list_id` 与公告时间；`300750.SZ` 201 放行；core 启动
+    `governance_blacklist_order_gate:"wired"`。
+  - **`E-V32-3` ✅（leg2）**：启用前 409 `overnight_not_configured` / 503 `overnight_degrade_disabled`；
+    启用后 200 `applied=true` `posture=halt`；risk 快照 `global-overnight-budget-v1` revision 1 active，
+    `version_hash=d2069d46…`。
+  - **`E-V31-3` 🔶（leg4，仅订单闸门）**：实时时钟下 `000001.SZ`（公告 2026-12-17，未到）201、
+    `600000.SH`（公告 2026-12-14，已过）422；**回测 as-of 窗口与 run 起点守卫未在真栈执行**，
+    本条不得写成「PIT 已通过」。
+  - **`CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` ✅（leg1/leg5）**：执行期落点、重启恢复、
+    day+1 回退、失败保留旧限额、8 并发只落 1 行、`conservative_default=degrade` 的 0.06 乘数均通过；
+    证据见该条归档的收口核验。
+  - 引用口径：以上均为 **QA 真栈验收报告 2026-12-16（leg1/leg2/leg4/leg5）**；本会话不引用未提供的文件路径。
+
+- **E-V31-3 事件内核腿修复（2026-12-17）——名单 PIT 接到生产可达的开仓路径**：
+  - **QA 真栈失败证据（2026-12-17，三条判据全失败）**：① 公告后窗口（`2026-11-11..11-20`）仍买入
+    `600000.SH` 4300 股，`Open skipped ... blacklist` 日志 0 条；② 名单 `as_of` 改到 `2026-11-15`、
+    首回放日 `2026-11-11` 的 run 仍 HTTP 200 `completed` 并成交；③ 公告时间回灌到 `2026-11-02` 后，
+    同一笔 `2026-11-03` 买入仍成交。
+  - **根因**：`AttachBlacklistPIT` 只挂在日频 `*backtest.Engine`（`cmd/analysis/wiring/modules_analysis.go`
+    与 walk-forward 窗口工厂 / `cmd/worker`），而 `engine.authority_phase: k3_after` 下同步入口实际走
+    `eventMetricsRunner.RunBacktest` → `event.Kernel.RunBacktest`（`pkg/event` 全仓零 blacklist 引用）；
+    显式 `kernel=go` 又被引擎权威闸 500 拒绝 ⇒ 生产路径上等于没有这道门。
+  - **修复**：判定本体上收到 `pkg/risk/blacklist_pit.go`（`BlacklistPIT` / `Blocked` /
+    `ResolveBlacklistPIT` / `AdmitBlacklistOpen`），日频引擎与事件内核共用同一份名单、同一个谓词与
+    同一句拦截日志；`pkg/event` 的 `DailyConfig` / `KernelConfig` 新增 `Blacklist` 与 `Logger`，
+    run 起点用**首根 bar 的日期**判 `as_of`（早于即失败，错误点名首回放日与名单 id），逐日只拦
+    买入/加仓（卖出/减仓不受限）；`cmd/analysis/setup.go` 与 `cmd/worker/main.go` 把日频引擎上已接线的
+    **同一个视图**（`engine.BlacklistPIT()`）传给 `RegisterEventKernel`。
+  - **判据**：`go test ./pkg/event -run 'TestEventKernelBlacklistGate|TestEventKernelRunBacktestHonoursBlacklist' -v`
+    （公告前放行 / 公告后拦截 + `Open skipped` 日志 / 公告回灌改变结果 / 首回放日早于 as_of 失败 /
+    `Kernel.RunBacktest` 生产入口三腿）；结构守卫
+    `go test ./internal/repoguard -run TestBlacklistPITGateCoversEventKernel -v`（判定本体恰好一份 +
+    事件内核有门 + 两个装配入口传 `engine.BlacklistPIT()` + 三个 legacy 装配点仍装视图）。
+    既有日频判据（`TestBlacklistPIT*` / `TestAttachBlacklistPIT` / `TestBlacklistAdmitOpen_*`）与
+    `pkg/risk`、`pkg/backtest`、`pkg/event`、`cmd/analysis/wiring`、`cmd/worker`、`internal/repoguard`
+    全绿（`SKIP_DB_TESTS=1`；`cmd/analysis` 仅 `TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv`
+    因沙箱 egress 403 既有噪声失败，干净 HEAD 复现同一红）。
+  - **破坏验证（独立 worktree，真做真还原）**：① 摘掉事件内核的 `AdmitBlacklistOpen` 调用 ⇒
+    「公告后拦截」「公告回灌改变结果」两腿红；② 摘掉 run 起点守卫 ⇒ 两条 as_of 失败腿红；
+    ③ 装配改传 `nil` 代替 `engine.BlacklistPIT()` ⇒ 结构守卫红。
+  - **状态**：`E-V31-3` 保持 **🔶** —— 代码与进程内判据已齐，**真栈复验待用户本地 agent 在 merge
+    后执行**（本条不把未跑的真栈写成通过）。**PR #62**。
+
+> **🔍 2026-12-16 收口核验（docs-governance，只改文档；状态保持 🔶）**：
+> **结论已被上方「QA 真栈验收报告回填（2026-12-16，leg1/leg2/leg4/leg5）」取代**——`E-V31-2` / `E-V32-3`
+> 按真栈证据标已通过，`E-V31-3` 仍收窄为「订单闸门已验、回测 as-of 未跑」；下方为当时的核对原文。
+> 标题原写「E-V31-2/E-V31-3/E-V32-3
+> 真栈已验收」，与正文及邻仓台账**不一致**；按 risk §3.1「可判≠通过、任何仓不得声称通过」改窄为
+> 「E-V31-2/E-V31-3 已交付可判；E-V32-3 core 入口已验、端到端 `degraded` 未达」。依据：
+> ① core 侧 `POST /api/risk/overnight_degrade` 的真栈结果只覆盖「入口可调用 / 200 applied / 幂等 replay / 403」，
+> 未覆盖「缺数据 ⇒ `degraded` 审计行落地」；② orchestration `ORCH-V32-P3-PREMARKET-JOB` 的探针已落
+> `preopen_probe.go`（orchestration PR #14 / merge `0ec6329`）并在真栈验过，但 `degraded` 结论仍**未取证**
+> （真 core 503 `overnight_degrade_disabled`；隔离 core 409 `overnight_not_configured`
+> ——risk 快照无 `overnight_budget` 族，该族未校准不可 active）；③ risk 台账 §3.1 的 `E-V32-3` 也因此仍未收口。
+> 其余两条未做项（执行期限额落点属另立单 / 幂等缓存为进程内存）不变，故父条仍 🔶。
+> （其中「幂等缓存为进程内存」已于同日复用 Migration 091 收口，见上方「② 收口」；本段是当时的核对原文。）
+> 本机复跑：`go test ./pkg/risk -run 'TestGovernanceSource|TestHTTPBlacklistReader|TestBlacklistGate|TestOvernightDegrade'`、
+> `go test ./pkg/backtest -run 'TestAttachBlacklistPIT|TestBlacklistPIT|TestBlacklistAdmitOpen'`、
+> `go test ./internal/repoguard` 全绿（`SKIP_DB_TESTS=1`）。QA 宿主侧真栈日志（`~/qa-evidence/2026-12-16/10-core-governance-overnight/`）
+> 不在本沙箱，**仅文档自述、未独立核验**。
+
+> ✅ 2026-12-16 `CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS` · 收口（CI 三条 integration 用例 PASS + QA 真栈 leg1/leg2/leg4/leg5 通过）；**PR #57 / merge `ba62ecd`**；原文与施工记录见 [归档 · OVERNIGHT-APPLY-LIMITS 收口](tasks-archive-2026-12.md#task-CORE-V2-W2-GOVERNANCE-OVERNIGHT-APPLY-LIMITS)。
+
+> ✅ 2026-12-16 `CORE-AI-GEN-WASM-CARRIER` · 收口（C1–C6 已落；⑤ 压测票池只有 20 票、缺 2023 数据，写为数据面重开条件，不声称完成）；原文与重开条件见 [归档 §三十三](tasks-archive-2026-12.md#task-CORE-AI-GEN-WASM-CARRIER)。
+
+> ✅ 2026-12-09 `CORE-V3-TESTPLAN-COVERAGE` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V3-TESTPLAN-COVERAGE)。
+
+> ✅ 2026-12-09 `CORE-G0-02-TESTRUN-HARNESS` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-G0-02-TESTRUN-HARNESS)。
+
+> ✅ 2026-12-01 `CORE-V2-V17-ARRIVAL-CAPTURE` · 原文与施工记录见 [归档 §三十二](tasks-archive-2026-12.md#task-CORE-V2-V17-ARRIVAL-CAPTURE)。
+
+> ✅ 2026-12-16 `CORE-V2-W5-V42-MANUAL-ORDER-SOURCES` · 后端腿 + QA 真栈验收收口（⑥ 按主任裁决改写：UI 属独立项 `UI-V2-W5-V42-RISK-PARAMS-ENTRY`，不作关闭前置）；原文与施工记录见 [归档 · V42 手工单输入腿单收口](tasks-archive-2026-12.md#task-CORE-V2-W5-V42-MANUAL-ORDER-SOURCES)。
+
+- **B-1 真栈复验收口（2026-12-17）**：
+  - **证据坐标**：用户 2026-12-17 提供的 B-1 真栈复验报告。栈：core `a3e9bd2`（`k3_after` / `event_kernel`）、
+    risk `8cc0214`、data `ae884a4`；隔离库 `env_v31e_1218`；5 条 run 全走 `event_kernel`
+    （报告未逐条列出 run id，此处不补造）。
+  - **① 公告后**：`600000.SH` 公告时间 2026-11-10 15:00，回测窗口 2026-11-01..2026-11-20；
+    2026-11-11 起 0 成交，日志命中 `Open skipped: symbol blocked by governance blacklist`。
+  - **② 公告前**：`000001.SZ` 公告时间 2026-11-15；2026-11-03 买入成交 4200 股。
+  - **③ 起点守卫**：`as_of=2026-11-15`、首回放日 2026-11-02 ⇒ HTTP 400，错误点名首回放日与名单 id，
+    未落 run。
+  - **④ 回灌**：`000001.SZ` 公告时间改到 2026-11-02 后，同一笔 2026-11-03 买入 0 成交；
+    与回灌前 4200 股不同（事后名单回灌即失败）。
+  - **状态**：`E-V31-2` / `E-V32-3` / `E-V31-3` 三条腿均已 ✅ ⇒ 父条 🔶 → ✅，原文移入归档。
+  - **遗留观察（另行核查，不作为本单判据）**：同一内容寻址 run id 重发时响应与 DB metrics 不一致，
+    另行核查，不改变本条 ✅ 结论。
