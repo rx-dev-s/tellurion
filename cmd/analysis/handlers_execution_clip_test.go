@@ -348,7 +348,7 @@ func TestClipSubmissionRoundsDownToLot(t *testing.T) {
 			want: clipSubmissionResult{
 				RequestedQuantity: 1_000,
 				ClippedQuantity:   99,
-				SubmittedQuantity: 1_000,
+				SubmittedQuantity: 0,
 			},
 		},
 		{
@@ -360,7 +360,7 @@ func TestClipSubmissionRoundsDownToLot(t *testing.T) {
 			wantErr:   true,
 			want: clipSubmissionResult{
 				RequestedQuantity: 1_000,
-				SubmittedQuantity: 1_000,
+				SubmittedQuantity: 0,
 			},
 		},
 	}
@@ -368,7 +368,7 @@ func TestClipSubmissionRoundsDownToLot(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := clipSubmission(tc.report, tc.requested)
+			got, err := clipSubmission(tc.report, tc.requested, "600000.SH")
 			if tc.wantErr {
 				assert.Error(t, err)
 			} else {
@@ -379,12 +379,35 @@ func TestClipSubmissionRoundsDownToLot(t *testing.T) {
 	}
 }
 
-func TestRoundDownToLot(t *testing.T) {
+// TestNormalizeClippedOrderQuantity_BoardRules 钉住「复用 pkg/risk/lot.go 板块规则」：
+// 主板/创业板向下取整到 100 股整手；科创板（>=200）/北交所（>=100）门槛之上保留
+// 整股；不足门槛不得抬升（抬升会突破裁剪上限）而判 0（不可执行）。
+func TestNormalizeClippedOrderQuantity_BoardRules(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, 328_700.0, roundDownToLot(328_718))
-	assert.Equal(t, 100.0, roundDownToLot(100))
-	assert.Equal(t, 0.0, roundDownToLot(99))
-	assert.Equal(t, 0.0, roundDownToLot(0))
-	assert.Equal(t, 0.0, roundDownToLot(-100))
+	cases := []struct {
+		name   string
+		symbol string
+		qty    float64
+		want   float64
+	}{
+		{"主板 328,718 → 328,700", "600000.SH", 328_718, 328_700},
+		{"主板 100 → 100", "600000.SH", 100, 100},
+		{"主板 150 → 100", "600000.SH", 150, 100},
+		{"主板 99 不足一手 ⇒ 不抬升", "600000.SH", 99, 0},
+		{"创业板 328,718 → 328,700", "300750.SZ", 328_718, 328_700},
+		{"科创板 328,718 门槛之上保留整股", "688981.SH", 328_718, 328_718},
+		{"科创板 150 不足 200 ⇒ 不抬升", "688981.SH", 150, 0},
+		{"北交所 150 门槛之上保留整股", "830799.BJ", 150, 150},
+		{"北交所 99 不足 100 ⇒ 不抬升", "830799.BJ", 99, 0},
+		{"非正数 ⇒ 0", "600000.SH", 0, 0},
+		{"负数 ⇒ 0", "600000.SH", -100, 0},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, normalizeClippedOrderQuantity(tc.qty, tc.symbol))
+		})
+	}
 }

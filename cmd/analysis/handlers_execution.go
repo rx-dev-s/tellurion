@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/ruoxizhnya/tellurion-kit/httpserver"
 	"io"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -543,26 +542,37 @@ type clipSubmissionResult struct {
 	SubmittedQuantity float64
 }
 
-// roundDownToLot 把开仓量按 A 股主板/创业板整手（risk.LotSize = 100 股）向下取整。
+// normalizeClippedOrderQuantity 把裁后的开仓量按**对应板块**的申报规则归一。
 //
+// 直接复用 `pkg/risk/lot.go` 的唯一规则实现 `risk.NormalizeOrderQuantity`：
+// 主板/创业板整手（100 股）、科创板最小 200 股、北交所最小 100 股（后两者在
+// 门槛之上允许 1 股递增）—— 不在执行层另写一份 100 的硬编码。
+//
+// 与普通下单归一的关键差异：归一结果**超过**原始裁剪量时返回 0（不可执行）。
+// `NormalizeOrderQuantity` 会把不足门槛的量抬升到最小申报量（如主板 99 → 100），
+// 但裁剪是风控上限，抬升就是突破上限；宁可 422「不可执行」，也不放大到上限之上。
 // 只用于**已被裁剪**的开仓量：未裁剪订单按原量提交（请求量已由 CheckOrder 的
-// 数量规则校验），减仓/卖出不套用。复用 pkg/risk 的 `LotSize` 常量，避免在执行层
-// 散落第二份 100 的硬编码；只向下取整、不抬升到最小整手 —— 裁后不足一手必须由
-// 调用方判成不可执行，而不是放大成 100 股。
-func roundDownToLot(quantity float64) float64 {
-	lot := float64(risk.LotSize)
-	return math.Floor(quantity/lot) * lot
+// 数量规则校验），减仓/卖出不套用（零股卖不截断）。
+func normalizeClippedOrderQuantity(quantity float64, symbol string) float64 {
+	if !(quantity > 0) {
+		return 0
+	}
+	normalized := risk.NormalizeOrderQuantity(quantity, symbol)
+	if normalized > quantity {
+		return 0
+	}
+	return normalized
 }
 
 // clipSubmission 把链的裁剪结论落成**实际报送量**（2026-12-17 V42 真栈缺陷；
-// 2026-12-18 B-2 补整手取整）。
+// 2026-12-18 B-2 补板块申报规则归一）。
 //
 // 语义只取 `risk.ClipResult` 既有定义：`Clipped=false` ⇒ 没有裁剪，原样返回；
-// `Clipped=true` ⇒ 只能按 `Quantity` 提交：先把裁后量按 A 股整手向下取整
-// （执行提交层负责整手，风控上限口径不改——链给出的 `Quantity` 仍是原始裁剪值，
-// 保留在 `ClippedQuantity` 与 `risk_chain.clip.quantity` 里）；原始裁后量非正、
-// 或整手取整后为 0 ⇒ 返回错误（不可执行即拒绝，不得静默按原量或抬升到一手）。
-func clipSubmission(report *riskChainReport, requested float64) (clipSubmissionResult, error) {
+// `Clipped=true` ⇒ 只能按 `Quantity` 提交：先把裁后量按对应板块的申报规则归一
+// （执行提交层负责整手/门槛，风控上限口径不改——链给出的 `Quantity` 仍是原始裁剪值，
+// 保留在 `ClippedQuantity` 与 `risk_chain.clip.quantity` 里，不静默改单）；
+// 原始裁后量非正、或归一后不可执行（为 0 / 会突破裁剪上限）⇒ 返回错误。
+func clipSubmission(report *riskChainReport, requested float64, symbol string) (clipSubmissionResult, error) {
 	out := clipSubmissionResult{
 		RequestedQuantity: requested,
 		SubmittedQuantity: requested,
@@ -571,18 +581,20 @@ func clipSubmission(report *riskChainReport, requested float64) (clipSubmissionR
 		return out, nil
 	}
 	out.ClippedQuantity = report.Clip.Quantity
+	// 裁剪生效后，只有归一成功才产生报送量；失败路径 submitted_quantity = 0（未上报）。
+	out.SubmittedQuantity = 0
 	if !(report.Clip.Quantity > 0) {
 		return out, fmt.Errorf(
 			"risk: 裁剪后数量 %v 不是可申报的正数（原因：%s）—— 拒绝上报，不按原量 %v 提交",
 			report.Clip.Quantity, strings.Join(report.Clip.Reasons, ", "), requested)
 	}
-	rounded := roundDownToLot(report.Clip.Quantity)
-	if rounded <= 0 {
+	normalized := normalizeClippedOrderQuantity(report.Clip.Quantity, symbol)
+	if normalized <= 0 {
 		return out, fmt.Errorf(
-			"risk: 裁剪后数量 %v 按 %d 股整手向下取整后为 0（原因：%s）—— 不足以构成一笔可执行的整手单，拒绝上报，不按原量 %v 提交",
-			report.Clip.Quantity, risk.LotSize, strings.Join(report.Clip.Reasons, ", "), requested)
+			"risk: 裁剪后数量 %v 按板块（%s）申报规则归一后没有可执行量（原因：%s）—— 不足最小申报单位或会突破裁剪上限，拒绝上报，不按原量 %v 提交",
+			report.Clip.Quantity, symbol, strings.Join(report.Clip.Reasons, ", "), requested)
 	}
-	out.SubmittedQuantity = rounded
+	out.SubmittedQuantity = normalized
 	return out, nil
 }
 
@@ -736,7 +748,7 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	// 裁剪结论在执行前落成实际报送量（V42 真栈缺陷：裁后量此前停在链里；
 	// 2026-12-18 B-2：裁后开仓量按 A 股整手向下取整后再报送）。
 	// 无裁剪 ⇒ 原量；裁剪后为 0 或不足一手 ⇒ 拒绝（不得静默按原量提交）。
-	clipResult, clipErr := clipSubmission(chainReport, req.Quantity)
+	clipResult, clipErr := clipSubmission(chainReport, req.Quantity, req.Symbol)
 	submitQuantity := clipResult.SubmittedQuantity
 	if clipErr != nil {
 		spanErr = clipErr
