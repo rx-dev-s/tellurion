@@ -2993,13 +2993,21 @@ GET  /account                        - legacy alias
 > 两层都把「空 `decision_id` ⇒ 拒绝」当不变量，而不是靠调用方自觉。
 > 风控拒绝（`422`）的 body 另带 `gate`（命中的闸门常量）与 `decision_id`（回链）。
 >
-> **闸门链裁剪结果会被执行（2026-12-17，CORE-V2-W5-V42-CLIP-CONSUME）**：
+> **闸门链裁剪结果会被执行（2026-12-17，CORE-V2-W5-V42-CLIP-CONSUME；2026-12-18 B-2 补板块整手归一）**：
 > `risk.OrderChain.Evaluate` 的裁剪结论（`OrderChainDecision.Clip`）随 201 响应的
-> `risk_chain.clip` 带出，并在报送 broker **之前**落成实际委托量：裁后量 > 0 ⇒ 按
-> 裁后量报送（日志留原量 / 裁后量 / 原因 / 边界版本与 hash）；裁后无可行量 ⇒ `422`
+> `risk_chain.clip` 带出，并在报送 broker **之前**落成实际委托量：
+> ① 裁剪收尾 `finalizeClipLot` 对**买入/开仓侧**按对应板块申报规则向下归一（复用
+> `pkg/risk/lot.go` 的 `NormalizeOrderQuantity`：主板/创业板 100 股整手向下，科创板
+> ≥200 / 北交所 ≥100 之上保留整股；不抬升突破裁剪上限）；卖出/减仓保留零股不归一；
+> ② `risk_chain.clip.quantity` 是归一路后的可申报量（如 `600000.SH` 由 cap 328,718
+> 归一到 328,700），原始裁剪上限 328,718 留在 `risk_chain.clip.reasons` 与审计日志；
+> 响应与日志另带 `requested_quantity` / `clipped_quantity`（原始裁剪 328,718）/
+> `submitted_quantity`（归一路后 328,700），风控口径与订单有效性可区分；
+> ③ 执行提交层不做最后一跳静默取整，只做 post-clip `ValidateOrderQuantity`
+> fail-closed：裁后量 > 0 且通过申报校验 ⇒ 按该量报送；裁后为 0 或校验失败 ⇒ `422`
 > `code=order_clip_unexecutable` + `gate`（裁剪来源），broker **零调用**；无裁剪时
-> 行为不变（按请求量报送）。减仓（`short` / `close`）**不套开仓侧裁剪**（与
-> `CheckOrder` ④ 跳过卖出权重、`Firewall.AdmitReduce` 不阻断减仓同源）：否则一次
+> 行为不变（按请求量报送）。减仓（`short` / `close`）**不套开仓侧裁剪与整手归一**
+> （与 `CheckOrder` ④ 跳过卖出权重、`Firewall.AdmitReduce` 不阻断减仓同源）：否则一次
 > 「清仓」会被单票权重上限截成「只卖一部分」，那是新增风险而不是执行风控结论。
 >
 > **回测 run 的订单与这里不是同一条链（V3A-04 · 2026-12-09 钉住）**：上面这条
