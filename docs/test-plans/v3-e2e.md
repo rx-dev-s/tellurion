@@ -29,11 +29,13 @@
 1. 裁剪整手已修（PR #64，`42f2daa`）：328,718→328,700，执行层 post-clip fail-closed 422 `order_clip_unexecutable`；**真栈未复验**（TE-J6-01/03/07）。
 2. reference metrics 已修（PR #65，`25207e1`）：同 `run_id` 换 metrics 返回 409；真库用例在 CI 跑过（TE-J2-05）。
 3. 起栈材料已刷新（PR #66，`435422e`）：override 开 risk resolve + `k3_after` + service token、`BUILD_COMMIT` 注入、`isolated-smoke.sql`；**真栈 smoke 未实跑**。
+   - **2026-12-18 QA 隔离栈 smoke 实测（tellurion `435422e`，compose 项目 `tellurion-qa-435422e`，独立卷）**：① 原生 Linux 宿主按 §2 原样起栈时 `STRATEGY_ASSET_RESOLVE_URL` 默认 `host.docker.internal:8090` 不可解析，显式 `http://strategy:8090` 后 10 容器全 healthy；② `quant.run_provenance` 在默认 `k3_after` 的 `event_kernel` 路径下 0 行，`GET /api/backtest/{id}/provenance` 404 `job_not_found`，但 `quant.reference_runs` 有行且 `metrics_json` 与响应 14 指标逐值一致；③ `/readyz` checks 为四项（database/schema/sandbox_pit_audit/universe_listing），`universe_listing=unavailable` 不判失败但须写明；④ 黑名单门日志是 `not_enabled`（快照未下发 `governance_blacklist` 族），另有 `tradability_check: not_configured`；⑤ §5.4 旧示例缺必填 `decision_id`（400 `decision_id_required`），补上后 2,000,000 股被 `position_weight`（18.45% > 12%）前置 422 拒；夹具 `volume=1,000,000` 使裁剪量 5,000 已是整百，触发不了 `328,718→328,700`。收口改动见本仓 PR（覆盖层钉 `STRATEGY_ASSET_RESOLVE_URL`、夹具 `volume=65,743,697`、§5.3/§5.4 与 TE-J2-01/TE-J6-03 口径修正；沙箱无 Docker，真栈复验未执行）。
 4. devkit 已有 `cmd/e2e-runner`：退出码 0/1/2；**未接真实活栈**，且尚未提供 `--expect-commit/--case` 入口（TE-X3-04 标 blocked devkit-not-wired）。
 5. 迁移账本按语句计 **159 条**；`Migration 091` 只是编号上限，不是 91 条。
 6. `TP-G0-03` 只在 devkit 侧标 `not_planned`，core 计划文件没有这条。
 7. 已知不可用：TinyGo Nightly（需 GitHub workflow scope）、S1 100 轮待无代理复跑、`LIVE-FILL-FEED`。
-8. 黑名单门在 core 出厂规则下报 `not_configured` 属预期，不算失败。
+8. 黑名单门在 core 出厂规则下启动日志报 `not_enabled`（risk 快照未下发 `governance_blacklist` 族）属预期，不算失败；另有 `tradability_check: not_configured`，两者按实际记录。
+   - 默认 `k3_after` 下 `event_kernel` 身份记 `quant.reference_runs`（不写 `quant.run_provenance`）；`/provenance` 404 `job_not_found` 表示驱动表无留痕行，不是回测不存在——J2 身份判据以 `reference_runs` 为证据来源。
 9. **v1.1 事实订正**：
    - 历史既有红（ORCH promotion、UI 3 条 vitest）已于 **2026-12-15 修复**，不再列为既有红。
    - J13 里程碑统一为 **V3 M4**（原 V4 M4 是笔误）。
@@ -86,7 +88,7 @@
 1. 任何依赖数据的用例须由**场景 fixture loader（带 scope 清理）**造数；**`/tmp/*.json` 手写文件不算 loader 已交付**。
 2. fixture 写 `market.*` 仅是**测试装填，不计入数据归属判据**；core 仍零 `market.*` DDL（含 index_daily）。DDL owner 是 `tellurion-data`。
 3. 首次起栈迁移账本 `count=159`；重启后 `max(applied_at)` 不变；空库重放零新增。
-4. 黑名单未下发时门报 `not_configured` 属预期，不伪造黑名单夹具。
+4. 黑名单未下发时门报 `not_enabled`（另有 `tradability_check: not_configured`）属预期，不伪造黑名单夹具。
 5. 每个真栈用例记录 HEAD、`BUILD_COMMIT`、`/healthz.commit`、`docker inspect` image id；`/healthz` 无 image_digest/revision，不作对拍声明。
 6. **待补夹具清单（当前 seed 仅 3 票，不足）**：停牌、涨跌停、ST 分段、退市、指数、分钟线、账户/持仓/账本、listing、黑名单、WFA 折数窗口、promotion 缺证据/齐备、forward paper active spec、UI 三态（unavailable/not_evaluated/absent）、第二态栈启动脚本。每类须带 `scope` 清理命令（loader 未交付前，相关用例 `blocked (test-interface-missing)`）。
 7. "测试装填"与"数据归属"：夹具 INSERT 不作为 core 数据归属证据。
@@ -264,7 +266,7 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 | core 引擎/撮合/存储/API/auth | tellurion | 最小复现命令、commit/BUILD_COMMIT/镜像 id、预期 vs 实际、证据路径 |
 | agent | tellurion-agent | 脱敏请求/响应、trace、角色 |
 | data | tellurion-data | 窗口、原始/规范化坐标 |
-| risk | tellurion-risk | 快照 hash、下发状态（not_configured 注预期） |
+| risk | tellurion-risk | 快照 hash、下发状态（黑名单 not_enabled / tradability_check not_configured 注预期） |
 | orchestration | tellurion-orchestration | job/run、幂等键、attempt、审计行 |
 | broker | tellurion-broker | 回执、channel=mock/live、client_order_id |
 | UI | tellurion-ui | 截图/DOM、Playwright trace、构建 commit |

@@ -842,8 +842,16 @@ paths:
         - `500 provenance_missing` — terminal `completed` / `invalid` but the
           provenance row is missing: data integrity is broken.
 
-        `404 job_not_found` means the backtest id itself does not exist.
-        Nullable columns are emitted explicitly as `null` (never omitted):
+        `404 job_not_found` means no row exists in `quant.run_provenance` for
+        this id (the read face is driven by the provenance table). It does NOT
+        mean the backtest result is missing: under the default `k3_after`
+        `event_kernel` path, event-kernel runs write their identity/metrics to
+        `quant.reference_runs` and never write `quant.run_provenance`, so a
+        completed run returns `404 job_not_found` here while
+        `GET /api/backtest/{id}` and `/report` still return 200. Use
+        `quant.reference_runs` (`engine`, `authority_phase`, `definition_hash`,
+        `signals_hash`, `identity_json`, `metrics_json`) for event-kernel
+        identity evidence. Nullable columns are emitted explicitly as `null` (never omitted):
         `artifact_uri` is always null on this read face because core's
         provenance table has no URI column (the pointer belongs to the worker
         projection), and `artifact_hash` / `version_hash` are null when the run
@@ -860,8 +868,11 @@ paths:
                 $ref: '#/components/schemas/BacktestProvenance'
         '404':
           description: |
-            `job_not_found` (no such backtest) or `provenance_not_found`
-            (the run settled as failed and never produced provenance).
+            `job_not_found` (no `quant.run_provenance` row — including all
+            `event_kernel` runs under `k3_after`, whose identity lives in
+            `quant.reference_runs`; not the same as "no such backtest") or
+            `provenance_not_found` (the run settled as failed and never
+            produced provenance).
           content:
             application/json:
               schema:

@@ -70,8 +70,9 @@ services:
       TRADING_EMERGENCY_TOKEN: dev-only-emergency-token
       # ── risk 规则快照（2026-12-18 起默认启用）────────────────────────────
       # 口径（E-V44-3）：resolve_enabled=true 是 fail-closed —— 启动期取不到
-      # 快照就拒起；false 虽然能起服务，但**每个 run 都会以
-      # risk_rules_unavailable 失败**（risk_rules_hash 不再允许空串）。
+      # 快照就拒起；false 虽然能起服务，但写 provenance 的日频 go 引擎 run 会以
+      # risk_rules_unavailable 失败（risk_rules_hash 不再允许空串；k3_after 下该
+      # 引擎本就被 validateRunAuthority 拒绝，event_kernel 不写 run_provenance）。
       # 所以「按当前 main 起栈能真跑回测」的前提就是这里为 true。
       #
       # 依赖次序由 wait-for-deps.sh 兜底：该脚本见 ENABLED=true + RESOLVE_URL
@@ -90,6 +91,11 @@ services:
       # risk 无 secret 时本栈走 AUTH_INSECURE_EXPOSURE=loopback-published 开放态，
       # 空 token 不发 Authorization 头（provider 的既有语义）。
       RISK_SERVICE_RESOLVE_TOKEN: ${RISK_SERVICE_RESOLVE_TOKEN:-}
+      # full profile 里 strategy 是同一 compose 网络内的容器；根 compose 的默认值
+      # host.docker.internal 面向 Docker Desktop，在原生 Linux Docker 宿主上不可解析
+      # （2026-12-18 隔离栈实测：按 §2 原样起栈失败，显式改此值后 10 容器全 healthy）。
+      # 非 compose 的宿主机直跑仍走 config/analysis-service.yaml 的 localhost:8090。
+      STRATEGY_ASSET_RESOLVE_URL: http://strategy:8090
       # k3_after = 事件内核是唯一权威引擎（config 出厂值也是它，这里显式钉住，
       # 避免换 config 或换镜像时默认路由悄悄退回日频）。未写 kernel 的请求经
       # backtest.DefaultKernelForPhase 进 event_kernel；日频引擎 run 会被
@@ -169,11 +175,14 @@ services:
       DATABASE_USER: postgres
       DATABASE_PASSWORD: postgres
       DATABASE_DATABASE: tellurion
-      # worker 与 core 用同一套 risk 快照口径：漏开 resolve 时它领到的 run 会以
-      # risk_rules_unavailable 失败（空 risk_rules_hash 不再是合法结果）。
+      # worker 与 core 用同一套 risk 快照口径：漏开 resolve 时日频 go 引擎 run 会以
+      # risk_rules_unavailable 失败（空 risk_rules_hash 不再是合法结果；默认 k3_after
+      # 走 event_kernel，身份记 quant.reference_runs，见 STACK-TEST-PREREQ §5.3）。
       RISK_SERVICE_RESOLVE_ENABLED: "true"
       RISK_SERVICE_RESOLVE_URL: http://risk:8089
       RISK_SERVICE_RESOLVE_TOKEN: ${RISK_SERVICE_RESOLVE_TOKEN:-}
+      # 与 analysis-service 同口径：容器内用 compose 服务名，不用宿主网关名。
+      STRATEGY_ASSET_RESOLVE_URL: http://strategy:8090
       # 权威阶段与 core 同源：k3_after 下未写 kernel 的 run 进 event_kernel。
       ENGINE_AUTHORITY_PHASE: k3_after
     depends_on:

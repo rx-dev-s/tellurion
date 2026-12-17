@@ -4091,7 +4091,10 @@ When an execution port is attached, the engine can run in "paper trading" mode w
   `pkg/backtest/metrics` 补齐，
   成交口径 `same_close`。reference 产物写 `quant.reference_runs`（K3 切片 D）：
   `event_run_id` 从此有真实落库坐标；**2026-12-15 切 `k3_after` 后事件内核是唯一权威引擎**，
-  该表以 `authority_phase=k3_after` 记录权威产物。事件内核实现 `RunIdentityAware`：
+  该表以 `authority_phase=k3_after` 记录权威产物（结果面仍写 `run.backtest_results`；
+  `quant.run_provenance` 只归日频 go 引擎，k3_after 下该引擎被拒 ⇒ 事件内核 run 的
+  `run_provenance` 恒 0 行，`/provenance` 404 `job_not_found` 是「无留痕行」而非「回测不存在」）。
+  事件内核实现 `RunIdentityAware`：
   带 `definition_hash` / `protocol_hash` 的 V3 run 身份写入 `reference_runs.identity_json`
   （Migration 087）并参与派生坐标，不会被入口拒绝或静默丢弃。账本口径（E-V31-3 P0，
   2026-12-18）：同一 `run_id` 只能对应同一输入身份**与同一组 metrics**；派生坐标不含

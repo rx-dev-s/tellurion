@@ -249,8 +249,9 @@ type createOrderResponse struct {
 	Recovered bool `json:"recovered,omitempty"`
 	// 三个数量让「风控口径」与「订单有效性」可区分（2026-12-18 B-2 整手取整）：
 	// requested_quantity = 请求量；clipped_quantity = 裁剪门给出的原始裁后量
-	// （与 risk_chain.clip.quantity 同值，风控口径不做整手取整）；submitted_quantity
-	// = 按 A 股整手向下取整后真正报送 broker 的量。未裁剪时 clipped 省略。
+	// （ClipResult.RawQuantity，风控口径不做整手取整，如 328,718）；submitted_quantity
+	// = 链按 A 股板块规则向下整手归一后真正报送 broker 的量（如 328,700，与
+	// risk_chain.clip.quantity 同值）。未裁剪时 clipped 省略。
 	RequestedQuantity float64 `json:"requested_quantity,omitempty"`
 	ClippedQuantity   float64 `json:"clipped_quantity,omitempty"`
 	SubmittedQuantity float64 `json:"submitted_quantity,omitempty"`

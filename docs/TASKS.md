@@ -45,6 +45,8 @@ verified-by: 2026-12-18 `CORE-STACK-SMOKE-BASELINE` 静态收口（Round A 起�
 
 > ✅ 2026-12-18 `CORE-STACK-SMOKE-BASELINE` · 收口（Round A 起栈准备：v3 计划补丁落盘且 sha 与 devkit manifest 一致；隔离栈默认启用 risk 快照 + `k3_after` + `BUILD_COMMIT` 注入；新增行情/日历夹具与两条冒烟判据）。本仓无 Docker / PG，**起栈冒烟未实跑**，判据为静态可验证 + 待用户本地执行。原文与施工记录见本节 [`CORE-STACK-SMOKE-BASELINE`](#core-stack-smoke-baseline)（PR [#66](https://github.com/rx-dev-s/tellurion/pull/66)；merge `435422e`；CI run `50165050337` `success`，六腿全绿）。
 
+> ✅ 2026-12-18 `CORE-STACK-SMOKE-CLOSEOUT` · 收口（2026-12-18 隔离栈 smoke 与 B-2 暴露的 5 项问题：覆盖层钉 `STRATEGY_ASSET_RESOLVE_URL=http://strategy:8090`、`event_kernel`/`k3_after` 身份改记 `quant.reference_runs` 并写清 `/provenance` 404 语义、§5.4 手工单改 `350,000@10 + decision_id` 触发 `328,718→328,700`、夹具 `volume=65,743,697`、`/readyz` 四项与黑名单 `not_enabled`/`tradability_check: not_configured` 口径）。沙箱无 Docker / PG，**真栈复验未执行**；原文与施工记录见本节 [`CORE-STACK-SMOKE-CLOSEOUT`](#core-stack-smoke-closeout)。
+
 ### CORE-STACK-SMOKE-BASELINE
 
 **Round A 起栈准备：v3 计划补丁 + 隔离栈冒烟材料** [P1] ✅ 2026-12-18（未实跑：沙箱无 Docker / PG）
@@ -52,7 +54,7 @@ verified-by: 2026-12-18 `CORE-STACK-SMOKE-BASELINE` 静态收口（Round A 起�
 - **① 目标**：让「按当前 main 从零起隔离栈」能真跑通「`/readyz` 全 ok → 一笔 event_kernel 回测返回非空结果且响应 metrics 与 DB 一致 → 一笔手工单裁剪后 broker 接受」的冒烟；并把 devkit PR #6 的 v3 计划 triage 结果落进本仓可执行计划。
 - **② 上下文**：`docs/test-plans/v3.yaml` 由 devkit 的 `plans/v3/manifest.yaml` 以 sha256 绑定；12 条设计用例缺可执行条目（`TP-G1-01/03/05`、`TP-G3-03/04/06`、`TP-G4-01/02/03/04`、`TP-G5-04/05`）。隔离栈覆盖层 `deploy/compose/isolated-test.override.yml` 此前写死 `RISK_SERVICE_RESOLVE_ENABLED=false`，按当前 main 会让每个 run `risk_rules_unavailable`；起栈文档 `docs/STACK-TEST-PREREQ.md` 的迁移计数停在 85；镜像只注入 `tellurion/pkg/backtest.versionOverride`，`/healthz.commit` 恒 `unknown`。
 - **③ 要求**：① 应用 v3 计划补丁并校验文件 sha256 = `6a20dbd7…5471`；② 覆盖层启用 risk 快照（env 名以 `config/analysis-service.yaml` 的 `risk_service.resolve_token` 映射为准：`RISK_SERVICE_RESOLVE_TOKEN`）、钉 `ENGINE_AUTHORITY_PHASE=k3_after`、worker 与 core 同库同口径；③ 起栈文档按实际更新迁移计数与最小冒烟判据；④ `Dockerfile.service` 把 `BUILD_COMMIT` 同时注入 `main.Commit`（`/healthz.commit`）；⑤ 提供确定性行情 / 交易日历 / 标的夹具，足以支撑 event_kernel 回测与手工单裁剪 + 整手。
-- **④ 约束与非目标**：不在 core 重建 `market.*` 建表或写入路径（夹具只 INSERT 数据行，`ON CONFLICT DO NOTHING`）；不伪造风险规则或黑名单夹具——risk 出厂规则集由 risk 启动时 `SeedFactory` 提供，黑名单族未下发时门如实报 `not_configured`；不放宽任何冒烟判据来掩盖「未实跑」。
+- **④ 约束与非目标**：不在 core 重建 `market.*` 建表或写入路径（夹具只 INSERT 数据行，日线可重放刷新）；不伪造风险规则或黑名单夹具——risk 出厂规则集由 risk 启动时 `SeedFactory` 提供，黑名单族未下发时启动日志如实报 `not_enabled`（另有 `tradability_check: not_configured`，见 `CORE-STACK-SMOKE-CLOSEOUT` 口径更正）；不放宽任何冒烟判据来掩盖「未实跑」。
 - **⑤ 验收**：`sha256sum docs/test-plans/v3.yaml` = `6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471`；`go build ./...` / `go vet ./...` / `gofmt -l .` / `internal/repoguard` / `tools/check_doc_links.py` 全绿；起栈冒烟按 `docs/STACK-TEST-PREREQ.md` §5.3 / §5.4 执行（**本单未实跑**）。
 - **⑥ 边界**：`docs/test-plans/v3.yaml`、`deploy/compose/isolated-test.override.yml`、`deploy/seed/isolated-smoke.sql`、`Dockerfile.service`、`docs/STACK-TEST-PREREQ.md`、`deploy/README.md`、`docs/TASKS.md`；risk 侧规则/黑名单真相与 risk API 行为不在本单。
 - **重开条件**：真栈冒烟任一条不成立（尤其 risk resolve 取不到快照、event_kernel 结果为空、手工单未裁剪或报送量非整手）时重开并附真实响应。
@@ -65,6 +67,32 @@ verified-by: 2026-12-18 `CORE-STACK-SMOKE-BASELINE` 静态收口（Round A 起�
 > - **夹具**：`deploy/seed/isolated-smoke.sql` 灌 `market.trading_calendar`（anchor±窗口工作日）、`market.ohlcv_daily_qfq`（3 票 × 约 79 个工作日，确定性价格）、`market.stocks`、`market.stock_sector_map`；`anchor` 默认 2026-12-17，可 `-v anchor=` 覆盖（手工单参考价窗口 5/30 天，锚点必须贴近执行日）。
 > - **未实跑**：构建沙箱无 `docker` / `psql` / `pg_isready`，两条冒烟（`docs/STACK-TEST-PREREQ.md` §5.3 / §5.4）**未执行**；已把判据写成可机械执行的命令，待有 Docker + PG 的环境按文档执行。
 > - **自查**：`go build ./...`、`go vet ./...`、`gofmt -l .`、`internal/repoguard`、`tools/check_doc_links.py` 全绿；PR [#66](https://github.com/rx-dev-s/tellurion/pull/66)，merge `435422e`，CI run `50165050337` 六腿全绿（Build & Test / Docker image build / NT sidecar tests / Dual-run alignment gate / Doc link check / agent-compat）。
+
+### CORE-STACK-SMOKE-CLOSEOUT
+
+**2026-12-18 隔离栈 smoke 与 B-2 暴露问题收口** [P1] ✅ 2026-12-18（静态/文档/夹具收口；沙箱无 Docker / PG，真栈复验未执行）
+
+> 来源：2026-12-18 隔离栈 smoke 与 B-2 实测（QA 宿主，tellurion `435422e`，compose 项目 `tellurion-qa-435422e`，独立卷）· 关联：`CORE-STACK-SMOKE-BASELINE`、`CORE-V2-W5-V42-CLIP-CONSUME`
+
+- **① 目标**：收口实测暴露的五项问题，让「按文档原样命令起栈 + §5.3 取到完整 metrics/身份证据 + §5.4 主单真正走完裁剪与整手并被 broker 接受」成立，且期望值可从夹具推出。
+- **② 实测事实与数值（QA 宿主，`435422e`）**：
+  - 原生 Linux Docker 宿主按 `docs/STACK-TEST-PREREQ.md` §2 原样起栈失败：`STRATEGY_ASSET_RESOLVE_URL` 默认 `http://host.docker.internal:8090` 不可解析；显式 `http://strategy:8090` 后 10 容器全 healthy。
+  - 同步 `event_kernel` 回测：`quant.run_provenance` **0 行**，`GET /api/backtest/{id}/provenance` 404 `job_not_found`；`quant.reference_runs` 有行，`metrics_json` 与响应 **14 个指标逐值一致**。判定为**设计**：事件内核只写 `reference_runs`，`run_provenance` 只由日频 go 引擎写而 `k3_after` 拒绝该引擎；`/provenance` 驱动表是 `run_provenance`，故 404 `job_not_found` 表示「无留痕行」而非回测不存在。
+  - §5.4 旧示例缺必填 `decision_id`（400 `decision_id_required`）；补上后 2,000,000 股（@9.227237…）权重 18.45% > 12%，被 `position_weight` 前置 422 拒，未进入裁剪。
+  - 夹具 `volume=1,000,000` ⇒ ADT=1,000,000 ⇒ `participation_cap=0.005` 裁出 5,000（已整百），`328,718→328,700` 未被触发。
+  - `/readyz` checks 为四项（database / schema / sandbox_pit_audit / universe_listing），`universe_listing=unavailable` 不判失败但须写明；黑名单门实际日志 `not_enabled`（risk 快照未下发 `governance_blacklist` 族），另有 `tradability_check: not_configured`；§5.3 的 GET 读面是 envelope（指标在 `.result` 内），`/report` 平铺。
+- **③ 改动**：
+  - `deploy/compose/isolated-test.override.yml`：analysis-service 与 worker 钉 `STRATEGY_ASSET_RESOLVE_URL: http://strategy:8090`（非 compose 宿主机直跑仍用 yaml 的 `localhost:8090`）；根 compose 注释与 `deploy/README.md` 同步。
+  - `deploy/seed/isolated-smoke.sql`：三票 `volume=65,743,697`、`turnover=close×65,743,697`，日线 `ON CONFLICT DO UPDATE` 可重放刷新；头注改为流动性裁剪 + 整手与 `not_enabled` / `tradability_check: not_configured`；期望值推导写入头注（ADT=65,743,697 ⇒ cap=floor(328,718.485)=328,718 ⇒ 主板整手 328,700）。
+  - `docs/STACK-TEST-PREREQ.md`：§5.3 改四项 readyz 口径、envelope/`/report` 双口径对拍、`reference_runs` 身份与 14 指标对拍、`/provenance` 404 语义；§5.4 改为 `350,000 股 @10 + decision_id`（3.5% ≤ 12% 过权重门，350,000 > 328,718 触发流动性裁剪，328,718→328,700）；§4.5/§4.7/§4.2 同步 `k3_after` 身份与黑名单口径；front matter 记录实测。
+  - `docs/SPEC.md`、`docs/ARCHITECTURE.md`、`docs/openapi.yaml`、`cmd/analysis/{handlers_backtest_provenance.go,handlers_execution.go}`、`cmd/analysis/wiring/reference_runs.go`：写清事件内核 run 不写 `run_provenance`、`/provenance` 404 `job_not_found` 语义与 `reference_runs` 身份来源；修正 `clipped_quantity` 注释（= 原始裁剪量 `RawQuantity`，与 `clip.quantity` 不同）。
+  - `docs/test-plans/v3-e2e.yaml` / `v3-e2e.md`：TE-J2-01 身份证据改为 `quant.reference_runs` 并断言 `run_provenance=0` + `/provenance` 404 `job_not_found`；TE-J6-03 改 `350,000@10` 并断言 `clipped_quantity=328718`、`submitted_quantity=328700`；黑名单术语改 `not_enabled` + `tradability_check: not_configured`。
+- **④ 验收（本机静态，沙箱无 Docker / psql，真栈未跑）**：
+  - `go build ./...` exit 0；`go vet ./...` exit 0；`gofmt -l .` 空。
+  - `go test ./internal/repoguard -count=1` → ok；`go test ./cmd/analysis -run 'TestExecution_|TestClipSubmission|TestManualOrderDefaults|TestBacktestProvenance|TestProvenance|TestCompose_' -count=1` → ok；`go test ./pkg/risk -run 'TestOrderChain|TestClipResult|TestManualOrder|TestLiquidity' -count=1` → ok；`go test ./pkg/backtest/... -run 'TestProvenance|TestRunAuthority|TestValidateRunAuthority|TestReference'` → ok；`go test ./pkg/storage -run 'ReferenceRun|Provenance'` → ok；`cd e2e && go test ./guard/...` → ok。
+  - `python3 tools/check_doc_links.py --include-archive` → 0 坏链；`python3 tools/check_deploy_consistency.py` → 绿；YAML 解析 `v3-e2e.yaml` / `isolated-test.override.yml` / `docker-compose.yml` / `openapi.yaml` 全通过。
+  - **仍未验证（必须真栈执行）**：按 §2 原样命令起栈（原生 Linux 10 容器 healthy）；§5.3 对 event_kernel 回测取 `reference_runs` 身份与 14 指标 diff、`/provenance` 404；§5.4 主单 `350,000@10` 得到 `clipped_quantity=328718` / `submitted_quantity=328700` 且 broker 接受（即 `CORE-V2-W5-V42-CLIP-CONSUME` 的 B-2 步骤 3/5 复验）；夹具旧库重放 `ON CONFLICT DO UPDATE` 升级 volume 后的 ADT 读数。以上均待用户本地 agent 在 merge 后真栈复验，不在此记为通过。
+- **⑤ 边界**：`deploy/compose/isolated-test.override.yml`、`deploy/seed/isolated-smoke.sql`、`docs/STACK-TEST-PREREQ.md`、`docs/SPEC.md`、`docs/ARCHITECTURE.md`、`docs/openapi.yaml`、`docs/test-plans/v3-e2e.{yaml,md}`、`deploy/README.md`、`docker-compose.yml`（仅注释）、`cmd/analysis` 注释、`docs/TASKS.md`；不改 contracts / risk / broker / devkit 仓，不改 `docs/test-plans/v3.yaml`（sha 钉住）。
 
 ### CORE-V2-W5-LIVE-FILL-FEED · 实盘路径缺成交回报流：冷却 / 熔断 / 换手预算在真实链上不可达 [P0] ⛔ 2026-12-01 登记
 
