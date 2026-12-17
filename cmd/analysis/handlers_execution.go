@@ -291,6 +291,7 @@ func (h *ExecutionHandler) evaluateOrderChain(ctx context.Context, req createOrd
 		Symbol:   req.Symbol,
 		Leverage: risk.ManualOrderLeverage,
 		Price:    req.Price,
+		IsSell:   isSellDirection(req.Direction),
 	}
 	// 手工单的适用集里有硬边界门：没有账户事实就判不了，不许拿零权重通过。
 	facts := h.accountFacts()
@@ -534,45 +535,23 @@ const errCodeDecisionIDRequired = "decision_id_required"
 const errCodeOrderClipUnexecutable = "order_clip_unexecutable"
 
 // clipSubmissionResult 是裁剪结论落成报送量的三量记录：
-// requested = 请求量；Clipped = 链给出的原始裁后量（风控口径）；
-// submitted = 实际报送 broker 的量（裁后开仓量按 A 股整手向下取整后）。
+// requested = 请求量；clipped = 风控/裁剪口径的原始裁剪量（如 328,718）；
+// submitted = 链归一后可申报并实际报送 broker 的量（如 328,700）。
 type clipSubmissionResult struct {
 	RequestedQuantity float64
 	ClippedQuantity   float64
 	SubmittedQuantity float64
 }
 
-// normalizeClippedOrderQuantity 把裁后的开仓量按**对应板块**的申报规则归一。
-//
-// 直接复用 `pkg/risk/lot.go` 的唯一规则实现 `risk.NormalizeOrderQuantity`：
-// 主板/创业板整手（100 股）、科创板最小 200 股、北交所最小 100 股（后两者在
-// 门槛之上允许 1 股递增）—— 不在执行层另写一份 100 的硬编码。
-//
-// 与普通下单归一的关键差异：归一结果**超过**原始裁剪量时返回 0（不可执行）。
-// `NormalizeOrderQuantity` 会把不足门槛的量抬升到最小申报量（如主板 99 → 100），
-// 但裁剪是风控上限，抬升就是突破上限；宁可 422「不可执行」，也不放大到上限之上。
-// 只用于**已被裁剪**的开仓量：未裁剪订单按原量提交（请求量已由 CheckOrder 的
-// 数量规则校验），减仓/卖出不套用（零股卖不截断）。
-func normalizeClippedOrderQuantity(quantity float64, symbol string) float64 {
-	if !(quantity > 0) {
-		return 0
-	}
-	normalized := risk.NormalizeOrderQuantity(quantity, symbol)
-	if normalized > quantity {
-		return 0
-	}
-	return normalized
-}
-
 // clipSubmission 把链的裁剪结论落成**实际报送量**（2026-12-17 V42 真栈缺陷；
-// 2026-12-18 B-2 补板块申报规则归一）。
+// 2026-12-18 B-2 补齐 post-clip 申报校验）。
 //
-// 语义只取 `risk.ClipResult` 既有定义：`Clipped=false` ⇒ 没有裁剪，原样返回；
-// `Clipped=true` ⇒ 只能按 `Quantity` 提交：先把裁后量按对应板块的申报规则归一
-// （执行提交层负责整手/门槛，风控上限口径不改——链给出的 `Quantity` 仍是原始裁剪值，
-// 保留在 `ClippedQuantity` 与 `risk_chain.clip.quantity` 里，不静默改单）；
-// 原始裁后量非正、或归一后不可执行（为 0 / 会突破裁剪上限）⇒ 返回错误。
-func clipSubmission(report *riskChainReport, requested float64, symbol string) (clipSubmissionResult, error) {
+// 整手/板块归一由 `pkg/risk/order_chain.go` 的裁剪收尾完成（Chain 的 `Quantity`
+// 已是可申报量，如 328,700；原始裁剪上限留在 `RawQuantity` 与 reasons 里）。
+// 执行提交层**不做最后一跳静默改单**，只做 post-clip `ValidateOrderQuantity`
+// fail-closed：链给出的量与方向/板块规则不符 ⇒ 422 `order_clip_unexecutable`，
+// broker 零调用。无裁剪 ⇒ 原样返回请求量（行为不变）；减仓/卖出不套开仓侧裁剪。
+func clipSubmission(report *riskChainReport, requested float64, symbol string, isSell bool) (clipSubmissionResult, error) {
 	out := clipSubmissionResult{
 		RequestedQuantity: requested,
 		SubmittedQuantity: requested,
@@ -580,21 +559,25 @@ func clipSubmission(report *riskChainReport, requested float64, symbol string) (
 	if report == nil || report.Clip == nil || !report.Clip.Clipped {
 		return out, nil
 	}
+	// clipped_quantity 保留裁剪上限口径：链发生板块向下归一时取 RawQuantity，
+	// 未发生归一时与 Quantity 同值。
 	out.ClippedQuantity = report.Clip.Quantity
-	// 裁剪生效后，只有归一成功才产生报送量；失败路径 submitted_quantity = 0（未上报）。
+	if report.Clip.RawQuantity > 0 {
+		out.ClippedQuantity = report.Clip.RawQuantity
+	}
+	// 裁剪生效后，只有校验通过才产生报送量；失败路径 submitted_quantity = 0（未上报）。
 	out.SubmittedQuantity = 0
 	if !(report.Clip.Quantity > 0) {
 		return out, fmt.Errorf(
 			"risk: 裁剪后数量 %v 不是可申报的正数（原因：%s）—— 拒绝上报，不按原量 %v 提交",
 			report.Clip.Quantity, strings.Join(report.Clip.Reasons, ", "), requested)
 	}
-	normalized := normalizeClippedOrderQuantity(report.Clip.Quantity, symbol)
-	if normalized <= 0 {
+	if err := risk.ValidateOrderQuantity(report.Clip.Quantity, symbol, isSell); err != nil {
 		return out, fmt.Errorf(
-			"risk: 裁剪后数量 %v 按板块（%s）申报规则归一后没有可执行量（原因：%s）—— 不足最小申报单位或会突破裁剪上限，拒绝上报，不按原量 %v 提交",
-			report.Clip.Quantity, symbol, strings.Join(report.Clip.Reasons, ", "), requested)
+			"risk: 裁剪后数量 %v 未通过申报校验（%s）：%v（原因：%s）—— 拒绝上报，不按原量 %v 提交",
+			report.Clip.Quantity, symbol, err, strings.Join(report.Clip.Reasons, ", "), requested)
 	}
-	out.SubmittedQuantity = normalized
+	out.SubmittedQuantity = report.Clip.Quantity
 	return out, nil
 }
 
@@ -746,9 +729,10 @@ func (h *ExecutionHandler) createOrder(c *gin.Context) {
 	}
 
 	// 裁剪结论在执行前落成实际报送量（V42 真栈缺陷：裁后量此前停在链里；
-	// 2026-12-18 B-2：裁后开仓量按 A 股整手向下取整后再报送）。
-	// 无裁剪 ⇒ 原量；裁剪后为 0 或不足一手 ⇒ 拒绝（不得静默按原量提交）。
-	clipResult, clipErr := clipSubmission(chainReport, req.Quantity, req.Symbol)
+	// 2026-12-18 B-2：板块整手归一在 pkg/risk 裁剪收尾完成，执行层只做
+	// post-clip ValidateOrderQuantity fail-closed）。
+	// 无裁剪 ⇒ 原量；裁剪后为 0 或未通过申报校验 ⇒ 拒绝（不得静默按原量提交）。
+	clipResult, clipErr := clipSubmission(chainReport, req.Quantity, req.Symbol, isSellDirection(req.Direction))
 	submitQuantity := clipResult.SubmittedQuantity
 	if clipErr != nil {
 		spanErr = clipErr

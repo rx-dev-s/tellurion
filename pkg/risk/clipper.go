@@ -111,6 +111,8 @@ type ClipRequest struct {
 	Price        float64
 	Equity       float64
 	ADT          float64
+	// IsSell 标明卖出/减仓方向：卖出保留零股，不套买入侧板块整手归一。
+	IsSell bool
 }
 
 // ClipResult 是裁剪后的可执行参数；`Clipped` 为真时 `Reasons` 点名被裁的维度。
@@ -119,11 +121,15 @@ type ClipRequest struct {
 // `gate_order_version` / `not_evaluated` 共用 snake_case 口径，避免同一报文
 // 混出两套命名。审计要的是「原量 / 裁后量 / 原因 / 边界身份」四件套。
 type ClipResult struct {
-	Symbol   string   `json:"symbol"`
-	Weight   float64  `json:"weight"`
-	Quantity float64  `json:"quantity"`
-	Clipped  bool     `json:"clipped"`
-	Reasons  []string `json:"reasons,omitempty"`
+	Symbol   string  `json:"symbol"`
+	Weight   float64 `json:"weight"`
+	Quantity float64 `json:"quantity"`
+	// RawQuantity 是板块整手归一再之前的裁剪量（风控上限口径，如 328,718）；
+	// Quantity 是归一后的可申报量（如 328,700）。未发生归一（或卖出保留零股）时为 0。
+	// 不进 risk_chain.clip JSON：原始值已在 Reasons 与响应/审计的 clipped_quantity 留痕。
+	RawQuantity float64  `json:"-"`
+	Clipped     bool     `json:"clipped"`
+	Reasons     []string `json:"reasons,omitempty"`
 	// BoundsVersion / BoundsHash 是**产生本次结果**的边界身份（I-V33.P4）。
 	//
 	// 审计问题永远是「这笔成交量是被哪一版、哪一组数值裁出来的」：只留版本号时，
@@ -195,6 +201,7 @@ func Clip(req ClipRequest, bounds Bounds) (ClipResult, error) {
 		Price:        req.Price,
 		Equity:       req.Equity,
 		ADT:          req.ADT,
+		IsSell:       req.IsSell,
 	})
 	if err := runClipGate(&state, GateBounds, bounds); err != nil {
 		return ClipResult{}, err
@@ -202,6 +209,7 @@ func Clip(req ClipRequest, bounds Bounds) (ClipResult, error) {
 	if err := runClipGate(&state, GateLiquidity, bounds); err != nil {
 		return ClipResult{}, err
 	}
+	state.finalizeClipLot()
 	return state.result(bounds), nil
 }
 

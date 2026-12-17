@@ -154,11 +154,12 @@ func TestOrderChainManualBoundsRejectsOversize(t *testing.T) {
 }
 
 // TestOrderChainLiquidityClipExposesQuantity 钉住「流动性裁剪结果必须出现在
-// `Decision.Clip` 里」——2026-12-17 V42 真栈缺陷的链侧回归腿。
+// `Decision.Clip` 里」——2026-12-17 V42 真栈缺陷 + 2026-12-18 B-2 整手归一回归腿。
 //
 // 真栈场景：participation_cap=0.005、ADT≈65,743,697、请求 350,000 股 @10。
-// 链必须给出 floor(ADT×cap)=328,718 股与 `participation→0.005` 依据；执行入口
-// 消费这份结论（`cmd/analysis/handlers_execution.go` 的 `clipSubmission`）。
+// 风控口径 floor(ADT×cap)=328,718 股；链在裁剪收尾按主板 100 股整手向下归一，
+// `Clip.Quantity` 给出可申报量 328,700，原始裁剪上限 328,718 留在 `RawQuantity`
+// 与 reasons（不静默改单）；执行入口的 `clipSubmission` 只做 post-clip 申报校验。
 func TestOrderChainLiquidityClipExposesQuantity(t *testing.T) {
 	t.Parallel()
 
@@ -186,12 +187,92 @@ func TestOrderChainLiquidityClipExposesQuantity(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, decision.Allowed, decision.Reason)
 	require.True(t, decision.Clip.Clipped, "350,000 股超过 ADT×cap，必须被裁剪")
-	assert.Equal(t, math.Floor(65_743_697*0.005), decision.Clip.Quantity,
-		"裁后量 = floor(ADT×参与率)，必须随链结论给出（否则执行入口只能按原量报单）")
+	assert.Equal(t, 328_718.0, math.Floor(65_743_697*0.005))
+	assert.Equal(t, 328_700.0, decision.Clip.Quantity,
+		"链裁剪收尾必须按主板 100 股整手向下归一（328,718 → 328,700）")
+	assert.Equal(t, 328_718.0, decision.Clip.RawQuantity,
+		"原始裁剪上限必须保留供审计（风控口径与可申报量可区分）")
+	assert.InDelta(t, 328_700.0*10/1e8, decision.Clip.Weight, 1e-12,
+		"Weight 必须与归一后的 Quantity 自洽")
 	assert.Contains(t, decision.Clip.Reasons, "participation→0.005",
 		"裁剪依据必须可回查")
+	assert.Contains(t, joinReasons(decision.Clip.Reasons), "328718",
+		"原始裁剪上限 328,718 必须留在 reasons（不静默改单）")
+	assert.Contains(t, joinReasons(decision.Clip.Reasons), "board_lot_rounding→328700")
 	assert.Equal(t, GateLiquidity, decision.Clip.ClippingGate(),
 		"裁剪来源必须能被调用方映射回闸门，而不是解析散文")
+}
+
+func joinReasons(reasons []string) string {
+	out := ""
+	for i, r := range reasons {
+		if i > 0 {
+			out += " | "
+		}
+		out += r
+	}
+	return out
+}
+
+// TestOrderChainClipLotRoundingBoardAware 钉住裁剪收尾的板块感知向下整手：
+// 主板/创业板 100 股整手向下；科创板（>=200）/北交所（>=100）门槛之上保留整股；
+// 不足门槛不抬升（保留原始裁剪量，交执行层 Validate fail-closed 拒绝 422）；
+// 卖出/减仓保留零股（IsSell 不归一，A 股允许零股卖出）。
+func TestOrderChainClipLotRoundingBoardAware(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		symbol     string
+		adt        float64
+		requested  float64
+		isSell     bool
+		wantQty    float64
+		wantRaw    float64
+		wantWeight float64
+	}{
+		{"主板 328,718 → 328,700", "600000.SH", 3_287_180, 350_000, false, 328_700, 328_718, 328_700 * 10 / 1e8},
+		{"创业板 328,718 → 328,700", "300750.SZ", 3_287_180, 350_000, false, 328_700, 328_718, 328_700 * 10 / 1e8},
+		{"科创板门槛之上保留整股", "688981.SH", 3_287_180, 350_000, false, 328_718, 0, 328_718 * 10 / 1e8},
+		{"北交所门槛之上保留整股", "830799.BJ", 3_287_180, 350_000, false, 328_718, 0, 328_718 * 10 / 1e8},
+		{"主板不足一手不抬升（保留 99 交执行层拒绝）", "600000.SH", 999, 1_000, false, 99, 0, 99 * 10 / 1e8},
+		{"科创板不足 200 不抬升（保留 150 交执行层拒绝）", "688981.SH", 1_500, 10_000, false, 150, 0, 150 * 10 / 1e8},
+		{"卖出保留零股（不整手）", "600000.SH", 3_287_180, 350_000, true, 328_718, 0, 328_718 * 10 / 1e8},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			bounds := Bounds{
+				MaxPositionWeight: 0.10,
+				MaxLeverage:       ManualOrderLeverage,
+				ParticipationCap:  0.10,
+				BoundsVersion:     "clip-lot-board-regression",
+			}
+			preset, err := ManualOrderPresetWith(GateLiquidity)
+			require.NoError(t, err)
+			chain, err := NewOrderChain(OrderChainConfig{Bounds: bounds, Presets: []GatePreset{preset}})
+			require.NoError(t, err)
+
+			decision, err := chain.Evaluate(OrderChainRequest{
+				Source:       SourceManualOrder,
+				Symbol:       tc.symbol,
+				TargetWeight: tc.requested * 10 / 1e8,
+				Leverage:     ManualOrderLeverage,
+				Price:        10,
+				Equity:       1e8,
+				ADT:          tc.adt,
+				ADTAsOf:      time.Now(),
+				IsSell:       tc.isSell,
+			})
+			require.NoError(t, err)
+			require.True(t, decision.Allowed, decision.Reason)
+			assert.Equal(t, tc.wantQty, decision.Clip.Quantity)
+			assert.Equal(t, tc.wantRaw, decision.Clip.RawQuantity)
+			assert.InDelta(t, tc.wantWeight, decision.Clip.Weight, 1e-12)
+		})
+	}
 }
 
 // TestClipResultClippingGate 钉住 reason → 闸门的单点映射（空 reasons 不得被读成 bounds）。

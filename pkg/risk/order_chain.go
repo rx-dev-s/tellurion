@@ -341,6 +341,9 @@ type OrderChainRequest struct {
 	// B 源配时戳」，会拼出一个从未存在过的事实（`SameSourceRule`）。调用方必须原样
 	// 传入取数口给的那个 `ReferenceQuote`；取数失败就传零值，由门判不可判。
 	Quote ReferenceQuote
+	// IsSell 标明卖出/减仓方向：裁剪收尾的板块整手归一（B-2）只套买入/开仓侧，
+	// 卖出保留零股（A 股允许零股卖出，不得被整手向下截断）。
+	IsSell bool
 }
 
 // OrderChainDecision 是一次裁决结论。
@@ -563,6 +566,7 @@ func (c *OrderChain) EvaluateContext(ctx context.Context, req OrderChainRequest)
 	}
 
 	if clipDone {
+		state.finalizeClipLot()
 		if err := state.commitTurnover(c.budget); err != nil {
 			return OrderChainDecision{}, err
 		}
@@ -587,7 +591,7 @@ func (c *OrderChain) EvaluateClip(req ClipRequest, budget *TurnoverBudget) (Clip
 	}
 	state := newClipState(OrderChainRequest{
 		Symbol: req.Symbol, TargetWeight: req.TargetWeight, Leverage: req.Leverage,
-		Price: req.Price, Equity: req.Equity, ADT: req.ADT,
+		Price: req.Price, Equity: req.Equity, ADT: req.ADT, IsSell: req.IsSell,
 	})
 	state.budget = budget
 	for _, step := range GateStepsInClass(GateClassClip) {
@@ -595,6 +599,7 @@ func (c *OrderChain) EvaluateClip(req ClipRequest, budget *TurnoverBudget) (Clip
 			return ClipResult{}, err
 		}
 	}
+	state.finalizeClipLot()
 	if err := state.commitTurnover(budget); err != nil {
 		return ClipResult{}, err
 	}
@@ -978,8 +983,10 @@ type clipState struct {
 	req      OrderChainRequest
 	weight   float64
 	quantity float64
-	clipped  bool
-	reasons  []string
+	// rawQuantity 是板块整手归一前的裁剪量（仅发生向下整手时非零，进审计）。
+	rawQuantity float64
+	clipped     bool
+	reasons     []string
 
 	budget         *TurnoverBudget
 	turnoverActive bool
@@ -1084,6 +1091,38 @@ func (s *clipState) applyLiquidity(bounds Bounds) (string, error) {
 	return "", nil
 }
 
+// finalizeClipLot 在裁剪收尾把**买入/开仓侧**的裁后量按标的板块规则向下整手
+// （2026-12-18 B-2 真栈：328,718 非整手被 broker 400）。
+//
+// 规则复用 `pkg/risk/lot.go` 的 `NormalizeOrderQuantity`（主板/创业板 100 股整手、
+// 科创板 >=200、北交所 >=100 之上保留整股），不在链里另写 100 的硬编码：
+//   - 卖出/减仓（`req.IsSell`）保留零股，不截断（A 股允许零股卖出）；
+//   - 归一结果为正且不超过原始裁剪量 ⇒ 采用归一结果，并把原始裁剪量写进 reasons
+//     （不静默改单，风控上限口径仍可审计）；
+//   - 归一结果超过原始裁剪量（板块最小申报量高于裁剪上限，如主板 99 股）⇒ 不抬升
+//     （抬升会突破风控上限），保留原始裁剪量，交由执行层 post-clip
+//     `ValidateOrderQuantity` fail-closed 拒绝（422）。
+func (s *clipState) finalizeClipLot() {
+	if s.req.IsSell || !(s.quantity > 0) {
+		return
+	}
+	raw := s.quantity
+	normalized := NormalizeOrderQuantity(raw, s.req.Symbol)
+	if !(normalized > 0) || normalized > raw {
+		return
+	}
+	if normalized == raw {
+		return
+	}
+	s.rawQuantity = raw
+	s.quantity = normalized
+	s.reasons = append(s.reasons, fmt.Sprintf("board_lot_rounding→%v（原始裁剪量 %v）", normalized, raw))
+	// 同步 Weight 让结果自洽（只减不增，不会突破单票上限）。
+	if positive(s.req.Price) && positive(s.req.Equity) {
+		s.weight = normalized * s.req.Price / s.req.Equity
+	}
+}
+
 // commitTurnover 按最终名义金额记账（未参与换手闸时是 no-op）。
 func (s *clipState) commitTurnover(budget *TurnoverBudget) error {
 	if !s.turnoverActive || budget == nil {
@@ -1106,6 +1145,7 @@ func (s *clipState) result(bounds Bounds) ClipResult {
 		Symbol:        s.req.Symbol,
 		Weight:        s.weight,
 		Quantity:      s.quantity,
+		RawQuantity:   s.rawQuantity,
 		Clipped:       s.clipped,
 		Reasons:       append([]string(nil), s.reasons...),
 		BoundsVersion: bounds.BoundsVersion,

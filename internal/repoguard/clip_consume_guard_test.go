@@ -8,12 +8,12 @@ package repoguard
 //
 // 本守卫钉三件事（任一被改回去即红）：
 //  1. `clipSubmission` 真的读 `Clip.Clipped` 与 `Clip.Quantity`（不是空壳），
-//     并调用 `normalizeClippedOrderQuantity` 按板块规则归一（2026-12-18 B-2：
-//     328,718 非整手被 broker 400）；
-//  2. `normalizeClippedOrderQuantity` 复用 `pkg/risk.NormalizeOrderQuantity`，
-//     不在执行层另写整手硬编码；
-//  3. `createOrder` 调用 `clipSubmission`，而不是直接用请求量；
-//  4. `SubmitOrder` 的报送量实参是局部变量 `submitQuantity`，不是 `req.Quantity`。
+//     并调用 `risk.ValidateOrderQuantity` 做 post-clip fail-closed（2026-12-18
+//     B-2：整手归一在 pkg/risk 链裁剪收尾，执行层不做最后一跳静默取整）；
+//  2. `OrderChain.finalizeClipLot` 存在且复用 `NormalizeOrderQuantity` 板块规则、
+//     尊重 `IsSell`（卖出保留零股）—— 防止整手取整再次从链里丢失或被写死 100；
+//  3. `createOrder` 调用 `clipSubmission`，`SubmitOrder` 的报送量实参是局部变量
+//     `submitQuantity`，不是 `req.Quantity`。
 
 import (
 	"go/ast"
@@ -34,7 +34,7 @@ func TestExecutionOrderSubmitConsumesChainClip(t *testing.T) {
 	file, err := parser.ParseFile(fset, path, nil, 0)
 	require.NoError(t, err)
 
-	var createOrder, clipSubmission, normalizeClipped *ast.FuncDecl
+	var createOrder, clipSubmission *ast.FuncDecl
 	ast.Inspect(file, func(n ast.Node) bool {
 		fn, ok := n.(*ast.FuncDecl)
 		if !ok {
@@ -47,24 +47,24 @@ func TestExecutionOrderSubmitConsumesChainClip(t *testing.T) {
 			}
 		case "clipSubmission":
 			clipSubmission = fn
-		case "normalizeClippedOrderQuantity":
-			normalizeClipped = fn
 		}
 		return true
 	})
 	require.NotNil(t, createOrder, "createOrder 不存在 —— 扫描口径失效")
 	require.NotNil(t, clipSubmission, "clipSubmission 不存在 —— 裁剪结论没有被落成报送量")
-	require.NotNil(t, normalizeClipped, "normalizeClippedOrderQuantity 不存在 —— 裁后开仓量未按板块规则归一（B-2 真栈 328,718 被 broker 400）")
 
-	// ① 裁剪函数真的读 Clipped / Quantity，且裁后量经过板块归一（复用 risk.NormalizeOrderQuantity）。
+	// ① 裁剪函数真的读 Clipped / Quantity，且只做 post-clip ValidateOrderQuantity fail-closed，
+	// 不在执行层做最后一跳静默整手取整（整手归一的单一落点是 pkg/risk 链裁剪收尾）。
 	assert.True(t, hasNestedSelector(clipSubmission.Body, "Clip", "Clipped"),
 		"clipSubmission 没有读 Clip.Clipped —— 无裁剪/有裁剪将无法区分")
 	assert.True(t, hasNestedSelector(clipSubmission.Body, "Clip", "Quantity"),
 		"clipSubmission 没有读 Clip.Quantity —— 裁后量没有进入报送量")
-	assert.True(t, callsIdent(clipSubmission.Body, "normalizeClippedOrderQuantity"),
-		"clipSubmission 没有调用 normalizeClippedOrderQuantity —— 裁后量可能再次以非整手量（如 328,718）直报 broker")
-	assert.True(t, usesPkgSelector(normalizeClipped.Body, "risk", "NormalizeOrderQuantity"),
-		"normalizeClippedOrderQuantity 没有复用 pkg/risk 的板块申报规则 —— 执行层不得另写整手硬编码")
+	assert.True(t, usesPkgSelector(clipSubmission.Body, "risk", "ValidateOrderQuantity"),
+		"clipSubmission 没有调用 risk.ValidateOrderQuantity —— 裁后量可能绕过申报校验（328,718 非整手直报 broker）")
+	assert.False(t, usesPkgSelector(clipSubmission.Body, "risk", "NormalizeOrderQuantity"),
+		"clipSubmission 不得在执行层静默做板块归一 —— 整手归一必须在 pkg/risk 链裁剪收尾")
+	assert.False(t, usesPkgSelector(clipSubmission.Body, "risk", "LotSize"),
+		"clipSubmission 不得在执行层写死/复用整手常量做最后一跳取整 —— 归一单一落点在 pkg/risk 链")
 
 	// ② createOrder 必须调用 clipSubmission。
 	assert.True(t, callsIdent(createOrder.Body, "clipSubmission"),
@@ -91,6 +91,45 @@ func TestExecutionOrderSubmitConsumesChainClip(t *testing.T) {
 	require.True(t, ok, "SubmitOrder 的报送量必须是局部变量（当前形状 %T）—— 传表达式会绕过裁剪结论", submitQty)
 	assert.Equal(t, "submitQuantity", ident.Name,
 		"SubmitOrder 的报送量必须来自 clipSubmission（V42 真栈缺陷回归）")
+}
+
+// TestOrderChainClipFinalizesLotWithBoardRules 钉住整手归一的单一落点：
+// `pkg/risk/order_chain.go` 的裁剪收尾必须存在 `finalizeClipLot`，复用
+// `NormalizeOrderQuantity` 的板块规则（不写死 100），并按 `IsSell` 放行零股卖出。
+func TestOrderChainClipFinalizesLotWithBoardRules(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(repoRoot(t), "pkg", "risk", "order_chain.go")
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, 0)
+	require.NoError(t, err)
+
+	var finalize *ast.FuncDecl
+	ast.Inspect(file, func(n ast.Node) bool {
+		fn, ok := n.(*ast.FuncDecl)
+		if ok && fn.Name.Name == "finalizeClipLot" {
+			finalize = fn
+		}
+		return true
+	})
+	require.NotNil(t, finalize, "finalizeClipLot 不存在 —— 裁后开仓量未在 pkg/risk 链裁剪收尾做板块整手归一（B-2 328,718 被 broker 400）")
+	assert.True(t, callsIdent(finalize.Body, "NormalizeOrderQuantity"),
+		"finalizeClipLot 没有复用 NormalizeOrderQuantity 的板块规则 —— 不得写死 100")
+	assert.True(t, hasSelectorName(finalize.Body, "IsSell"),
+		"finalizeClipLot 没有检查 IsSell —— 卖出必须保留零股，不得被整手截断")
+}
+
+// hasSelectorName 报告 body 里是否出现任意 `x.<name>` 选择器（如 `s.req.IsSell`）。
+func hasSelectorName(body *ast.BlockStmt, name string) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if ok && sel.Sel.Name == name {
+			found = true
+		}
+		return true
+	})
+	return found
 }
 
 // hasNestedSelector 报告 body 里是否出现 `x.<inner>.<outer>`（如 `report.Clip.Clipped`）。
