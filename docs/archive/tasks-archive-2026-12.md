@@ -3265,3 +3265,31 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
   - **状态**：`E-V31-2` / `E-V32-3` / `E-V31-3` 三条腿均已 ✅ ⇒ 父条 🔶 → ✅，原文移入归档。
   - **遗留观察（另行核查，不作为本单判据）**：同一内容寻址 run id 重发时响应与 DB metrics 不一致，
     另行核查，不改变本条 ✅ 结论。
+
+---
+
+## 2026-12-18 台账归档搬入（CORE-REFERENCE-RUN-METRICS-CONFLICT 收口）
+
+> 来源：`docs/TASKS.md` §一；收口日期 2026-12-18。本条直接关闭
+> `CORE-V2-W2-GOVERNANCE-OVERNIGHT-CORE` 文末「遗留观察」里的
+> 「同一内容寻址 run id 重发时响应与 DB metrics 不一致，另行核查」。
+
+<a id="task-CORE-REFERENCE-RUN-METRICS-CONFLICT"></a>
+
+### CORE-REFERENCE-RUN-METRICS-CONFLICT · 内容寻址 run_id 与 `quant.reference_runs.metrics_json` 不一致（E-V31-3 真栈复验 P0）[P0] ✅ 2026-12-18
+
+- **① 目标**：同一个 `run_id` 只能对应同一执行身份与同一组 metrics；响应里的 metrics 必须与 DB 行一致。执行身份（名单 / 规则 / 数据 / 引擎版本）变化时，要么坐标版本化区分，要么 fail-loud 报冲突 —— 不允许「冲突条件命中但旧 metrics 静默保留」。
+- **② 上下文（2026-12-18 现场）**：`cmd/analysis/wiring/reference_runs.go` 的 `referenceRunID = sha256(engine|phase|definition_hash|signals_hash)`；`definition_hash` 只含策略 / 参数 / 窗口 / 本金 / 票池 / 指数 / 无风险利率，不含黑名单 `list_version_hash` / 公告时间、规则 hash、数据版本、引擎版本。`pkg/storage/reference_runs.go` 的 `SaveReferenceRun` 冲突条件只比较 `engine / authority_phase / definition_hash / signals_hash / identity_json`，不比较 `metrics_json` ⇒ 同 id 重跑是 no-op。E-V31-3 真栈复验：名单公告时间被回灌后重发同一请求，返回同一内容寻址 run id `ac216519…`，响应显示 0 成交，而 `quant.reference_runs` 仍是上一次的 `total_trades=1`。
+- **③ 要求**：冲突条件补 `metrics_json`；冲突必须带可诊断的差异列并映射为明确错误（HTTP 409/CONFLICT）；补真库回归（同 run_id + 同身份 + 不同 metrics）；订单链侧不重复改动（`clipSubmission` 已在 PR #64 / merge `42f2daa` 做过 post-clip fail-closed）。
+- **④ 约束与非目标**：不改 `definition_hash` 的构成（它保持「决定结果形状的定义身份」语义，`batch_event_diff` 的分组与存量坐标不漂移）；不把部分环境字段（如仅名单版本）并入派生坐标 —— 事件路径不解析数据版本，部分并入会给「环境身份已覆盖」的假信心；不改 `migrationStatements()` 与表结构；不碰订单链。
+- **⑤ 选择理由（为什么是「补齐冲突条件 + 显式冲突错误」而不是「环境身份纳入 hash」）**：① 派生坐标的职责是**定义身份**，环境身份（公告时间 / 规则 / 数据 / 引擎版本）在事件路径上并非全部可得（数据版本取数口只接在日频引擎），并入 hash 只能覆盖一部分，反而掩盖其余漂移；② `metrics` 是执行结论的**唯一可观测**，把它纳入冲突条件可以一次性覆盖所有「环境变了但坐标没变」的路径；③ 失败方向正确：冲突即 409，调用方必须改定义身份或显式给新 `run_id`，不会把新结论冒充旧坐标。
+- **⑥ 验收（代码与判据）**：
+  - `pkg/storage/reference_runs.go`：`ON CONFLICT ... WHERE` 增加 `metrics_json = EXCLUDED.metrics_json`；`RowsAffected()==0` 时读回并点名 `metrics_json` 等差异列，返回 `ErrReferenceRunConflict`。
+  - `cmd/analysis/wiring/reference_runs.go`：`errors.Is(err, storage.ErrReferenceRunConflict)` ⇒ `apperrors.Wrap(..., ErrCodeConflict, ...)`，HTTP 409（不拍平 500）。
+  - 真库腿：`pkg/storage` 的 `TestIntegration_ReferenceRuns_MetricsDriftIsConflict`（同 run_id + 同身份 + `total_trades` 1→0 ⇒ 冲突、旧行保留、JSONB 键序变化仍幂等）；`cmd/analysis/wiring` 的 `TestReferenceRunDB_BlacklistAnnounceTimeBackfill`（同一请求只改名单公告时间：首次响应 metrics == DB 行；二次写入 409/CONFLICT 且旧行保留）。
+  - 默认构建单测：`TestReferenceRunConflictIsExplicitConflict`（冲突映射 409）、`TestEventMetricsRunnerUsesSharedMetrics`（响应与账本 metrics 同源）。
+  - 破坏验证：在独立 worktree 把冲突分支置 `false` ⇒ `TestReferenceRunConflictIsExplicitConflict` 红（expected 409 / actual 500），还原后绿。
+  - 自查：`go build ./...`、`go vet ./...`、`gofmt -l` 干净；`internal/repoguard` 绿；`tools/check_doc_links.py --include-archive` 0 断链；受影响包在 `SKIP_DB_TESTS=1` 下全绿。真库腿本机无 PG / Docker，未本地执行，由 CI Test job（已迁移库）执行。
+  - 文档同步：`docs/ARCHITECTURE.md` §3（`quant.reference_runs` 幂等口径补 metrics）与 `docs/SPEC.md`（事件内核 reference 账本口径）同批更新。
+- **⑦ 边界**：只改 reference run 账本的写入语义与错误映射；`run_provenance` / `run.backtest_results` / 订单链 / `clipSubmission` 零改动。
+- **交付**：PR #65（分支 `trae/p0-reference-run-metrics-conflict`），merge commit 见下条回填。
