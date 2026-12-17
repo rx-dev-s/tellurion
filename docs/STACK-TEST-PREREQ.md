@@ -1,7 +1,7 @@
 ---
 status: active
 last-verified: 2026-11-12
-verified-by: 2026-11-12 综合测试前起栈验收——用当前 HEAD（`87cc583`）构建 `tellurion-core:head`，以隔离卷 `tellurion-next_next-pgdata` + 独立容器 `tellurion-next-pg-1` 起 `--profile full` 完整栈（9 容器全 healthy，宿主部署库 `tellurion` 未触碰）。逐服务 `/health` 与 `/readyz` 实测；新库 `core_schema_migrations` 首启 85 行、三次启动 `max(applied_at)` 不变（零重放）；执行面 6 条与读面 5 条端点逐个实测（见 §5）。覆盖层落在 `deploy/compose/isolated-test.override.yml`，一键重建命令见 §2。2026-11-12 追补：ai-service 必须用 agent HEAD 重建（旧镜像早于 `787f9ff`，上游 `/api/explore/review/pending` 404 会让 core 聚合退化为 `unavailable`）；重建后上游 200、core `/api/review/pending` 转 `available`，§2 已固化「重建全部服务镜像」与陈旧镜像自检。
+verified-by: 2026-11-12 综合测试前起栈验收——用当前 HEAD（`87cc583`）构建 `tellurion-core:head`，以隔离卷 `tellurion-next_next-pgdata` + 独立容器 `tellurion-next-pg-1` 起 `--profile full` 完整栈（9 容器全 healthy，宿主部署库 `tellurion` 未触碰）。逐服务 `/health` 与 `/readyz` 实测；新库 `core_schema_migrations` 首启 85 行、三次启动 `max(applied_at)` 不变（零重放）；执行面 6 条与读面 5 条端点逐个实测（见 §5）。覆盖层落在 `deploy/compose/isolated-test.override.yml`，一键重建命令见 §2。2026-11-12 追补：ai-service 必须用 agent HEAD 重建（旧镜像早于 `787f9ff`，上游 `/api/explore/review/pending` 404 会让 core 聚合退化为 `unavailable`）；重建后上游 200、core `/api/review/pending` 转 `available`，§2 已固化「重建全部服务镜像」与陈旧镜像自检。**2026-12-18 静态刷新（Round A 起栈准备，未实跑：构建沙箱无 Docker / 无 PG）**：覆盖层默认启用 risk 快照（`RISK_SERVICE_RESOLVE_ENABLED=true` + service token 透传）与 `ENGINE_AUTHORITY_PHASE=k3_after`；镜像构建补 `BUILD_COMMIT`（`/healthz.commit` 自报）；迁移账本按当前代码重算为 **159 条**（迁移编号已到 091，账本按语句计数）；新增确定性夹具 `deploy/seed/isolated-smoke.sql` 与 §4.7 / §5.3 / §5.4 的两条冒烟判据。前一次实测（2026-11-12）的 85 行是历史读数，不是当前预期。
 ---
 
 # 起栈与测试前提
@@ -30,7 +30,13 @@ verified-by: 2026-11-12 综合测试前起栈验收——用当前 HEAD（`87cc5
 
 ```bash
 # ① 重建 core 镜像（每次都做；tag 固定 tellurion-core:head）
-docker build -f Dockerfile.service -t tellurion-core:head .
+#    BUILD_COMMIT 必传：它同时钉住 run 身份里的 engine_version 与 /healthz.commit。
+#    不传时 engine_version 退化 devel、/healthz.commit 恒 "unknown"，devkit 的
+#    e2e-runner 拿 /healthz 与基线对拍会永远不成立。
+docker build -f Dockerfile.service --build-arg BUILD_COMMIT=$(git rev-parse HEAD) \
+    -t tellurion-core:head .
+#    起栈后自证：curl -s http://127.0.0.1:8085/healthz | jq -r .commit 必须等于
+#    当前 HEAD 的 sha（见 §5.3）。
 
 # ② 同批重建六个兄弟服务镜像 —— 不能只重建 core！
 #    镜像 tag 必须与根 compose 里的一致，否则 compose 会静默沿用旧镜像。
@@ -56,7 +62,7 @@ curl -s http://127.0.0.1:8085/readyz
 
 - **陈旧镜像自检**（比时间，不比 tag）：每仓 `git log -1 --format='%h %cI'` 的提交时间必须早于对应镜像的 `docker images --format '{{.Repository}}:{{.Tag}} {{.CreatedAt}}'`。2026-11-12 实测过一次教训：只重建 core 时 ai-service 仍是 01:44 的旧镜像，而 agent 的 `787f9ff`（`GET /api/explore/review/pending`）是 16:25 提交——上游 404，core 的 `/api/review/pending` 就退化成 `ai_explore: unavailable`，看起来像"真缺实现"。
 - 镜像 tag 变了（或 image ID 变了）compose 才会自动重建容器；拿不准就在 ④ 后加 `--force-recreate`。
-- 覆盖层只做三件事：加独立 PG、把**八个**有库服务的 DSN 指过去（含 `orchestration-worker`）、把 core 与 worker 换成 HEAD 镜像并放大限流/打开 kill-switch。**它必须叠加在根 `docker-compose.yml` 上**，不是第二份部署形态。
+- 覆盖层只做四件事：加独立 PG、把**八个**有库服务的 DSN 指过去（含 `orchestration-worker`）、把 core 与 worker 换成 HEAD 镜像并放大限流/打开 kill-switch、把 risk 快照与权威阶段钉成「能跑回测」（`RISK_SERVICE_RESOLVE_ENABLED=true` + `RISK_SERVICE_RESOLVE_TOKEN` 透传 + `ENGINE_AUTHORITY_PHASE=k3_after`）。**它必须叠加在根 `docker-compose.yml` 上**，不是第二份部署形态。
 - **worker 是第 8 个 DB 消费者**：根 compose 默认 `DATABASE_HOST=host.docker.internal`（连宿主部署库）；覆盖层必须把它改到 `pg`。漏改的后果不是「跑不通」，而是**结果写进了另一个库**——完成态 run 在 core 读面全 500/404，同时污染宿主部署库。异步用例起 worker 用：
   ```bash
   docker compose -p tellurion-next -f docker-compose.yml \
@@ -69,9 +75,10 @@ curl -s http://127.0.0.1:8085/readyz
 
 | 项 | 结果 |
 |---|---|
-| 首启行数 | `count=85`，`min(version)=1`，`max(version)=85`，`max(applied_at)=2026-11-12 16:02:05.260989+00` |
-| 与代码条数 | 一致（当前 `allMigrationStatements()` = **85**） |
-| 二次/三次启动 | 仍 `85` 行、`max(applied_at)` 不变 ⇒ **零重放**（重启与重建容器各验一次） |
+| 首启行数（2026-11-12 实测，历史读数） | `count=85`，`min(version)=1`，`max(version)=85`，`max(applied_at)=2026-11-12 16:02:05.260989+00` |
+| **当前代码预期（2026-12-18 静态重算）** | `allMigrationStatements()` = **159** 条 ⇒ 空库首启账本应为 `count=159`、`max(version)=159` |
+| 与迁移编号的关系 | 账本**按语句计数**，不是按迁移编号：编号已到 `Migration 091`，但一个编号常含多条 DDL（如 069–073 各为一条，`migrationStatements()` 的基础数组里还有多条无编号语句） |
+| 二次/三次启动 | 行数不变、`max(applied_at)` 不变 ⇒ **零重放**（重启与重建容器各验一次） |
 
 ```bash
 docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
@@ -92,7 +99,9 @@ docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
 ### 4.2 装配期硬前置（缺一即拒起）
 
 - `BROKER_URL` + `BROKER_CHANNEL=mock` + `BROKER_ALLOW_MOCK=true` + `BROKER_SERVICE_TOKEN`：启动时 GET `{BROKER_URL}/version` 对拍通道，对不上直接 fatal。broker 必须在栈里（默认 profile 已含）。
-- **`RISK_SERVICE_RESOLVE_ENABLED=false`**：不显式给会尝试 POST `http://localhost:8089/api/risk/resolve`（容器里 localhost 是自己）然后拒起。要真快照才置 `true`，并保证 `RISK_SERVICE_RESOLVE_URL=http://risk:8089` 可达。**置 `false` 时服务能起、但回测会失败**：run 的 `risk_rules_hash` 不再允许空串（E-V44-3），没有规则集身份就不产出结果。
+- **`RISK_SERVICE_RESOLVE_ENABLED=true`（覆盖层默认）**：`true` 是 fail-closed —— 装配期必须取到快照，取不到即拒起；`false` 虽能起服务，但**每个 run 都会失败**（`risk_rules_unavailable`；run 的 `risk_rules_hash` 不再允许空串，E-V44-3）。地址必须用 compose 服务名 `RISK_SERVICE_RESOLVE_URL=http://risk:8089`（容器里的 localhost 是容器自己），覆盖层已写死。规则集由 `tellurion-risk` 启动时的 `SeedFactory` 自动灌入（四类 global 规则，`risk.rule_defs/revisions/snapshots` 属 risk 仓），空库无需额外夹具。
+- **`RISK_SERVICE_RESOLVE_TOKEN`**：环境变量名以 `config/analysis-service.yaml` 的 `risk_service.resolve_token` 映射为准。仅当 risk 配了 `JWT_SECRET` 时必填（否则 401），签法见 §4.3；risk 无 secret 时本栈走 `AUTH_INSECURE_EXPOSURE=loopback-published` 开放态，空 token 不发 `Authorization` 头。
+- **`ENGINE_AUTHORITY_PHASE=k3_after`**：事件内核是唯一权威引擎；未写 `kernel` 的回测请求经 `backtest.DefaultKernelForPhase` 进 `event_kernel`。写 `kernel:"go"`（日频）的 run 会在写 run 账本时被 `validateRunAuthority` 拒绝——这是 D6「不并行两套权威」的预期失败形态，不是故障。config 出厂值同样是 `k3_after`，覆盖层显式钉住防止换 config / 换镜像时静默回退。
 - `AUTH_INSECURE=true`（或 `AUTH_INSECURE_EXPOSURE=loopback-published`）：容器绑 `0.0.0.0`，无 secret 时必须显式声明才放行。
 - 容器内地址一律用 **compose 服务名**：`DATA_SERVICE_URL=http://data-service:8081`、`AI_SERVICE_URL=http://ai-service:8086`、`STRATEGY_ASSET_URL=http://strategy:8090`；只有「访问宿主机上的东西」才用 `host.docker.internal`。
 
@@ -114,42 +123,38 @@ docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
 - `RATE_LIMIT_PER_MINUTE=100000`：默认 600（ODR-079 F1；此前 100 会被正常 UI 导航耗尽）。UI/综合测试高频打面仍可能 429，**只能放在起栈命令行**（§2 ④）——写进 override 会被 `TestCompose_DefaultRateLimitIsOverridable` 判红：部署面写死高额度会让 env 覆盖变成安慰剂。重启用例若重新 `up`，记得带上这个前缀。
 - `TRADING_EMERGENCY_TOKEN=dev-only-emergency-token`：不设时 `POST /api/execution/emergency-flatten` 恒 503（按设计）；该值仅限本机 mock 栈，由覆盖层给。
 
-### 4.5 E-V44-3 真栈复现：让 `risk_rules_hash` 有内容寻址的指纹
+### 4.5 让 `risk_rules_hash` 有内容寻址的指纹（2026-12-18 起是默认路径）
 
-口径前提：`RISK_SERVICE_RESOLVE_ENABLED=false` = **所有 run 失败**
-（`risk_rules_unavailable`），不是"provenance 少一列"。只有 `true` 且 risk 可达、
-库里有 approved 规则，回测才产得出来。以下命令是 2026-12-01 实测用的完整路径，
-实验结束必须按第 ⑥ 步还原共享栈。
+口径前提（E-V44-3）：`RISK_SERVICE_RESOLVE_ENABLED=false` = **所有 run 失败**
+（`risk_rules_unavailable`），不是"provenance 少一列"。覆盖层现在默认
+`true` + `http://risk:8089` + 出厂规则集（risk 启动时 seed），**按 §2 起栈
+即满足**，不需要再叠加临时 override。下面保留 2026-12-01 首次取证时的完整
+路径（只重建 analysis-service、与 risk 侧 hash 对拍），用于排查「为什么这个
+run 的身份是这一份规则」。
 
 ```powershell
-# ① 干净 worktree 构建带 commit 身份的镜像（BUILD_COMMIT 让 engine_version 不再是 devel）
-git worktree add $env:TEMP\wt-ev443-risk 9173d0c
+# ① 干净 worktree 构建带 commit 身份的镜像（BUILD_COMMIT 让 /healthz.commit 与 engine_version 都不再是 devel/unknown）
+git worktree add $env:TEMP\wt-ev443-risk <sha>
 Push-Location $env:TEMP\wt-ev443-risk
-docker build -f Dockerfile.service --build-arg BUILD_COMMIT=9173d0c -t tellurion-core:ev443-risk .
+docker build -f Dockerfile.service --build-arg BUILD_COMMIT=$env:BUILD_COMMIT -t tellurion-core:ev443-risk .
 Pop-Location
 
-# ② 只给 analysis-service 追加实验覆盖层：%TEMP%\ev443-risk.override.yml
-#    services:
-#      analysis-service:
-#        image: tellurion-core:ev443-risk
-#        environment:
-#          RISK_SERVICE_RESOLVE_ENABLED: "true"
-#          RISK_SERVICE_RESOLVE_URL: http://risk:8089
-#          RISK_SERVICE_RESOLVE_TOKEN: ""
+# ② 本步在 2026-12-18 之后**可省略**：覆盖层已带
+#      analysis-service.environment.RISK_SERVICE_RESOLVE_ENABLED: "true"
+#      analysis-service.environment.RISK_SERVICE_RESOLVE_URL: http://risk:8089
+#    只有排查「只重建 analysis-service」时才需要临时追加同名键（值与覆盖层一致）。
 
-# ③ 只重建 analysis-service；前面的 -f 沿用当时栈的既有覆盖层
+# ③ 只重建 analysis-service（沿用当前栈的既有覆盖层）
 docker compose -p tellurion-next -f docker-compose.yml `
   -f deploy/compose/isolated-test.override.yml `
-  -f "$env:TEMP\tellurion-next.override.yml" -f "$env:TEMP\ev442.override.yml" `
-  -f "$env:TEMP\ev443-risk.override.yml" `
   up -d --no-deps --force-recreate --no-build analysis-service
 
-# ④ 真跑一次（请求体存成 %TEMP%\ev443-bt.json）
+# ④ 真跑一次（窗口与 §4.7 夹具一致；kernel 省略 ⇒ k3_after 下默认 event_kernel）
 $body = @'
 {"strategy":"momentum","initial_capital":1000000,
  "stock_pool":["000001.SZ","000002.SZ","600000.SH"],
  "strategy_params":{"lookback_days":10,"top_n":2},
- "start_date":"2025-01-02","end_date":"2026-06-29",
+ "start_date":"2026-10-01","end_date":"2026-12-17",
  "locked_params":{"fill_timing":"next_open","slippage_rate":0.001,"commission_rate":0.0003}}
 '@
 Invoke-WebRequest -Method Post -Uri http://127.0.0.1:8085/api/backtest `
@@ -161,14 +166,11 @@ docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -t -A -F "|" -c `
 Invoke-WebRequest -Method Post -Uri http://127.0.0.1:8089/api/risk/resolve `
   -Body '{"ruleset":"latest"}' -ContentType application/json -UseBasicParsing
 
-# ⑥ 还原共享栈：去掉 ev443-risk 覆盖层，只重建 analysis-service
-docker compose -p tellurion-next -f docker-compose.yml `
-  -f deploy/compose/isolated-test.override.yml `
-  -f "$env:TEMP\tellurion-next.override.yml" -f "$env:TEMP\ev442.override.yml" `
-  up -d --no-deps --force-recreate --no-build analysis-service
+# ⑥ 本步在 2026-12-18 之后**可省略**：覆盖层本身就带 resolve 开关，
+#    没有临时 override 需要摘掉。只有临时追加过覆盖层时才需要 --force-recreate。
 ```
 
-本次实测结果（commit `9173d0c`，`status=completed`，34 笔成交）：
+本次实测结果（2026-12-01，commit `9173d0c`，`status=completed`，34 笔成交；**当时是临时覆盖层，现在是默认**）：
 
 ```text
 risk_rules_hash = 84a95d7db8e10e6cd4c4324325eed03940f648071e08e1fe0043cd66c6516b2d
@@ -179,7 +181,8 @@ engine_version  = 9173d0c
 risk 侧 `POST /api/risk/resolve` 返回同一个 `risk_rules_hash`，证明该值来自本次
 规则快照，不是拼接或默认值。**注意**：`engine_version` 的 commit 来自
 `BUILD_COMMIT`；不传这个 build-arg 的镜像仍会显示 `devel`，那是
-`CORE-V2-P1A-ENGINE-VERSION-STAMP` 的另一单，不要在本复现里绕过。
+`CORE-V2-P1A-ENGINE-VERSION-STAMP` 的另一单，不要在本复现里绕过。同样的 build-arg
+现在也注入 `/healthz.commit`（见 §2 ①），两处同源。
 
 ### 4.6 data-service 在 `TUSHARE_TOKEN` 有值时拒起（2026-12-08 实测，**同日已修**）
 
@@ -213,6 +216,44 @@ services:
 ```
 
 
+### 4.7 冒烟夹具（行情 / 日历 / 标的；2026-12-18 新增）
+
+`market.*` 的建表与写者都是 `tellurion-data`（本仓只读）。隔离栈里 data-service
+与 core 共用同一个 PG，所以夹具只要在**同一个库的 `market` schema** 里 INSERT 行，
+data-service 的 HTTP 读面就会把同一份数据交给 core。
+
+```bash
+# 栈 healthy 之后执行（可重放：全部 ON CONFLICT DO NOTHING）
+docker exec -i tellurion-next-pg-1 psql -U postgres -d tellurion \
+  -v ON_ERROR_STOP=1 < deploy/seed/isolated-smoke.sql
+```
+
+夹具内容与口径（详见 SQL 文件头）：
+
+| 表 | 内容 | 为什么这两条冒烟需要它 |
+|---|---|---|
+| `market.trading_calendar` | 2026-08-03 .. 2027-02-26 的工作日（SSE） | 引擎的日历覆盖探测向 start/end 两侧各探 30 个自然日；窗口比回测区间窄会 409 |
+| `market.ohlcv_daily_qfq` | 2026-09-01 .. 2026-12-17 工作日 × 3 票，确定性价格 | 回测取数；手工单的参考价回看 30 天，末日必须在窗口内 |
+| `market.stocks` | 3 票（`000001.SZ` / `000002.SZ` / `600000.SH`） | 票池与读面按 symbol 查 |
+| `market.stock_sector_map` | 3 条板块映射 | 表达式层 `sector` 字段可用性探测；不参与本次两条链的裁决 |
+
+**黑名单**：本夹具**不灌**。risk 的出厂规则集（`SeedFactory`：position_sizing /
+regime / stop_loss / take_profit）不含 `governance_blacklist` 族，快照不下发该族，
+黑名单门在报告里如实记 `not_configured`（不会被读成「没有名单而放行」）。要演练
+名单门需在 tellurion-risk 侧登记条目并下发该族（名单真相与审批面归 risk 仓），
+不属于本轮两条冒烟的前置。
+
+**风险规则**：同样不需要 SQL 夹具 —— risk 启动即 seed 四类 global 规则（幂等、
+不覆盖人工改动），且 seed 完成后才 Listen，`wait-for-deps.sh` 等端口就绪时规则
+已 active。自证：
+
+```bash
+curl -s -X POST http://127.0.0.1:8089/api/risk/resolve \
+  -H 'Content-Type: application/json' -d '{"ruleset":"latest"}' | jq -r .risk_rules_hash
+```
+
+返回 64 位小写 hex 即算通过（它必须与 `quant.run_provenance.risk_rules_hash` 同值）。
+
 ## 5. 综合测试端点矩阵（2026-11-12 实测，空库 + mock 通道）
 
 | 方法 | 路径 | 实测 | 说明 |
@@ -232,6 +273,113 @@ services:
 
 - 空心数据（`[]`）是**空库的正常结果**，不是接口不可用；判可用看状态码与响应形状。
 - 限流放大后仍建议 UI 测试用例之间复用连接，避免瞬时打爆。
+
+### 5.3 冒烟 A：从零起栈 → 一笔 event_kernel 回测（Round A 关键路径）
+
+**判据链**：`/readyz` 全 ok → 回测返回非空结果 → 响应 metrics 与 DB 逐值一致。
+以下命令按「宿主侧 curl + 容器内 psql」写；`jq` 不在机上时用 python -m json.tool 代替。
+
+```bash
+# 0) 版本自证：commit 必须等于构建镜像时传入的 BUILD_COMMIT
+curl -s http://127.0.0.1:8085/healthz | jq -r .commit
+
+# 1) 就绪：analysis 的 readyz 必须 database/schema 双 ok；其余服务各自 readyz 200
+#    （broker 无 /readyz 是设计，用 /healthz 判）
+#    另两项 universe_listing / sandbox_pit_audit 是**降级可观测**：显式 stock_pool
+#    的冒烟不依赖它们；若显示 unavailable，按日志里的原因单独排查，不要并进本判据。
+curl -s http://127.0.0.1:8085/readyz | jq -e '.checks.database=="ok" and .checks.schema=="ok"'
+for p in 8081 8085 8086 8087 8088 8089 8090; do
+  printf '%s -> %s\n' "$p" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$p/readyz)"
+done
+curl -s -o /dev/null -w 'broker healthz -> %{http_code}\n' http://127.0.0.1:8091/healthz
+
+# 2) 装夹具（§4.7；窗口与夹具锚点 2026-12-17 对齐）
+docker exec -i tellurion-next-pg-1 psql -U postgres -d tellurion \
+  -v ON_ERROR_STOP=1 -v anchor=2026-12-17 < deploy/seed/isolated-smoke.sql
+
+# 3) 起一笔回测：**不写 kernel** ⇒ k3_after 下默认 event_kernel
+cat > /tmp/bt.json <<'JSON'
+{"strategy":"momentum","initial_capital":1000000,
+ "stock_pool":["000001.SZ","000002.SZ","600000.SH"],
+ "strategy_params":{"lookback_days":10,"top_n":2},
+ "start_date":"2026-10-01","end_date":"2026-12-17",
+ "locked_params":{"fill_timing":"next_open","slippage_rate":0.001,"commission_rate":0.0003}}
+JSON
+curl -s -X POST http://127.0.0.1:8085/api/backtest \
+  -H 'Content-Type: application/json' -d @/tmp/bt.json | tee /tmp/bt-resp.json | jq .
+
+# 判据：
+#   - status == "completed"；
+#   - metrics 非空（至少 total_return / annual_return / sharpe_ratio / max_drawdown 四项）；
+#   - total_trades > 0（夹具给了约 79 个交易日 × 3 票的确定性行情，空结果就是取数链断了）。
+```
+
+**响应 metrics 与 DB 同源核对**（同一 `run_id`，两边必须逐值相等）：
+
+```bash
+RUN_ID=$(jq -r .id /tmp/bt-resp.json)
+
+# 结果面：落盘状态必须是 completed（core 是 run.backtest_results 的唯一写者）
+docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
+  "select result_status from run.backtest_results where run_id='$RUN_ID';"
+
+# 读面：GET 直接读库（不是回放内存里的响应），逐键与 POST 响应比对
+curl -s http://127.0.0.1:8085/api/backtest/$RUN_ID | \
+  jq '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' > /tmp/bt-db.json
+jq '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' /tmp/bt-resp.json > /tmp/bt-post.json
+diff -u /tmp/bt-post.json /tmp/bt-db.json
+
+# 权威归属与内核：必须是 event_kernel + k3_after 的产物
+docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
+  "select engine_version, risk_rules_hash from quant.run_provenance where run_id='$RUN_ID';"
+```
+
+判据：`result_status='completed'`；`diff` 无输出（五键逐值相等）；`engine_version`
+等于 `BUILD_COMMIT`；`risk_rules_hash` 是 64 位小写 hex 且等于 §4.7 的
+`POST /api/risk/resolve` 返回值。任一不成立即算冒烟失败——**不许**把
+「响应有数、库里空」记成通过。
+
+### 5.4 冒烟 B：一笔手工单走完整风控链（裁剪 + 整手）
+
+出厂规则集的 `max_position_weight = 0.12`（risk `SeedFactory` 的
+`global-position-sizing-v1`），mock 账户权益 100,000,000。因此一笔
+**2,000,000 股**的买单目标权重约 18% > 12%，必然被硬边界门裁剪；裁剪收尾按
+A 股整手向下取整（`ValidateOrderQuantity`），报送量必须是 100 的整数倍。
+
+```bash
+# 请求量故意超限；price 省略 ⇒ 由参考价（持仓 → 行情）折算权重
+curl -s -X POST http://127.0.0.1:8085/api/execution/orders \
+  -H 'Content-Type: application/json' \
+  -d '{"symbol":"600000.SH","side":"long","type":"market","quantity":2000000}' \
+  | tee /tmp/order-resp.json | jq .
+```
+
+判据（全部成立才算通过）：
+
+| 断言 | 期望 |
+|---|---|
+| HTTP | **201**（拒绝会是非 2xx + `code`；503 是装配错误，不是风控拒绝） |
+| `risk_chain.preset` | `"manual_order"` |
+| `risk_chain.verdict` | `"adjudicated"`（至少一道门真的判过且放行；裁剪是放行后的数量结论）。若 `"rejected"` 看 `risk_chain.gates` 里 reject 的门；`"not_adjudicated"` 表示适用集里没有任何门判过，属装配错误 |
+| `risk_chain.clip.clipped` | `true`，且 `reasons` 点名硬边界维度 |
+| `requested_quantity` | `2000000` |
+| `clipped_quantity` | `> 0` 且 `< requested_quantity`（≈ 权益 × 12% / 参考价） |
+| `submitted_quantity` | `<= clipped_quantity` 且 `% 100 == 0`（整手） |
+| `order_id` | 非空（mock 通道已受理） |
+| `risk_chain.gates` | 硬边界门 `status="pass"` 且带裁剪量；其余门 `not_evaluated` 并点名缺的取数口 |
+
+```bash
+jq -e '.risk_chain.clip.clipped == true
+       and (.submitted_quantity > 0)
+       and (.submitted_quantity % 100 == 0)
+       and (.submitted_quantity <= .clipped_quantity)
+       and (.order_id != null)' /tmp/order-resp.json
+```
+
+反证腿（同一栈、不必重起）：把 `quantity` 改成 `100`（权重远低于 12%），
+必须 201 且 `risk_chain.clip` **缺省**（`clipped=false`）、`submitted_quantity`
+与请求量一致——证明裁剪不是恒真分支。
+
 
 ## 6. 已知限制
 

@@ -38,8 +38,16 @@
 1. `docker compose --profile full up -d`（把 `risk` :8089 起起来）；
 2. `up` 前显式给 `RISK_SERVICE_RESOLVE_ENABLED=true`，并保证
    `RISK_SERVICE_RESOLVE_URL=http://risk:8089` 在容器网络内可达；
-3. risk 库里有至少一条 `approved` 规则（否则 `no_approved_rules` 同样让 run 失败）；
+3. risk 库里有至少一条 `approved` 规则（否则 `no_approved_rules` 同样让 run 失败）——
+   空库由 risk 启动时的 `SeedFactory` 自动灌四类 global 规则，不需要手工夹具；
 4. risk 若开了 secret，给 analysis 注入 `RISK_SERVICE_RESOLVE_TOKEN`。
+
+> **隔离测试栈（`deploy/compose/isolated-test.override.yml`）自 2026-12-18 起默认满足 1–3**：
+> 覆盖层把 `RISK_SERVICE_RESOLVE_ENABLED` 设为 `true`、URL 钉 `http://risk:8089`、
+> 透传 `RISK_SERVICE_RESOLVE_TOKEN`，并显式钉 `ENGINE_AUTHORITY_PHASE=k3_after`。
+> 因此「按 `docs/STACK-TEST-PREREQ.md` 从零起栈」不再需要临时 override。
+> 镜像构建必须带 `--build-arg BUILD_COMMIT=$(git rev-parse HEAD)`：它同时注入
+> `engine_version` 与 `/healthz.commit`，后者是 devkit e2e-runner 与基线对拍的字段。
 
 复现验证步骤（构建带 `BUILD_COMMIT` 的镜像、只重建 analysis-service、真跑一次并
 与 risk 侧 hash 对拍）见
