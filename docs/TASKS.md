@@ -43,7 +43,7 @@ verified-by: 2026-12-18 `CORE-STACK-SMOKE-BASELINE` 静态收口（Round A 起�
 
 > ✅ 2026-12-18 `CORE-REFERENCE-RUN-METRICS-CONFLICT` · 收口（P0：同内容寻址 run_id 换 metrics 即 `ErrReferenceRunConflict` + HTTP 409；旧 metrics 不再静默保留；真库回归见 `pkg/storage` 与 `cmd/analysis/wiring` 两条 DSN 腿）；原文、选型理由与施工记录见 [归档 · REFERENCE-RUN-METRICS-CONFLICT 收口](archive/tasks-archive-2026-12.md#task-CORE-REFERENCE-RUN-METRICS-CONFLICT)（PR [#65](https://github.com/rx-dev-s/tellurion/pull/65)；merge `25207e1`；CI run `50159155978` `success`，含 Test / Integration tag tests）。
 
-> ✅ 2026-12-18 `CORE-STACK-SMOKE-BASELINE` · 收口（Round A 起栈准备：v3 计划补丁落盘且 sha 与 devkit manifest 一致；隔离栈默认启用 risk 快照 + `k3_after` + `BUILD_COMMIT` 注入；新增行情/日历夹具与两条冒烟判据）。本仓无 Docker / PG，**起栈冒烟未实跑**，判据为静态可验证 + 待用户本地执行。原文与施工记录见本节 [`CORE-STACK-SMOKE-BASELINE`](#core-stack-smoke-baseline)（PR / merge 见回填提交）。
+> ✅ 2026-12-18 `CORE-STACK-SMOKE-BASELINE` · 收口（Round A 起栈准备：v3 计划补丁落盘且 sha 与 devkit manifest 一致；隔离栈默认启用 risk 快照 + `k3_after` + `BUILD_COMMIT` 注入；新增行情/日历夹具与两条冒烟判据）。本仓无 Docker / PG，**起栈冒烟未实跑**，判据为静态可验证 + 待用户本地执行。原文与施工记录见本节 [`CORE-STACK-SMOKE-BASELINE`](#core-stack-smoke-baseline)（PR [#66](https://github.com/rx-dev-s/tellurion/pull/66)；merge `435422e`；CI run `50165050337` `success`，六腿全绿）。
 
 ### CORE-STACK-SMOKE-BASELINE
 
@@ -64,7 +64,7 @@ verified-by: 2026-12-18 `CORE-STACK-SMOKE-BASELINE` 静态收口（Round A 起�
 > - **迁移计数**：按 `allMigrationStatements()` 实算为 **159** 条（迁移编号到 091，账本是**按语句**计数，不是按编号）；文档同时保留 2026-11-12 的 85 行历史读数。
 > - **夹具**：`deploy/seed/isolated-smoke.sql` 灌 `market.trading_calendar`（anchor±窗口工作日）、`market.ohlcv_daily_qfq`（3 票 × 约 79 个工作日，确定性价格）、`market.stocks`、`market.stock_sector_map`；`anchor` 默认 2026-12-17，可 `-v anchor=` 覆盖（手工单参考价窗口 5/30 天，锚点必须贴近执行日）。
 > - **未实跑**：构建沙箱无 `docker` / `psql` / `pg_isready`，两条冒烟（`docs/STACK-TEST-PREREQ.md` §5.3 / §5.4）**未执行**；已把判据写成可机械执行的命令，待有 Docker + PG 的环境按文档执行。
-> - **自查**：`go build ./...`、`go vet ./...`、`gofmt -l .`、`internal/repoguard`、`tools/check_doc_links.py` 结果见 PR 描述（本条目随实现同批提交）。
+> - **自查**：`go build ./...`、`go vet ./...`、`gofmt -l .`、`internal/repoguard`、`tools/check_doc_links.py` 全绿；PR [#66](https://github.com/rx-dev-s/tellurion/pull/66)，merge `435422e`，CI run `50165050337` 六腿全绿（Build & Test / Docker image build / NT sidecar tests / Dual-run alignment gate / Doc link check / agent-compat）。
 
 ### CORE-V2-W5-LIVE-FILL-FEED · 实盘路径缺成交回报流：冷却 / 熔断 / 换手预算在真实链上不可达 [P0] ⛔ 2026-12-01 登记
 
