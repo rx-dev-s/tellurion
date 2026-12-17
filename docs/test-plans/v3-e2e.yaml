@@ -1,0 +1,1496 @@
+# V3.0 系统级 E2E 测试计划（v3-e2e）
+#
+# 定位：与 docs/test-plans/v3.yaml 并行的「产品旅程 + 治理门」执行计划。
+# 硬约束：不得修改 docs/test-plans/v3.yaml —— 它被 tellurion-devkit
+# plans/v3/manifest.yaml 以 sha256 6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471 钉住。
+# 旧用例一律按 ID 复用（例如 TP-G0-01 / TP-G7-01 / TP-G10-01），本文件不复制其正文。
+#
+# 每条 case 的必备字段（16 个）：
+#   id, goal, layer(white|gray|black), phase(round-a|round-b|full), journey(J1-J13|X1-X6),
+#   priority(P0|P1|P2), env, preconditions, steps, oracle, negative_control, evidence,
+#   forbidden_changes, ci(gate|diagnostic|blocked), owner_gate, runner
+#
+# 当前事实（2026-12-18，均为前置状态，不是已通过）：
+#   - 裁剪整手已修（PR #64，42f2daa）：328,718→328,700，执行层 post-clip fail-closed 422；真栈未复验。
+#   - reference metrics 已修（PR #65，25207e1）：同 run_id 换 metrics 返回 409；真库用例在 CI 跑过。
+#   - 起栈材料已刷新（PR #66，435422e）：override 开 risk resolve + k3_after + service token、
+#     BUILD_COMMIT 注入、isolated-smoke.sql；真栈 smoke 未实跑。
+#   - devkit 已有 cmd/e2e-runner（退出码 0/1/2；零用例/全 skip/缺栈/commit 不匹配均非零）；未接真实活栈。
+#   - 迁移账本按语句计 159 条（编号上限 Migration 091，不是 91 条）。
+#   - TP-G0-03 只在 devkit 侧标 not_planned，本仓计划文件没有这条。
+#   - 已知不可用：TinyGo Nightly（需 GitHub workflow scope）、S1 100 轮待无代理复跑、LIVE-FILL-FEED。
+#   - 黑名单门在 core 出厂规则下报 not_configured 属预期，不算失败。
+#   - 仅挂载 core/agent/data/risk/orchestration/broker/ui；strategy、analytics、contracts、kit 未挂载，
+#     相关用例标 blocked (repo-not-mounted) 并写重开条件。
+
+meta:
+  plan_id: v3-e2e
+  repo: tellurion
+  version: 1.0.0
+  date: 2026-12-18
+  owner: 测试工程师（主笔）/ 产品与开发评审后合并（v1.1）
+  baseline: tellurion-docs:docs/design/v3-0-target-design-whitepaper.md
+  pinned_plan: docs/test-plans/v3.yaml
+  pinned_plan_sha256: 6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471
+  case_count: 72
+  priority_distribution: {P0: 62, P1: 10, P2: 0}
+  layer_distribution: {white: 33, gray: 25, black: 14}
+  mounted_repos: [tellurion, tellurion-agent, tellurion-data, tellurion-risk, tellurion-orchestration, tellurion-broker, tellurion-ui]
+  unmounted_repos: [tellurion-strategy, tellurion-analytics, tellurion-contracts, tellurion-kit]
+  reuse_from_v3_yaml: [TP-G0-01, TP-G0-02, TP-G0-04, TP-G0-05, TP-G0-06, TP-G1-04, TP-G1-05, TP-G2-01, TP-G2-02, TP-G2-03, TP-G2-04, TP-G2-05, TP-G2-06, TP-G3-03, TP-G3-04, TP-G3-06, TP-G4-01, TP-G4-02, TP-G4-03, TP-G4-04, TP-G5-01, TP-G5-02, TP-G5-03, TP-G5-04, TP-G5-05, TP-G6-01, TP-G6-02, TP-G6-03, TP-G6-04, TP-G7-01, TP-G7-02, TP-G7-03, TP-G7-04, TP-G7-05, TP-G8-01, TP-G8-02, TP-G8-03, TP-G8-04, TP-G9-01, TP-G9-02, TP-G9-03, TP-G9-04, TP-G10-01, TP-G10-02, TP-G10-03, TP-G11-01, TP-G11-02, TP-G11-03, TP-G11-04]
+
+cases:
+  # ======================= J1 环境/身份就绪 =======================
+  - id: TE-J1-01
+    goal: 隔离栈八服务健康、就绪探针三项 ok
+    layer: gray
+    phase: round-a
+    journey: J1
+    priority: P0
+    env: isolated-stack
+    preconditions:
+      - "隔离栈工程名 tellurion-next 已按 docs/STACK-TEST-PREREQ.md §2 启动并 healthy（core :8085 / orchestration :8088）"
+      - "BUILD_COMMIT 已注入镜像；compose 覆盖层启用 risk resolve 与 ENGINE_AUTHORITY_PHASE=k3_after"
+    steps:
+      - "docker compose -p tellurion-next ps --format '{{.Name}} {{.State}}'"
+      - "curl -sf http://127.0.0.1:8085/readyz"
+      - "curl -sf http://127.0.0.1:8085/healthz"
+    oracle: "退出码 0；容器全部 healthy；readyz 的 checks.database=ok 且 checks.schema=ok；healthz.commit 等于当前 HEAD 的 BUILD_COMMIT"
+    negative_control: "停掉 data-service 或把 BUILD_COMMIT 改成不匹配值 → 本条红（探针缺失/commit 不匹配不得折成通过）"
+    evidence: [command, exit_code, stdout, response_json]
+    forbidden_changes: [deploy/compose/isolated-test.override.yml, docker-compose.yml, Dockerfile.service]
+    ci: gate
+    owner_gate: {required: true, scope: "栈未启动时 inconclusive，不得折成通过；broker 无 /readyz 属设计"}
+    runner: "curl -sf http://127.0.0.1:8085/readyz"
+
+  - id: TE-J1-02
+    goal: 身份与 persona/token 就绪（admin / 人类 reviewer / 普通用户 / service 身份可签发并解析）
+    layer: white
+    phase: round-a
+    journey: J1
+    priority: P0
+    env: hermetic
+    preconditions: ["JWT_SECRET 由测试运行器注入", "persona/token 工厂可用（见 md 需补测试接口）"]
+    steps:
+      - "用 persona/token 工厂签发 admin、human_reviewer、user、service 四类 token"
+      - "go test ./pkg/auth/... ./pkg/authz/... -count=1"
+    oracle: "退出码 0；四类 token 的 role/claims 与预期一致；service token 只能 service 角色；refresh token 不能当 access token；未签发不伪造身份"
+    negative_control: "把 service token 的 role 提升为 admin，或把 refresh token 判为合法 access token → 本条红"
+    evidence: [command, exit_code, junit, token_claims_redacted]
+    forbidden_changes: [pkg/auth/, pkg/authz/, pkg/bootstrap/auth.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./pkg/auth/... ./pkg/authz/... -run 'TestService_IssueAndParse_RoundTrip|TestRefresh_RejectsAccessToken|TestMiddleware_Unavailable_Write503|TestMiddleware_RoleTiers|TestServiceTokenClaims_AreTheOnesTheDeploymentReliesOn' -count=1 -v"
+
+  - id: TE-J1-03
+    goal: 场景夹具与迁移账本就绪（market.* 夹具可灌、迁移账本按语句计 159 条且重放为零）
+    layer: gray
+    phase: round-a
+    journey: J1
+    priority: P0
+    env: isolated-stack
+    preconditions:
+      - "隔离 PG 容器 tellurion-next-pg-1 可连；空库首启已迁移"
+      - "deploy/seed/isolated-smoke.sql 存在（anchor 可覆盖）"
+    steps:
+      - "docker exec -i tellurion-next-pg-1 psql -U postgres -d tellurion -v ON_ERROR_STOP=1 -v anchor=2026-12-17 < deploy/seed/isolated-smoke.sql"
+      - "psql -tAc \"select count(*) from core_schema_migrations\""
+      - "go test ./pkg/storage/ -run 'TestPlanMigrations|TestNewestMigrationIsLast' -count=1 -v"
+      - "go test ./cmd/paperday/ -run TestPaperDayDBMigrationReplayZero -count=1 -v"
+    oracle: "夹具 SQL 退出码 0；core_schema_migrations 按语句计数 count=159（不是 91）；重启/重放零新增行；迁移信封无重复"
+    negative_control: "手工插一条伪造迁移行使 count!=159，或让迁移重放再次写入 → 本条红"
+    evidence: [command, exit_code, stdout, db_row]
+    forbidden_changes: [pkg/storage/postgres.go, deploy/seed/isolated-smoke.sql]
+    ci: gate
+    owner_gate: {required: true, scope: "159 是语句数不是 Migration 编号；若代码变更导致计数变化必须先改本判据"}
+    runner: "go test ./pkg/storage/ -run 'TestPlanMigrations|TestNewestMigrationIsLast' -count=1 -v"
+
+  # ======================= J2 手工回测 =======================
+  - id: TE-J2-01
+    goal: 手工回测主链：completed、invalid_reasons 为空、provenance 五个身份非空
+    layer: gray
+    phase: round-a
+    journey: J2
+    priority: P0
+    env: isolated-stack
+    preconditions:
+      - "TE-J1-01 与 TE-J1-03 通过；夹具窗口 2026-10-01..2026-12-17 已就绪"
+      - "POST /api/backtest 请求体由场景 fixture loader 写入 /tmp/te-j2-01-bt.json"
+    steps:
+      - "POST /api/backtest（strategy=momentum，显式 stock_pool，locked_params 固定 fill_timing/slippage/commission）"
+      - "psql 查 run.backtest_results 与 quant.run_provenance 对应 run_id 行"
+      - "GET /api/backtest/{id}/report 与 POST 响应逐键比对"
+    oracle: "HTTP 200；status=completed；invalid_reasons 为空（缺省或 []）；quant.run_provenance 五个身份 run_spec_hash / dataset_snapshot_hash / artifact_hash / version_hash / params_hash 均非空，risk_rules_hash 为 64 位 hex，definition_binding/protocol_binding 为显式 unbound 而非空；响应 metrics 与 DB 同源五键逐值相等"
+    negative_control: "把任一 provenance 哈希写空，或让 invalid run 仍返回 completed → 本条红；响应有数但库里空同样判失败"
+    evidence: [command, exit_code, response_json, db_row, stdout]
+    forbidden_changes: [pkg/backtest/provenance.go, pkg/analysis/, cmd/analysis/handlers_backtest.go]
+    ci: gate
+    owner_gate: {required: true, scope: "真栈未实跑前只记前置；不得把静态检查写成真栈通过"}
+    runner: "curl -sS -X POST http://127.0.0.1:8085/api/backtest -H 'Content-Type: application/json' -d @/tmp/te-j2-01-bt.json | tee /tmp/te-j2-01-resp.json | jq -e '.status==\"completed\" and ((.invalid_reasons // [])|length)==0'"
+
+  - id: TE-J2-02
+    goal: 同窗口同口径重复跑结果一致（确定性）
+    layer: white
+    phase: round-b
+    journey: J2
+    priority: P0
+    env: hermetic
+    preconditions: ["无时间/随机源参与结果"]
+    steps:
+      - "连续两次相同参数执行回测并比较 canonical 结果"
+      - "go test ./pkg/backtest/ -run 'TestEngine_DeterministicReplay|TestEngine_SameInputProducesSameResult|TestEngine_DefaultSeedIsDeterministicNotWallClock|TestEngineSignalSequence_TwentyRunsIdentical' -count=1 -v"
+    oracle: "退出码 0；同窗口同口径两次结果逐字节一致（seed/时间不进入结果）"
+    negative_control: "在引擎里注入 wall-clock 或 rand 作为 seed → 本条红"
+    evidence: [command, exit_code, junit, result_hash]
+    forbidden_changes: [pkg/backtest/engine.go, pkg/backtest/engine_daily.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./pkg/backtest/ -run 'TestEngine_DeterministicReplay|TestEngine_SameInputProducesSameResult|TestEngine_DefaultSeedIsDeterministicNotWallClock|TestEngineSignalSequence_TwentyRunsIdentical' -count=1 -v"
+
+  - id: TE-J2-03
+    goal: 跌停日止损不成交、次日顺延
+    layer: white
+    phase: round-b
+    journey: J2
+    priority: P0
+    env: hermetic
+    preconditions: ["fixture 含跌停日与次日恢复可成交 bar"]
+    steps:
+      - "构造持仓 + 跌停日触发止损，验证当日不成交"
+      - "推进到次一交易日，验证止损顺延成交"
+      - "go test ./pkg/backtest/ -run 'TestProcessStopLosses_DefersLimitDownThenFillsNextDay|TestF1_StopLossHaltedBarWithSameDayBuy' -count=1 -v"
+    oracle: "退出码 0；跌停日止损 order 不成交且保留挂起意图；次日按顺延价成交；同 bar 买入不被误判为可卖"
+    negative_control: "允许跌停日按跌停价强制成交，或次日丢弃挂起止损 → 本条红"
+    evidence: [command, exit_code, junit, fill_events]
+    forbidden_changes: [pkg/backtest/engine_f1_exit_tradability.go, pkg/backtest/engine_daily.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./pkg/backtest/ -run 'TestProcessStopLosses_DefersLimitDownThenFillsNextDay|TestF1_StopLossHaltedBarWithSameDayBuy' -count=1 -v"
+
+  - id: TE-J2-04
+    goal: 未知字段/非法参数一律 400 点名，不静默忽略
+    layer: black
+    phase: round-a
+    journey: J2
+    priority: P0
+    env: isolated-stack
+    preconditions: ["隔离栈 healthy；已认证写面身份（user/admin token）"]
+    steps:
+      - "POST /api/backtest 带未知字段 unknown_field"
+      - "POST /api/backtest 带非法枚举或未知 strategy_params 键"
+      - "对照合法请求必须 200"
+    oracle: "未知字段返回 400 且错误体点名具体字段名/枚举值；合法请求 200；拒绝路径零 run 写入"
+    negative_control: "打开 DisallowUnknownFields 开关或把未知字段静默丢弃 → 本条红"
+    evidence: [command, exit_code, response_json]
+    forbidden_changes: [cmd/analysis/handlers_backtest.go, pkg/backtest/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "curl -sS -o /tmp/te-j2-04.json -w '%{http_code}' -X POST http://127.0.0.1:8085/api/backtest -H 'Content-Type: application/json' -H \"Authorization: Bearer $USER_TOKEN\" -d '{\"strategy\":\"momentum\",\"unknown_field\":1}'"
+
+  - id: TE-J2-05
+    goal: reference metrics 冲突语义：同 run_id 换 metrics 返回 409
+    layer: gray
+    phase: round-a
+    journey: J2
+    priority: P0
+    env: temp-db
+    preconditions:
+      - "一次性测试库已迁移（make test / testrun 提供 TEST_DATABASE_DSN）"
+      - "现状：PR #65（25207e1）已修，真库用例在 CI 跑过；本地未实跑需如实记录"
+    steps:
+      - "保存同内容寻址 run_id 的 reference run（metrics A）"
+      - "同 run_id 换 metrics B 再保存，断言 ErrReferenceRunConflict / HTTP 409"
+      - "同 run_id 同 metrics 重放，断言幂等成功"
+    oracle: "退出码 0；换 metrics 返回 409/CONFLICT 且旧 metrics 不被静默覆盖；同 metrics 重放幂等；HTTP 映射由装配层测试钉住"
+    negative_control: "去掉 metrics_json 冲突条件（只比 run_id）→ 换 metrics 静默成功，本条红"
+    evidence: [command, exit_code, junit, db_row]
+    forbidden_changes: [pkg/storage/backtest_results.go, cmd/analysis/wiring/, pkg/storage/reference_runs_test.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test -tags=integration ./pkg/storage/ -run 'TestIntegration_ReferenceRuns_RoundTripAndConflict|TestIntegration_ReferenceRuns_MetricsDriftIsConflict' -count=1 -v"
+
+  # ======================= J3 数据准备 =======================
+  - id: TE-J3-01
+    goal: 数据同步触发经 core 反代到 data，core 只读 market.* 且显式 schema 限定
+    layer: gray
+    phase: round-b
+    journey: J3
+    priority: P0
+    env: isolated-stack
+    preconditions: ["data-service :8081 healthy；core :8085 反代 /api/sync/*；夹具有限窗口"]
+    steps:
+      - "触发同步作业并观察 /api/sync/* 返回（或确认测试窗口夹具已由 data 落库）"
+      - "验证 core 只读 market.ohlcv_daily_qfq / market.ohlcv_minute / market.stock_sector_map / market.market_activity"
+      - "运行 devkit schema 限定探针"
+    oracle: "退出码 0；core 非测试源码的 market 表 SQL 一律带 market. 前缀；裸名静默读空表即红；data 是 market.* 唯一 writer"
+    negative_control: "把任一 FROM market.ohlcv_daily_qfq 改回裸名 → 探针红；core 新增 market.* 建表 → 红"
+    evidence: [command, exit_code, junit, stdout]
+    forbidden_changes: [pkg/marketdata/, pkg/expression/, pkg/storage/postgres.go]
+    ci: gate
+    owner_gate: {required: true, scope: "是否有第五张直读表需要新裁决"}
+    runner: "cd ../tellurion-devkit && V3_TARGET_REPO=/workspace/tellurion-blf90xdt go test ./probes/ -run TestProbe_MarketSQLIsSchemaQualified -v"
+
+  - id: TE-J3-02
+    goal: 不用今日成分回测历史（UniverseSpec 按 as_of 解析，退市成员可见）
+    layer: gray
+    phase: round-b
+    journey: J3
+    priority: P0
+    env: hermetic
+    preconditions: ["../tellurion-data 已挂载并 checkout 到与 core 对齐的 pin"]
+    steps:
+      - "cd ../tellurion-data && go test ./internal/universe/ -count=1"
+    oracle: "退出码 0；as_of 越界拒绝；历史成分按生效区间解析；退市成员可见；用当前成分替代 as_of 解析被拒"
+    negative_control: "把当前成分当成历史 as_of 成分 → TestUniverseResolutionRetrospectiveNotPIT 红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [../tellurion-data/internal/universe/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-data && go test ./internal/universe/ -run 'TestUniverseResolutionRetrospectiveNotPIT|TestDelistedMembership|TestAsOfOutOfRange' -count=1 -v"
+
+  - id: TE-J3-03
+    goal: 行情可空字段语义（null≠0）、数据归属与零未来访问
+    layer: white
+    phase: round-b
+    journey: J3
+    priority: P0
+    env: hermetic
+    preconditions: ["DATA-OHLCV-NULLABLE-FIELDS 口径：Turnover *float64 / TradeDays *int"]
+    steps:
+      - "go test ./pkg/marketdata/... -count=1"
+      - "go test ./internal/repoguard/ -run 'TestNoFutureAccess|TestNoFutureAccessSelfTest' -count=1 -v"
+      - "go test ./internal/repoguard/ -run 'TestRetiredDataPlaneTablesHaveNoInlineDDL' -count=1 -v"
+    oracle: "退出码 0；Turnover/TradeDays 缺失为 nil 且不被折成 0；未来数据访问只允许唯一 PIT 入口；core 对 market.* 零建表（index_daily 例外已裁决）"
+    negative_control: "把 nil 当 0 处理，或在引擎自建第二套 PIT 过滤器，或新增 market.* CREATE TABLE → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [pkg/marketdata/, internal/repoguard/no_future_access_test.go, pkg/storage/postgres.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./pkg/marketdata/... -count=1"
+
+  # ======================= J4 AI 探索与采纳 =======================
+  - id: TE-J4-01
+    goal: AI 探索→校验→回测→采纳 用户主链可跑通
+    layer: black
+    phase: round-b
+    journey: J4
+    priority: P0
+    env: isolated-stack
+    preconditions:
+      - "ai-service :8086 healthy 且镜像由 agent HEAD 构建（防旧镜像 404 退化 unavailable）"
+      - "core 反代四族 AI 路由 /api/copilot /api/pipeline /api/explore /api/tools"
+    steps:
+      - "通过 /api/explore 发起一次探索（自然语言→intent→YAML→表达式策略）"
+      - "经 /api/expression/validate 与 /api/backtest 校验并运行"
+      - "走人工 review/采纳路径，确认记录落审计表"
+    oracle: "链路上每个 HTTP 响应为 2xx 或明确业务 4xx；探索产物带可回放 run_id 与定义身份；采纳动作必须由人类身份批准，agent 身份被拒；AI 不得直连数据库/读文件"
+    negative_control: "用 agent 身份调用批准接口，或把 AI 产出的非法 YAML 直接跑成 completed → 本条红"
+    evidence: [command, exit_code, response_json, run_id, audit_row]
+    forbidden_changes: [../tellurion-agent/pkg/ai/, cmd/analysis/handlers_ai_proxy.go]
+    ci: diagnostic
+    owner_gate: {required: true, scope: "S1 100 轮待无代理复跑，本条不代表 S1 出口"}
+    runner: "cd ../tellurion-agent && go test ./pkg/ai/... -count=1"
+
+  - id: TE-J4-02
+    goal: core 无 AI 实现，四族 AI 路由纯反代且入口唯一
+    layer: white
+    phase: round-b
+    journey: J4
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./internal/repoguard/ -run 'TestAILayerIsGoneFromCore|TestRetiredAITablesHaveNoInlineDDL|TestAIStorageLegacyFilesAreGone|TestNoProductionWritesToRetiredAITables' -count=1 -v"
+      - "go test ./cmd/analysis/ -run 'TestAIProxy_TerminalEvalIsExactPath|TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv' -count=1 -v"
+    oracle: "退出码 0；core 无 pkg/ai/** 与旧 AI 表；AI 路由只做纯反代，terminal-eval 精确路径，目标不可解析时首调即失败并点名 env"
+    negative_control: "在 core 新建 pkg/ai/ 或让代理回落本地生成 → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [cmd/analysis/handlers_ai_proxy.go, internal/repoguard/ai_layer_gone_test.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./internal/repoguard/ -run 'TestAILayerIsGoneFromCore|TestRetiredAITablesHaveNoInlineDDL|TestAIStorageLegacyFilesAreGone' -count=1 -v"
+
+  - id: TE-J4-03
+    goal: AI 生成的表达式/策略定义遇未知字段或未知枚举 400 并点名
+    layer: black
+    phase: round-b
+    journey: J4
+    priority: P0
+    env: isolated-stack
+    preconditions: ["core :8085 可写；/api/expression/validate 已挂载"]
+    steps:
+      - "POST /api/expression/validate 带未知字段"
+      - "POST /api/backtest 带格式错误 definition_hash 或未知枚举"
+      - "对照合法表达式返回 200"
+    oracle: "未知字段/未知枚举返回 400 且错误体点名具体字段或枚举值；合法表达式 200；不得把畸形身份静默忽略后执行"
+    negative_control: "放开未知字段或跳过 definition_hash 校验 → 本条红"
+    evidence: [command, exit_code, response_json]
+    forbidden_changes: [cmd/analysis/handlers_expression.go, pkg/expression/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "curl -sS -o /tmp/te-j4-03.json -w '%{http_code}' -X POST http://127.0.0.1:8085/api/expression/validate -H 'Content-Type: application/json' -d '{\"expression\":\"close > ma(close,5)\",\"unknown_field\":1}'"
+
+  - id: TE-J4-04
+    goal: 采纳/晋级审批不可自批：agent 身份被拒，人类 reviewer 与 approver 分离
+    layer: gray
+    phase: round-b
+    journey: J4
+    priority: P0
+    env: hermetic
+    preconditions: ["../tellurion-orchestration 已挂载；promotion review 接口可用"]
+    steps:
+      - "cd ../tellurion-orchestration && go test ./internal/promotion/ ./internal/httpapi/ -run 'TestAgentCannotApprove|TestPromotionReviewEndpoint' -count=1 -v"
+      - "反证：人类 reviewer 批准不等于 approver 批准"
+    oracle: "退出码 0；agent: 前缀身份批准一律拒（服务层报错、HTTP 400 agent_cannot_approve）；reviewer ≠ approver 不可互借"
+    negative_control: "去掉 actor 的 agent: 前缀校验，或让 reviewer 直接充当 approver → 本条红"
+    evidence: [command, exit_code, junit, response_code]
+    forbidden_changes: [../tellurion-orchestration/internal/promotion/, ../tellurion-orchestration/internal/httpapi/api.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/promotion/ ./internal/httpapi/ -run 'TestAgentCannotApprove|TestPromotionReviewEndpoint' -count=1 -v"
+
+  # ======================= J5 WFA / 批量 =======================
+  - id: TE-J5-01
+    goal: WFA 报告 folds 与表单一致、oos_status=locked、leakage_control 自证块齐备
+    layer: gray
+    phase: round-a
+    journey: J5
+    priority: P0
+    env: isolated-stack
+    preconditions:
+      - "隔离栈 healthy；/api/walkforward 可用；测试窗口足够多折且含 purge/embargo"
+      - "locked OOS 配置由 fixture 提供"
+    steps:
+      - "POST /api/walkforward，记录请求中的 folds/windows 配置"
+      - "比对响应 windows 的切窗边界、purge/embargo 与表单一致"
+      - "检查 leakage_control.oos_status 与 digest"
+    oracle: "HTTP 200；folds/windows 数量与边界逐项等于表单；leakage_control 存在且 oos_status=locked；os_valid 与报告语义一致；digest 与同一日历+参数可复算"
+    negative_control: "少一折/改折边界仍返回 200，或省掉 leakage_control / 把 oos_status 写成 unlocked 冒充通过 → 本条红"
+    evidence: [command, exit_code, response_json, digest]
+    forbidden_changes: [cmd/analysis/handlers_walkforward.go, cmd/analysis/walkforward_leakage.go]
+    ci: gate
+    owner_gate: {required: true, scope: "真栈 WFA 未实跑；不得以 handler 单测冒充真栈"}
+    runner: "go test ./cmd/analysis/ -run 'TestAD3_AD4_AD5_WalkForwardTriState|TestF3_WFAWireContract|TestADV_LockOmission_CannotBypass|TestWriteWalkForwardReport_MergeKeepsNonFiniteSemantics' -count=1 -v"
+
+  - id: TE-J5-02
+    goal: WFA 请求未知字段 400 fail-closed
+    layer: black
+    phase: round-b
+    journey: J5
+    priority: P0
+    env: isolated-stack
+    preconditions: ["隔离栈 healthy；已认证 token"]
+    steps:
+      - "POST /api/walkforward 带未知字段"
+      - "POST /api/walkforward 带非法枚举/未知参数键"
+      - "合法请求对照 200 且带 leakage_control"
+    oracle: "未知字段返回 400 并点名具体字段；不产生任何后台任务或落库行；合法请求 200"
+    negative_control: "忽略未知字段继续执行，或把 400 改成 200 → 本条红"
+    evidence: [command, exit_code, response_json]
+    forbidden_changes: [cmd/analysis/handlers_walkforward.go, pkg/backtest/walkforward/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "curl -sS -o /tmp/te-j5-02.json -w '%{http_code}' -X POST http://127.0.0.1:8085/api/walkforward -H 'Content-Type: application/json' -H \"Authorization: Bearer $USER_TOKEN\" -d '{\"windows\":[{\"start\":\"2026-01-01\",\"end\":\"2026-02-01\"}],\"unknown_field\":1}'"
+
+  - id: TE-J5-03
+    goal: 批量/异步 WFA 经 orchestration 排队、worker 领取并回写结果（幂等）
+    layer: gray
+    phase: round-b
+    journey: J5
+    priority: P0
+    env: isolated-stack
+    preconditions:
+      - "orchestration :8088、worker 已起（--profile orchestration-worker）且与 core 同库"
+      - "core 异步提交带幂等键"
+    steps:
+      - "POST 异步 /api/backtest 或 /api/batch 提交任务，重复同幂等键提交一次"
+      - "等待 worker 完成；查询 job 状态与结果"
+      - "同幂等键不同口径再次提交，断言 409"
+    oracle: "同幂等键只提交一次且结果同源；不同口径冲突 409；任务终态为 completed/invalid 之一并带证据；worker 不写错库"
+    negative_control: "让同幂等键重复提交产生两条 run，或不同口径返回 200 → 本条红"
+    evidence: [command, exit_code, response_json, db_row]
+    forbidden_changes: [cmd/analysis/handlers_backtest.go, cmd/analysis/handlers_batch.go, cmd/worker/]
+    ci: gate
+    owner_gate: {required: true, scope: "异步 worker 需真实起栈，缺 worker 时 inconclusive"}
+    runner: "go test ./cmd/analysis/ -run 'TestBacktestPost_ExplicitAsyncReachesOrchestration|TestIdempotency_AsyncReplaySubmitsOnce|TestIdempotency_AsyncOrchestrationConflictBecomes409' -count=1 -v"
+
+  - id: TE-J5-04
+    goal: UI 上屏 leakage_control 与 oos_status=locked（关键回归）
+    layer: black
+    phase: round-a
+    journey: J5
+    priority: P0
+    env: ui-stack
+    preconditions: ["UI 与隔离栈同源构建；浏览/Playwright 可访问 WFA 结果页"]
+    steps:
+      - "cd ../tellurion-ui && 执行 WFA/leakage 相关 Playwright 用例（workers=1）"
+      - "截取页面证据与 DOM 断言：leakage_control、oos_status=locked 可见"
+    oracle: "退出码 0；页面可见 leakage_control 区块与 oos_status=locked；缺字段时页面显示 unavailable/缺失而不是伪装 locked"
+    negative_control: "把 leakage_control 从响应/页面移除或折叠成不可见 → 本条红"
+    evidence: [command, exit_code, screenshot, dom_snapshot]
+    forbidden_changes: [../tellurion-ui/e2e/, ../tellurion-ui/src/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-ui && npx playwright test --workers=1 -g 'walkforward|leakage|WFA'"
+
+  # ======================= J6 纸面与手工单风控 =======================
+  - id: TE-J6-01
+    goal: 裁剪后 broker 收到合法整手量（600000.SH 328,700）或明确 422 order_clip_unexecutable
+    layer: white
+    phase: round-a
+    journey: J6
+    priority: P0
+    env: hermetic
+    preconditions:
+      - "现状：PR #64（42f2daa）已修 328,718→328,700 且执行层 post-clip fail-closed 422；真栈未复验"
+      - "A 股主板整手规则可从 pkg/risk/lot.go 加载"
+    steps:
+      - "构造 600000.SH 流动性裁剪场景，断言 risk_chain.clip.quantity=328700 且 RawQuantity=328718 保留"
+      - "经执行入口提交，断言 broker 收到的提交量为 100 的整数倍（328,700），或不可执行时返回 422 order_clip_unexecutable"
+      - "跑订单链裁剪整手与执行层消费的结构守卫"
+    oracle: "裁剪量 328,700（向下整手、不抬升突破上限）；broker 收到 328,700 合法整手量，或明确 422 code=order_clip_unexecutable；绝不出现 328,718 报单"
+    negative_control: "回退 finalizeClipLot 或让执行入口按 requested_quantity 报单 → 本条红（328,718 必须被拦住）"
+    evidence: [command, exit_code, junit, clip_result, response_code]
+    forbidden_changes: [pkg/risk/order_chain.go, pkg/risk/lot.go, cmd/analysis/handlers_execution.go]
+    ci: gate
+    owner_gate: {required: true, scope: "真栈复验未跑，本条当前只能证明已修订的代码路径；不得写已通过真栈"}
+    runner: "go test ./pkg/risk/ -run 'TestOrderChainClipLotRoundingBoardAware|TestOrderChainLiquidityClipExposesQuantity|TestClipResultClippingGate' -count=1 -v && go test ./cmd/analysis/ -run 'TestExecution_LiquidityClipDrivesSubmittedQuantity|TestClipSubmissionConsumesChainClipAndValidates' -count=1 -v && go test ./internal/repoguard/ -run 'TestOrderChainClipFinalizesLotWithBoardRules|TestExecutionOrderSubmitConsumesChainClip' -count=1 -v"
+
+  - id: TE-J6-02
+    goal: 减仓不被开仓侧裁剪截断；裁到 0 拒绝
+    layer: white
+    phase: round-a
+    journey: J6
+    priority: P0
+    env: hermetic
+    preconditions: ["手工单风控链已装配"]
+    steps:
+      - "卖出减仓单在存在开仓侧裁剪配置时提交，断言不被裁剪截断"
+      - "构造裁后量为 0 / 不足一手的开仓单，断言明确拒绝（不按原量报单）"
+      - "go test ./cmd/analysis/ -run 'TestExecution_ReduceOrderIsNotTruncatedByOpenSideClip|TestExecution_ClipToZeroRejectsInsteadOfSubmittingRequested|TestExecution_ClipBelowOneLotRejectsInsteadOfSubmittingRequested' -count=1 -v"
+    oracle: "卖出减仓量不被开仓侧裁剪截断；裁到 0 或不足一手返回明确拒绝（422 order_clip_unexecutable 或既有拒单码），broker 零报单；未裁剪订单保持 requested_quantity"
+    negative_control: "对卖出套用开仓侧裁剪，或裁到 0 仍按原量提交 → 本条红"
+    evidence: [command, exit_code, junit, response_code]
+    forbidden_changes: [cmd/analysis/handlers_execution.go, pkg/risk/order_chain.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./cmd/analysis/ -run 'TestExecution_ReduceOrderIsNotTruncatedByOpenSideClip|TestExecution_ClipToZeroRejectsInsteadOfSubmittingRequested|TestExecution_ClipBelowOneLotRejectsInsteadOfSubmittingRequested|TestExecution_UnclippedOrderKeepsRequestedQuantity' -count=1 -v"
+
+  - id: TE-J6-03
+    goal: 真栈手工单完整风控链：risk 快照生效、裁剪整手、黑名单未配置报 not_configured 属预期
+    layer: gray
+    phase: round-a
+    journey: J6
+    priority: P0
+    env: isolated-stack
+    preconditions:
+      - "隔离栈 risk 快照已启用（RISK_SERVICE_RESOLVE_ENABLED=true + service token）"
+      - "mock 通道；账户权益 100,000,000；参考价窗口夹具已灌"
+      - "黑名单门在 core 出厂规则下报 not_configured 属预期，不算失败"
+    steps:
+      - "POST /api/execution/orders 提交 600000.SH 买入 2,000,000 股（或脚本构造等价超限单）"
+      - "断言 HTTP 201 或明确 422 order_clip_unexecutable；risk_chain.preset=manual_order、verdict=adjudicated"
+      - "断言 submitted_quantity>0 且 %100==0 且 <=clipped_quantity；broker 收到该整手量"
+      - "反证：quantity=100 时 201 且不触发 clip"
+    oracle: "201 时 submitted_quantity 为合法整手（如 600000.SH 328,700）且被 broker 接受；不可执行时 422 code=order_clip_unexecutable；risk_chain.gates 中未适用门为 not_evaluated 并点名缺取数口；黑名单 not_configured 如实呈现且不判失败"
+    negative_control: "把 quantity=100 也恒真裁剪，或把 not_evaluated 改写成 pass，或提交非整手量 → 本条红"
+    evidence: [command, exit_code, response_json, broker_ledger_row]
+    forbidden_changes: [pkg/risk/order_chain.go, cmd/analysis/handlers_execution.go, deploy/compose/isolated-test.override.yml]
+    ci: gate
+    owner_gate: {required: true, scope: "真栈复验未跑；黑名单 not_configured 属预期，需 owner 确认后再判"}
+    runner: "curl -sS -o /tmp/te-j6-03.json -w '%{http_code}' -X POST http://127.0.0.1:8085/api/execution/orders -H 'Content-Type: application/json' -d '{\"symbol\":\"600000.SH\",\"side\":\"long\",\"type\":\"market\",\"quantity\":2000000}'"
+
+  - id: TE-J6-04
+    goal: 纸面日循环 HTTP 面：同日幂等、乱序 409、拒绝不推进
+    layer: black
+    phase: round-a
+    journey: J6
+    priority: P0
+    env: isolated-stack
+    preconditions: ["paperday 服务 :8092 healthy；预注册 Spec 与基线可用；service token 可调用"]
+    steps:
+      - "POST /api/paper/run-day 首次推进并记录结果"
+      - "同日重复提交，断言响应等值与不重复推进"
+      - "提交乱序日期，断言 409；提交被拒模型决策/基线未完成场景，断言不推进"
+    oracle: "同日重打响应等值且状态不变；乱序 409；基线未完成/无效返回诚实错误（非 200 假装完成）；每次推进状态变化可审计"
+    negative_control: "同日重复推进改变仓位，或乱序返回 200 → 本条红"
+    evidence: [command, exit_code, response_json, db_row]
+    forbidden_changes: [cmd/paperday/handlers_paper.go, cmd/paperday/runner.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./cmd/paperday/ -run 'TestRunDaySameDayIdempotent|TestRunDayOutOfOrderRejected|TestRunDayBaselineNotCompleted|TestRunDayModelRejectionDoesNotAdvance' -count=1 -v"
+
+  # ======================= J7 协议→证据→八级晋级→策略资产 =======================
+  - id: TE-J7-01
+    goal: 协议登记与 trial 身份/attempt 单调（唯一键 (protocol_hash, trial_id)）
+    layer: gray
+    phase: round-a
+    journey: J7
+    priority: P0
+    env: isolated-stack
+    preconditions: ["../tellurion-orchestration 已挂载并连隔离 PG；research 表已迁移"]
+    steps:
+      - "cd ../tellurion-orchestration && go test ./internal/research/ -run 'TestTrialRetryCounts|TestReplayKeyConflictAcrossTrials' -count=1 -v"
+      - "反证：同 trial 重试 attempt 从 1 单调递增；同 trial_id 跨幂等键冲突被拒"
+    oracle: "退出码 0；attempt 失败也计数且单调；跨 trial 幂等键冲突被拒；协议身份可由 protocol_hash 追溯"
+    negative_control: "把 attempt 自增改成常量，或允许跨 trial 复用幂等键 → 本条红"
+    evidence: [command, exit_code, junit, db_row]
+    forbidden_changes: [../tellurion-orchestration/internal/research/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/research/ -run 'TestTrialRetryCounts|TestReplayKeyConflictAcrossTrials' -count=1 -v"
+
+  - id: TE-J7-02
+    goal: 证据必填要素与缺证据逐项点名（V1 门槛）
+    layer: white
+    phase: round-b
+    journey: J7
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./internal/champion/ -run TestV1Gate -count=1 -v"
+      - "反证：缺任一 V1 要素或 OOS 结论时 Allowed=false 且 Missing 点名具体要素"
+    oracle: "退出码 0；缺证据时 Allowed=false、Rejections 含 missing_evidence、Missing 逐项点名（不得合并成笼统证据不足）"
+    negative_control: "把缺失证据合并成笼统文案或默认放行 → 本条红"
+    evidence: [command, exit_code, junit, rejection_list]
+    forbidden_changes: [internal/champion/stage_gate.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./internal/champion/ -run TestV1Gate -count=1 -v"
+
+  - id: TE-J7-03
+    goal: 八级晋级相邻迁移与八态退役闭集（跳级/终态出边/非法边一律拒）
+    layer: white
+    phase: round-b
+    journey: J7
+    priority: P0
+    env: blocked (repo-not-mounted)
+    preconditions:
+      - "blocked (repo-not-mounted): ../tellurion-contracts 未挂载"
+      - "重开条件：挂载 tellurion-contracts 并按 core pin v0.34.0 checkout 后复跑本 runner；不得用 core 本地桩假装覆盖"
+    steps:
+      - "cd ../tellurion-contracts && go test ./promotion/... ./lifecycle/... -count=1"
+      - "反证：在边表放开一条跳级边或终态出边必须变红"
+    oracle: "退出码 0；八级晋级只允许相邻步；八态闭集；跳级、终态出边、非法边均被拒"
+    negative_control: "在边表里放开一条跳级边或终态出边 → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [../tellurion-contracts/promotion/, ../tellurion-contracts/lifecycle/]
+    ci: blocked
+    owner_gate: {required: true, scope: "repo 未挂载，未覆盖；重开条件满足后由 owner 复验"}
+    runner: "cd ../tellurion-contracts && go test ./promotion/... ./lifecycle/... -count=1"
+
+  - id: TE-J7-04
+    goal: 策略资产登记与八态退役迁移留痕（reason/evidence/approver/rollback，append-only）
+    layer: gray
+    phase: round-b
+    journey: J7
+    priority: P0
+    env: blocked (repo-not-mounted)
+    preconditions:
+      - "blocked (repo-not-mounted): ../tellurion-strategy 与 ../tellurion-contracts 均未挂载"
+      - "重开条件：挂载 strategy 与 contracts 并对齐版本后复跑；资产写入与生命周期校验不跨仓伪造"
+    steps:
+      - "cd ../tellurion-strategy && go test ./internal/lifecycle/ -run 'TestAppendDerivesCurrentFromLatest|TestAppendRejectsHistoricalViolations|TestAppendRejectsAgentApprover|TestSnapshotEchoesFreezes' -count=1 -v"
+      - "对照 contracts lifecycle 迁移校验用例（TE-J7-03 复用）"
+    oracle: "退出码 0；每次迁移含 reason/actor/approver/evidence_refs/rollback；历史迁移全量可读、重复 ID 拒、当前态由最新行派生；agent 不能作 approver"
+    negative_control: "去掉必填字段校验或允许覆盖/删除历史迁移 → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [../tellurion-strategy/internal/lifecycle/]
+    ci: blocked
+    owner_gate: {required: true, scope: "repo 未挂载，未覆盖；重开条件满足后由 owner 复验"}
+    runner: "cd ../tellurion-strategy && go test ./internal/lifecycle/ -run 'TestAppendDerivesCurrentFromLatest|TestAppendRejectsHistoricalViolations|TestAppendRejectsAgentApprover|TestSnapshotEchoesFreezes' -count=1 -v"
+
+  - id: TE-J7-05
+    goal: 晋级审批 HTTP 面：agent 不可自批，reviewer 与 approver 必须分离
+    layer: black
+    phase: round-a
+    journey: J7
+    priority: P0
+    env: isolated-stack
+    preconditions: ["orchestration :8088 healthy；orchestration 审批端点可用；人类 reviewer/approver token 与 agent token 由 persona 工厂签发"]
+    steps:
+      - "用 agent: 身份调用晋级批准端点，断言 400 agent_cannot_approve"
+      - "用同一人类身份同时充当 reviewer 与 approver，断言被拒"
+      - "用两位不同人类身份分别 review 与 approve，断言成功并留审计"
+    oracle: "agent 批准 400 agent_cannot_approve；reviewer 与 approver 若为同一人被拒；两位不同人类通过并落审计行（actor/时间/结论）"
+    negative_control: "去掉 agent: 前缀校验或允许 reviewer 自批 → 本条红"
+    evidence: [command, exit_code, response_json, audit_row]
+    forbidden_changes: [../tellurion-orchestration/internal/promotion/, ../tellurion-orchestration/internal/httpapi/api.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "curl -sS -o /tmp/te-j7-05.json -w '%{http_code}' -X POST http://127.0.0.1:8088/api/promotions/approve -H 'Content-Type: application/json' -H 'X-Actor: agent:explorer' -d '{\"promotion_id\":\"fixture-1\",\"decision\":\"approved\"}'"
+
+  # ======================= J8 备份 / 恢复 / 升级（P1 边界） =======================
+  - id: TE-J8-01
+    goal: 隔离库备份→破坏→恢复演练可还原且数据一致
+    layer: gray
+    phase: full
+    journey: J8
+    priority: P1
+    env: isolated-stack
+    preconditions:
+      - "隔离 PG tellurion-next-pg-1 已有夹具与至少一条 run 结果；严禁触碰宿主 5432 与项目 tellurion"
+      - "备份留存到隔离目录"
+    steps:
+      - "pg_dump 逻辑备份隔离库"
+      - "删除一条已写入的 run_evidence/backtest_results 行（或整表 truncate 隔离副本）"
+      - "pg_restore/psql 还原并核对行数与关键值"
+    oracle: "备份与恢复退出码 0；恢复后关键表行数/哈希与备份前一致；宿主库零连接；恢复过程可重放幂等"
+    negative_control: "跳过恢复直接查内存态，或连接到宿主 5432 → 本条判无效/红"
+    evidence: [command, exit_code, stdout, row_count_diff]
+    forbidden_changes: [tools/pg_backup_drill.ps1, deploy/compose/isolated-test.override.yml]
+    ci: diagnostic
+    owner_gate: {required: true, scope: "恢复演练属 Full 档，1–2 天窗口内执行；未跑不得写通过"}
+    runner: "docker exec tellurion-next-pg-1 pg_dump -U postgres -d tellurion > /tmp/te-j8-01.sql && test -s /tmp/te-j8-01.sql"
+
+  - id: TE-J8-02
+    goal: 升级路径与迁移幂等（重建/重放账本不静默缺行、保留期不越界）
+    layer: gray
+    phase: full
+    journey: J8
+    priority: P1
+    env: temp-db
+    preconditions: ["一次性测试库；migrationStatements 按语句计 159 条"]
+    steps:
+      - "在旧账本状态上重放迁移，断言零重放、不重复 159 条"
+      - "验证被改过的迁移记录被拒（checksum 校验）"
+      - "跑保留期相关守卫（analysis artifact 等仅守卫不测功能）"
+    oracle: "退出码 0；已应用账本零重复；被改语句被拒；账本领先代码被拒；保留期口径与文档一致（T1 未触发项只做守卫）"
+    negative_control: "把迁移重放写成追加全部语句，或跳过 checksum 校验 → 本条红"
+    evidence: [command, exit_code, junit, db_row]
+    forbidden_changes: [pkg/storage/postgres.go, pkg/storage/migrations_test.go]
+    ci: diagnostic
+    owner_gate: {required: true, scope: "升级/恢复属 Full 档边界，缺隔离库时 inconclusive"}
+    runner: "go test ./pkg/storage/ -run 'TestPlanMigrations|TestNewestMigrationIsLast|TestCodeReferencedTablesDeclaredInInlineDDL' -count=1 -v"
+
+  # ======================= J9 V3 M0 协议主线 =======================
+  - id: TE-J9-01
+    goal: 协议冻结后不可原地改写；协议 ref 不匹配拒绝
+    layer: white
+    phase: round-b
+    journey: J9
+    priority: P0
+    env: hermetic
+    preconditions: ["../tellurion-orchestration 已挂载"]
+    steps:
+      - "cd ../tellurion-orchestration && go test ./internal/research/ -run 'TestProtocolFrozen|TestReplayUsesFrozenPlan|TestProtocolRefMismatch' -count=1 -v"
+    oracle: "退出码 0；冻结协议不可原地改写；重放使用冻结计划；协议 ref 不匹配被拒"
+    negative_control: "允许重放改写冻结计划 → TestReplayUsesFrozenPlan 红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [../tellurion-orchestration/internal/research/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/research/ -run 'TestProtocolFrozen|TestReplayUsesFrozenPlan|TestProtocolRefMismatch' -count=1 -v"
+
+  - id: TE-J9-02
+    goal: 幂等重放不增加 attempt；失败重放仍计数
+    layer: gray
+    phase: round-a
+    journey: J9
+    priority: P0
+    env: isolated-stack
+    preconditions: ["../tellurion-orchestration 已挂载并连隔离 PG"]
+    steps:
+      - "cd ../tellurion-orchestration && go test ./internal/research/ -run 'TestReplayIdempotent|TestReplayFailureStillCounts' -count=1 -v"
+      - "核对 DB 中 attempt 与重放明细一致"
+    oracle: "退出码 0；同幂等键重放 attempt 不变；失败重放仍计数；重放产物与首次同源"
+    negative_control: "让重放也自增 attempt → TestReplayIdempotent 红"
+    evidence: [command, exit_code, junit, db_row]
+    forbidden_changes: [../tellurion-orchestration/internal/research/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/research/ -run 'TestReplayIdempotent|TestReplayFailureStillCounts' -count=1 -v"
+
+  - id: TE-J9-03
+    goal: 预算在执行前裁决，超 max_trials 拒绝且不自动放宽
+    layer: black
+    phase: round-b
+    journey: J9
+    priority: P0
+    env: isolated-stack
+    preconditions: ["orchestration research 端点可用；预算上限由 fixture 设定为 1"]
+    steps:
+      - "提交第 1 个 trial 并成功占用预算"
+      - "提交第 2 个 trial，断言预算耗尽拒绝且不生成新 attempt"
+      - "对照放宽预算后重新提交（新预算显式声明）"
+    oracle: "超出 max_trials 返回明确预算耗尽错误，不自动放宽、不执行引擎；attempt 不增加"
+    negative_control: "超预算仍受理或自动把 max_trials+1 → 本条红"
+    evidence: [command, exit_code, response_json, db_row]
+    forbidden_changes: [../tellurion-orchestration/internal/research/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/research/ -run 'TestTrialBudgetExhausted|TestBudgetCountsAttempts' -count=1 -v"
+
+  - id: TE-J9-04
+    goal: 真栈研究协议回放到三态结论之一，证据可查
+    layer: black
+    phase: round-b
+    journey: J9
+    priority: P0
+    env: isolated-stack
+    preconditions:
+      - "隔离栈 orchestration :8088 与 core :8085 healthy"
+      - "C3_REAL_ORCHESTRATION_URL=http://127.0.0.1:8088"
+      - "../tellurion-orchestration 已挂载"
+    steps:
+      - "cd ../tellurion-orchestration && go test ./internal/researche2e/ -run TestRealReplayAgainstStack -count=1 -v"
+      - "查询产出的 passed/failed/inconclusive 结论与证据引用"
+    oracle: "退出码 0；真实 HTTP 链路产出三态结论之一且证据可查；只造行不跑引擎判失败"
+    negative_control: "只插行不调用引擎 → 证据与 run 行对不上，本条红"
+    evidence: [command, exit_code, junit, response_json, evidence_ref]
+    forbidden_changes: [../tellurion-orchestration/internal/researche2e/]
+    ci: gate
+    owner_gate: {required: true, scope: "真栈不可达时 inconclusive，不得折成通过"}
+    runner: "cd ../tellurion-orchestration && C3_REAL_ORCHESTRATION_URL=http://127.0.0.1:8088 go test ./internal/researche2e/ -run TestRealReplayAgainstStack -count=1 -v"
+
+  # ======================= J10 V3 M1 组合主线 =======================
+  - id: TE-J10-01
+    goal: 组合构建确定性（同输入 TargetPortfolio 逐字节一致，含顺序反转与 golden）
+    layer: white
+    phase: round-b
+    journey: J10
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./pkg/portfolio/... -count=1"
+      - "重复 200 次并反转输入顺序，断言 golden hash 匹配"
+    oracle: "退出码 0；同输入重复与反转顺序 Target 逐字节一致；权重/槽位/tie-break 确定；不依赖 map 迭代序"
+    negative_control: "引入 map 迭代序参与排序/tie-break → 本条红"
+    evidence: [command, exit_code, junit, golden_hash]
+    forbidden_changes: [pkg/portfolio/policy/, pkg/portfolio/rebalance/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./pkg/portfolio/... -count=1"
+
+  - id: TE-J10-02
+    goal: 三跳身份与失败原因（TargetPortfolio→RebalanceDecision→OrderIntent），失败零部分单
+    layer: white
+    phase: round-b
+    journey: J10
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./e2e/v3m1/ -run 'TestV3M1ChainReplayable|TestV3M1ChainMissingDefinitionFailsClosed|TestV3M1ChainTurnoverExceededNoPartial' -count=1 -v"
+    oracle: "退出码 0；三跳均带 decision_id/content_hash；缺 definition 或换手超限时 failure_reason 点名且零 OrderIntent（无部分单）"
+    negative_control: "把失败吞成空单或丢掉 failure_reason → 本条红"
+    evidence: [command, exit_code, junit, chain_output]
+    forbidden_changes: [e2e/v3m1/chain_test.go, pkg/portfolio/rebalance/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./e2e/v3m1/ -run 'TestV3M1ChainReplayable|TestV3M1ChainMissingDefinitionFailsClosed|TestV3M1ChainTurnoverExceededNoPartial' -count=1 -v"
+
+  - id: TE-J10-03
+    goal: 事件内核权威态诚实（已注册未获权威）+ Batch/Event 同版本握手
+    layer: gray
+    phase: round-a
+    journey: J10
+    priority: P0
+    env: isolated-stack
+    preconditions:
+      - "k3_after 已钉；事件内核已注册但 K3 切换前不具权威"
+      - "隔离栈中 batch/event 入口均可达"
+    steps:
+      - "go test ./e2e/v3m1/ -run 'TestV3M1EventKernelRegisteredButNotAuthoritative|TestV3M1SameVersionAcrossEntries|TestV3M1BatchEventHandshake' -count=1 -v"
+      - "核对 run_provenance 的 engine/kernel 与权威阶段信息"
+    oracle: "退出码 0；事件内核注册状态与权威性按当前事实断言；批次/事件握手同版本；非权威引擎不得写权威账本"
+    negative_control: "把已注册但非权威改成已是权威，或改注册集合 → 本条红"
+    evidence: [command, exit_code, junit, db_row]
+    forbidden_changes: [e2e/v3m1/chain_test.go, pkg/backtest/authority_phase.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./e2e/v3m1/ -run 'TestV3M1EventKernelRegisteredButNotAuthoritative|TestV3M1SameVersionAcrossEntries|TestV3M1BatchEventHandshake' -count=1 -v"
+
+  - id: TE-J10-04
+    goal: definition_hash/protocol_hash 身份绑定可追溯，且生产导入者实接
+    layer: gray
+    phase: round-b
+    journey: J10
+    priority: P0
+    env: isolated-stack
+    preconditions: ["核心装配层已接身份绑定；definition/protocol 绑定两值闭集 bound/unbound"]
+    steps:
+      - "POST /api/backtest 带合法 definition_hash/policy_hash，核对落库 bound"
+      - "POST /api/backtest 带畸形哈希，断言 400"
+      - "核对未提供身份时为显式 unbound，不得冒充 bound"
+    oracle: "合法 64 位 hex 身份落库 bound 并可读回；畸形哈希 400；缺省 unbound 如实呈现；生产导入者非测试代码"
+    negative_control: "空串冒充 bound 或删掉校验 → 本条红"
+    evidence: [command, exit_code, response_json, db_row]
+    forbidden_changes: [pkg/persistence/types.go, pkg/storage/run_provenance.go, cmd/analysis/handlers_backtest_identity_test.go]
+    ci: gate
+    owner_gate: {required: true, scope: "形状≠写入路径，需确认真实 run 写入 bound"}
+    runner: "go test ./cmd/analysis/ -run 'TestBacktestPost_RejectsMalformedDefinitionHash|TestBacktestPost_ValidIdentityReachesCoreEngine|TestBacktestPost_RejectsProtocolIdentityOnUnawareKernel' -count=1 -v"
+
+  # ======================= J11 V3 M2 证据 / 晋级 / FP =======================
+  - id: TE-J11-01
+    goal: 缺证据晋级 409 并逐项点名缺什么
+    layer: gray
+    phase: round-a
+    journey: J11
+    priority: P0
+    env: isolated-stack
+    preconditions: ["orchestration promotion 服务可用；准备缺任一证据要素的 run/协议夹具"]
+    steps:
+      - "调用晋级接口，使用缺证据的 run"
+      - "断言 HTTP 409 且错误体列出缺失证据项（逐项点名）"
+      - "补齐证据后重调，断言通过评审前置进入下一阶段"
+    oracle: "HTTP 409；missing_evidence 逐项点名具体要素（不得笼统「证据不足」）；补证后可继续；拒绝路径不推进状态"
+    negative_control: "缺证据仍 200 或只返回笼统错误 → 本条红"
+    evidence: [command, exit_code, response_json, db_row]
+    forbidden_changes: [../tellurion-orchestration/internal/promotion/, internal/champion/stage_gate.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/promotion/... -count=1"
+
+  - id: TE-J11-02
+    goal: independently_challenged 必须两位不同人类 reviewer
+    layer: black
+    phase: round-b
+    journey: J11
+    priority: P0
+    env: isolated-stack
+    preconditions: ["orchestration :8088 healthy；两位不同人类 reviewer token 与一位人类 approver token 由 persona 工厂签发"]
+    steps:
+      - "仅一位人类 reviewer 提交独立挑战，断言状态不得变成 independently_challenged"
+      - "同一人重复提交两次，断言不满足『两位不同人类』"
+      - "第二位不同人类 reviewer 提交后，断言状态变为 independently_challenged 且留审计"
+      - "用 agent: 身份提交，断言被拒"
+    oracle: "independently_challenged 只在两位不同人类 reviewer 均留下挑战记录后成立；同人重复/agent 身份均不计数；审计行记录两位 reviewer 身份"
+    negative_control: "按次数计数而不按不同人去重，或允许 agent 身份计入 → 本条红"
+    evidence: [command, exit_code, response_json, audit_rows]
+    forbidden_changes: [../tellurion-orchestration/internal/promotion/, ../tellurion-orchestration/internal/httpapi/api.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/promotion/... -count=1"
+
+  - id: TE-J11-03
+    goal: ForwardPaper 缺相符 spec fail-closed（409 forward_paper_spec_missing）
+    layer: black
+    phase: round-b
+    journey: J11
+    priority: P0
+    env: isolated-stack
+    preconditions: ["orchestration :8088 healthy；FP 控制面标为未接线或缺少 active spec 两种场景夹具"]
+    steps:
+      - "无相符 active spec 时调用 ForwardPaper 入口，断言 409 forward_paper_spec_missing"
+      - "FP 控制面未接线时再次调用，断言 fail-closed 同码"
+      - "存在 active spec 时调用，断言放行"
+    oracle: "缺 spec 或未接线均返回 ErrForwardPaperSpecMissing / 409 forward_paper_spec_missing；仅 active spec 放行；不生成占位运行"
+    negative_control: "缺 spec 仍放行占位 → 本条红"
+    evidence: [command, exit_code, response_json]
+    forbidden_changes: [../tellurion-orchestration/internal/promotion/service.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/promotion/ -run 'TestForwardPaperFailsClosed|TestForwardPaperFailsClosedWhenUnwired|TestForwardPaperAdmitsActiveSpec' -count=1 -v"
+
+  - id: TE-J11-04
+    goal: EvidenceBundle 只读聚合，不物化、不写 run_evidence（不是第二本账）
+    layer: white
+    phase: round-b
+    journey: J11
+    priority: P0
+    env: hermetic
+    preconditions: ["../tellurion-orchestration 已挂载"]
+    steps:
+      - "cd ../tellurion-orchestration && go test ./internal/evidencebundle/... ./internal/httpapi/ -run 'TestBundle|TestEvidenceBundle' -count=1 -v"
+    oracle: "退出码 0；bundle 只聚合既有 read 端口，不落表、不写 run_evidence；三态不互借"
+    negative_control: "让 bundle 落表写 run_evidence 或把 unavailable 折成 absent → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [../tellurion-orchestration/internal/evidencebundle/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/evidencebundle/... ./internal/httpapi/ -run 'TestBundle|TestEvidenceBundle' -count=1 -v"
+
+  - id: TE-J11-05
+    goal: 晋级/证据读面 UI 逐项显示缺失证据并禁用晋级动作
+    layer: black
+    phase: round-b
+    journey: J11
+    priority: P0
+    env: ui-stack
+    preconditions: ["UI 与隔离栈同源构建；缺证据/证据齐备两种 promotion 夹具"]
+    steps:
+      - "打开晋级详情页，断言缺失证据逐项可见（不是笼统提示）"
+      - "断言缺证据时晋级按钮禁用；补齐证据后按钮可用"
+      - "断言 unavailable 状态显示为不可用而非通过/缺失"
+    oracle: "退出码 0；页面逐项列出 missing_evidence；缺证据不可提交晋级；unavailable 不显示为通过"
+    negative_control: "把缺证据渲染成空列表但仍允许提交 → 本条红"
+    evidence: [command, exit_code, screenshot, dom_snapshot]
+    forbidden_changes: [../tellurion-ui/src/, ../tellurion-ui/e2e/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-ui && npx playwright test --workers=1 -g 'promotion|evidence|missing'"
+
+  - id: TE-J11-06
+    goal: J11 前瞻活窗口：ForwardPaper 在 active spec 下逐日观察并留证据（P1 边界）
+    layer: gray
+    phase: full
+    journey: J11
+    priority: P1
+    env: isolated-stack
+    preconditions:
+      - "FP active spec 存在；paperday :8092 与新窗口夹具就绪"
+      - "活窗口需真实时间推进或隔离栈可控时钟；缺活窗口环境时 inconclusive，不得折成通过"
+    steps:
+      - "推进一个前瞻交易日，断言 /api/paper/run-day 留痕并与 spec 匹配"
+      - "重复同日推进断言幂等；乱序断言 409"
+      - "核验随窗口累计的证据行与结论边界"
+    oracle: "每个交易日按 spec 推进且状态可审计；幂等/乱序语义成立；窗口未结束时不得提前出『达标』结论（只能观察中）"
+    negative_control: "把窗口内观察写成最终达标，或跳过 spec 校验 → 本条红"
+    evidence: [command, exit_code, response_json, db_row]
+    forbidden_changes: [cmd/paperday/handlers_paper.go, cmd/paperday/runner.go]
+    ci: diagnostic
+    owner_gate: {required: true, scope: "活窗口为 P1 边界；无真实窗口推进时 inconclusive"}
+    runner: "curl -sS -o /tmp/te-j11-06.json -w '%{http_code}' -X POST http://127.0.0.1:8092/api/paper/run-day -H 'Content-Type: application/json' -H \"Authorization: Bearer $SERVICE_TOKEN\" -d @/tmp/te-j11-06-spec.json"
+
+  # ======================= J12 V3 M3 双跑 / 监控 / 退役（P1 边界） =======================
+  - id: TE-J12-01
+    goal: 双跑同口径才比较，候选失败不影响权威，完成不自动切换
+    layer: white
+    phase: full
+    journey: J12
+    priority: P1
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./e2e/v3m3/ -run 'TestDualRunSameCaliberCompares|TestDualRunCaliberMismatchRefusesComparison|TestCandidateFailureDoesNotAffectAuthority|TestDualRunCompletionDoesNotSwitch|TestDualRunDeterministicAcrossRuns' -count=1 -v"
+      - "go test ./cmd/paperday/ -run 'TestPaperdayDualRunReusesRunnerAndStaysConsistent|TestPaperdayDualRunCandidateFailureKeepsAuthorityReadable|TestPaperdayDualRunCaliberMismatchRunsNothing' -count=1 -v"
+    oracle: "退出码 0；同口径才产出比较；口径不匹配拒绝比较；候选失败权威仍可读；完成不切换权威；重复运行确定"
+    negative_control: "口径不匹配仍产出比较，或完成即切换权威 → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [e2e/v3m3/dual_run_test.go, cmd/paperday/dualrun.go]
+    ci: diagnostic
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./e2e/v3m3/ -run 'TestDualRunSameCaliberCompares|TestDualRunCaliberMismatchRefusesComparison|TestCandidateFailureDoesNotAffectAuthority|TestDualRunCompletionDoesNotSwitch|TestDualRunDeterministicAcrossRuns' -count=1 -v"
+
+  - id: TE-J12-02
+    goal: 五维监控成对、漂移证据坐标可复核；八类再验证源三态齐全
+    layer: gray
+    phase: full
+    journey: J12
+    priority: P1
+    env: isolated-stack
+    preconditions: ["orchestration 已挂载；监控/再验证读端口可用；缺失源场景夹具"]
+    steps:
+      - "cd ../tellurion-orchestration && go test ./internal/monitor/... -count=1"
+      - "go test ./e2e/v3m3/ -run 'TestRevalidationAllSourcesMissingAreEightUnavailable|TestActualVsExpectedNegativeConclusionDoesNotFoldToZero' -count=1 -v"
+      - "go test ./pkg/backtest/ -run TestBuildRunMonitorReport_DriftEvidenceCoordinates -count=1 -v"
+    oracle: "五维成对且缺一维 coverage 不得 complete；八类再验证源读不到记 unavailable 并带 reason，绝不记成未触发；漂移 ref/hash 可解析，缺测不伪造"
+    negative_control: "缺一维仍写 complete，或把读失败记成 not_fired，或为未测伪造坐标 → 本条红"
+    evidence: [command, exit_code, junit, drift_ref]
+    forbidden_changes: [../tellurion-orchestration/internal/monitor/, e2e/v3m3/revalidation_e2e_test.go, pkg/backtest/monitor_report.go]
+    ci: diagnostic
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/monitor/... -count=1"
+
+  - id: TE-J12-03
+    goal: 退役八态迁移留痕 append-only（strategy/contracts 未挂载，blocked）
+    layer: gray
+    phase: full
+    journey: J12
+    priority: P1
+    env: blocked (repo-not-mounted)
+    preconditions:
+      - "blocked (repo-not-mounted): ../tellurion-strategy 与 ../tellurion-contracts 均未挂载"
+      - "重开条件：挂载两仓并按 pin 对齐后复跑；不得本仓伪造生命周期实现"
+    steps:
+      - "cd ../tellurion-contracts && go test ./lifecycle/ -run 'TestTransitionValidateRejects|TestTransitionGolden|TestTransitionHashIsSensitiveToEveryField' -count=1"
+      - "cd ../tellurion-strategy && go test ./internal/lifecycle/ -run 'TestAppendDerivesCurrentFromLatest|TestAppendRejectsHistoricalViolations|TestAppendRejectsAgentApprover|TestSnapshotEchoesFreezes' -count=1 -v"
+    oracle: "退出码 0；迁移必填 reason/actor/approver/evidence_refs/rollback；历史迁移可读、重复 ID 拒、当前态由最新行派生；append-only"
+    negative_control: "去掉必填校验或允许覆盖/删除历史 → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [../tellurion-contracts/lifecycle/transition.go, ../tellurion-strategy/internal/lifecycle/lifecycle.go]
+    ci: blocked
+    owner_gate: {required: true, scope: "repo 未挂载，未覆盖；重开条件满足后由 owner 复验"}
+    runner: "cd ../tellurion-contracts && go test ./lifecycle/ -run 'TestTransitionValidateRejects|TestTransitionGolden|TestTransitionHashIsSensitiveToEveryField' -count=1"
+
+  - id: TE-J12-04
+    goal: M3 分析面 TCA / 实际vs预期真栈读数（analytics 未挂载，blocked）
+    layer: gray
+    phase: full
+    journey: J12
+    priority: P1
+    env: blocked (repo-not-mounted)
+    preconditions:
+      - "blocked (repo-not-mounted): ../tellurion-analytics 未挂载"
+      - "重开条件：挂载 analytics 并起 :8087 服务，按 V3A-11 真栈判据复跑；不得用进程内绿冒充真栈"
+    steps:
+      - "curl -sf http://127.0.0.1:8087/healthz"
+      - "cd ../tellurion-analytics && go test ./... -count=1"
+      - "按 V3A-11 对照 run 的 TCA/实际vs预期真栈读数复核"
+    oracle: "健康端 200；analytics 套件绿；真栈同窗口同成本对照的 TCA/实际vs预期读数可复核（当前未挂载不得宣称通过）"
+    negative_control: "只跑进程内并宣称真栈通过 → 本条判未验"
+    evidence: [command, exit_code, junit, response_json]
+    forbidden_changes: [../tellurion-analytics/]
+    ci: blocked
+    owner_gate: {required: true, scope: "repo 未挂载且 V3A-11 真栈判据未落；重开条件满足后由 owner 复验"}
+    runner: "cd ../tellurion-analytics && go test ./... -count=1"
+
+  # ======================= J13 V4 M4 模型宿主（P1 边界） =======================
+  - id: TE-J13-01
+    goal: 推理不可用回确定性基线并留痕；同输入决策指纹逐字一致
+    layer: white
+    phase: full
+    journey: J13
+    priority: P1
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./e2e/v3m4/ -run 'TestV3M4ModelUnavailableFallsBackToBaseline|TestV3M4DecisionIsByteIdenticalAcrossTwoRuns' -count=1 -v"
+      - "go test ./pkg/model/ -run 'TestModelUnavailableFallsBackToBaseline|TestNoSilentKeepLastOutput|TestInferenceFailureDoesNotFakeSuccess|TestDecisionDigestDistinguishesPaths|TestHostDecisionIsDeterministic' -count=1 -v"
+    oracle: "退出码 0；不可用回退带 model_unavailable + action=baseline；无沿用上次输出分支；同输入 canonical 字节与 digest 一致；model 与 baseline 指纹可分辨"
+    negative_control: "把不可用路径标成 PathModel、引入时间/随机源 → 本条红"
+    evidence: [command, exit_code, junit, digest]
+    forbidden_changes: [pkg/model/, e2e/v3m4/]
+    ci: diagnostic
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./e2e/v3m4/ -run 'TestV3M4ModelUnavailableFallsBackToBaseline|TestV3M4DecisionIsByteIdenticalAcrossTwoRuns' -count=1 -v"
+
+  - id: TE-J13-02
+    goal: 模型配置非法/半配置/plugin 一律拒起
+    layer: white
+    phase: full
+    journey: J13
+    priority: P1
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./pkg/bootstrap/ -run 'TestLoadModelHostRejects|TestLoadModelHostDisabledReturnsNil' -count=1 -v"
+    oracle: "退出码 0；半配置、非法字段、plugin 格式均返回错误；未启用返回 nil；不加载 plugin"
+    negative_control: "让 plugin 格式通过 → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [pkg/bootstrap/model.go]
+    ci: diagnostic
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./pkg/bootstrap/ -run 'TestLoadModelHostRejects|TestLoadModelHostDisabledReturnsNil' -count=1 -v"
+
+  - id: TE-J13-03
+    goal: 模型未启用不注入、空票池跳过不打断（生产接线未触发只做守卫）
+    layer: gray
+    phase: full
+    journey: J13
+    priority: P1
+    env: isolated-stack
+    preconditions: ["M4 生产接线按设计未触发；只做未接线/空票池守卫，不测生产推理功能"]
+    steps:
+      - "go test ./pkg/backtest/ -run 'TestDecideModelAtRunStartSkipsEmptyStockPool|TestDecideModelAtRunStartSkipsWhenUnwired' -count=1 -v"
+      - "go test ./cmd/paperday/ -run 'TestRunDayModelUnwiredKeepsLoopUnchanged|TestApplyModelDecisionSkipsEmptyPositions' -count=1 -v"
+    oracle: "退出码 0；未接线零推理调用；空票池跳过并继续；循环不变"
+    negative_control: "删空票池跳过或强行注入未接线模型 → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [pkg/backtest/model_decider.go, cmd/paperday/model.go]
+    ci: diagnostic
+    owner_gate: {required: true, scope: "M4 生产接线未触发；本条只证明未接线守卫"}
+    runner: "go test ./pkg/backtest/ -run 'TestDecideModelAtRunStartSkipsEmptyStockPool|TestDecideModelAtRunStartSkipsWhenUnwired' -count=1 -v"
+
+  # ======================= X1 鉴权写面（治理门） =======================
+  - id: TE-X1-01
+    goal: auth 三态启动决策（有 secret 全闸 / 无 secret 回环降级 / 显式放开 / 非回环拒起）
+    layer: white
+    phase: round-a
+    journey: X1
+    priority: P0
+    env: hermetic
+    preconditions: ["pkg/bootstrap.DecideAuthStartup 三态口径"]
+    steps:
+      - "go test ./pkg/auth/... ./pkg/authz/... -run 'TestMiddleware_Unavailable_Write503|TestMiddleware_OpenAccess_NoOp|TestMiddleware_Enabled_StillEnforces|TestBootstrapRequired_AuthDisabled_DoesNotTouchDB' -count=1 -v"
+      - "go test ./pkg/bootstrap/... -count=1"
+    oracle: "退出码 0；无 secret 未显式放开时写面 503 auth_unavailable、读面公开；显式 AUTH_INSECURE 才放开并 WARN 绑定地址；无 secret + 非回环绑定拒起；auth.Config{} 是 unavailable 不是 open"
+    negative_control: "让 Middleware 在 unavailable 时 c.Next()，或把回环豁免当作写面免鉴权 → 本条红"
+    evidence: [command, exit_code, junit, startup_log]
+    forbidden_changes: [pkg/auth/, pkg/authz/, pkg/bootstrap/auth.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./pkg/auth/... ./pkg/authz/... -run 'TestMiddleware_Unavailable_Write503|TestMiddleware_OpenAccess_NoOp|TestMiddleware_Enabled_StillEnforces|TestBootstrapRequired_AuthDisabled_DoesNotTouchDB' -count=1 -v"
+
+  - id: TE-X1-02
+    goal: 写端点在 auth 第二态必须 503；回环豁免不免写面鉴权（真栈）
+    layer: black
+    phase: round-a
+    journey: X1
+    priority: P0
+    env: isolated-stack
+    preconditions:
+      - "按无 JWT_SECRET 且未声明 AUTH_INSECURE 的回环绑定起独立栈（第二态）"
+      - "对照栈：有 JWT_SECRET 时无 token 写面 401、有效低角色 403"
+    steps:
+      - "第二态下 POST /api/backtest 与 POST /api/execution/orders，断言 503 auth_unavailable"
+      - "第二态下读面公开端点仍 200"
+      - "全闸栈无 token 写面 401；普通用户调用 admin 端点 403"
+    oracle: "第二态写端点 503（不得 200/400，也不得 401 冒充）；读面公开；全闸栈 401/403 分层正确"
+    negative_control: "把第二态写面改成 200 或 400，或用回环豁免跳过写面鉴权 → 本条红"
+    evidence: [command, exit_code, response_json, status_matrix]
+    forbidden_changes: [pkg/auth/, pkg/authz/, cmd/analysis/handlers_auth.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "curl -sS -o /tmp/te-x1-02.json -w '%{http_code}' -X POST http://127.0.0.1:8085/api/backtest -H 'Content-Type: application/json' -d '{}'"
+
+  - id: TE-X1-03
+    goal: 未知写路由默认拒绝、角色分层、service token 能力边界
+    layer: white
+    phase: round-a
+    journey: X1
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./pkg/auth/... ./pkg/authz/... -run 'TestMiddleware_UnknownMutatingRouteFailsClosed|TestMiddleware_RoleTiers|TestPolicy_Role|TestServiceTokenClaims_AreTheOnesTheDeploymentReliesOn|TestLegacyServiceTokenIsRejectedByParseServiceToken|TestServiceRequireRole_Enabled_StillEnforces' -count=1 -v"
+    oracle: "退出码 0；未知变更路由默认 fail-closed；角色分层不可越过；service token 能力受限且旧格式被拒"
+    negative_control: "未知写路由默认放行，或接受旧版 service token → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [pkg/authz/, pkg/auth/middleware.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./pkg/auth/... ./pkg/authz/... -run 'TestMiddleware_UnknownMutatingRouteFailsClosed|TestMiddleware_RoleTiers|TestPolicy_Role|TestServiceTokenClaims_AreTheOnesTheDeploymentReliesOn|TestLegacyServiceTokenIsRejectedByParseServiceToken' -count=1 -v"
+
+  # ======================= X2 AI 红线（治理门） =======================
+  - id: TE-X2-01
+    goal: core 无 AI 实现/旧 AI 表，且无生产写入退役 AI 表
+    layer: white
+    phase: round-b
+    journey: X2
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./internal/repoguard/ -run 'TestAILayerIsGoneFromCore|TestRetiredAITablesHaveNoInlineDDL|TestAIStorageLegacyFilesAreGone|TestNoProductionWritesToRetiredAITables' -count=1 -v"
+    oracle: "退出码 0；core 无 pkg/ai/**；无旧 AI 表 DDL 与写路径；AI 能力只住 agent 仓"
+    negative_control: "在 core 新建 pkg/ai/ 或新增 AI 表写入 → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [internal/repoguard/ai_layer_gone_test.go, pkg/storage/postgres.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./internal/repoguard/ -run 'TestAILayerIsGoneFromCore|TestRetiredAITablesHaveNoInlineDDL|TestAIStorageLegacyFilesAreGone|TestNoProductionWritesToRetiredAITables' -count=1 -v"
+
+  - id: TE-X2-02
+    goal: core 四族 AI 路由纯反代，terminal-eval 精确路径，不可解析即失败
+    layer: white
+    phase: round-b
+    journey: X2
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./cmd/analysis/ -run 'TestAIProxy_TerminalEvalIsExactPath|TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv|TestValidateOutboundEndpoints_AIIsDeferredOthersStayHard' -count=1 -v"
+    oracle: "退出码 0；代理只转发不本地生成；terminal-eval 只匹配精确路径；上游不可解析首调即失败并点名 env；出站端点策略按当前裁决"
+    negative_control: "给代理加本地生成回退，或让任意路径匹配 terminal-eval → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [cmd/analysis/handlers_ai_proxy.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./cmd/analysis/ -run 'TestAIProxy_TerminalEvalIsExactPath|TestAIProxy_UnresolvableHostFailsOnFirstCallNamingEnv|TestValidateOutboundEndpoints_AIIsDeferredOthersStayHard' -count=1 -v"
+
+  - id: TE-X2-03
+    goal: agent 粗粒度动作面 fail-closed，且被测 agent 永不授予 admin/reviewer/approver
+    layer: white
+    phase: round-b
+    journey: X2
+    priority: P0
+    env: hermetic
+    preconditions: ["硬规则：被测 agent 不授予 admin/reviewer/approver；reviewer ≠ approver"]
+    steps:
+      - "go test ./cmd/analysis/ -run 'TestAgentCoarseActions_DeclareAndDocumentExactlyTheSameSet|TestAgentCoarseActions_AreCoarseGrain|TestAgentCoarseActions_RoutePolicyTiers|TestAgentCoarseActions_FailClosed' -count=1 -v"
+      - "核对 persona/token 工厂绝不为 agent 签发 admin/reviewer/approver 角色"
+    oracle: "退出码 0；agent 动作面声明与路由集合一致；越权档位 fail-closed；agent 身份在审批链被拒；测试执行器只用只读/受控身份"
+    negative_control: "把 agent 加入 admin/reviewer/approver 角色，或放开一条未声明动作 → 本条红"
+    evidence: [command, exit_code, junit, token_roles]
+    forbidden_changes: [cmd/analysis/agent_actions.go, pkg/authz/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./cmd/analysis/ -run 'TestAgentCoarseActions_DeclareAndDocumentExactlyTheSameSet|TestAgentCoarseActions_AreCoarseGrain|TestAgentCoarseActions_RoutePolicyTiers|TestAgentCoarseActions_FailClosed' -count=1 -v"
+
+  # ======================= X3 失败语义（治理门） =======================
+  - id: TE-X3-01
+    goal: 失败要响（意外状态不静默）、skip 必须守卫、结果面三态冻结
+    layer: white
+    phase: round-b
+    journey: X3
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./e2e/guard/ -count=1 -v"
+    oracle: "退出码 0；E2E 对意外 HTTP 状态 fail loud；integration 测试有 skip 守卫；结果面字段集与 status 三态被冻结"
+    negative_control: "去掉 skip 守卫或让意外状态被判 pass → 守卫红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [e2e/guard/guard_test.go, e2e/guard/resultspec_test.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./e2e/guard/ -count=1 -v"
+
+  - id: TE-X3-02
+    goal: 负结论与缺值不折 0（缺实际/缺基线都不产生 0 值结论）
+    layer: white
+    phase: round-b
+    journey: X3
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./e2e/v3m3/ -run TestActualVsExpectedNegativeConclusionDoesNotFoldToZero -count=1 -v"
+      - "go test ./cmd/paperday/ -run 'TestActualVsExpectedMissingActualIsNotZero|TestPaperdayActualVsExpectedMissingBaselineIsUnavailable|TestPaperdayActualVsExpectedStoreFailuresAre503' -count=1 -v"
+    oracle: "退出码 0；overall_pass=false 与 pass_rate=0 可作为合法负结论表达；缺失值不填 0；NaN 走 null + undefined_metrics"
+    negative_control: "缺值填 0，或把负结论折成 0 值 pass → 本条红"
+    evidence: [command, exit_code, junit, serialized_fragment]
+    forbidden_changes: [e2e/v3m3/revalidation_e2e_test.go, pkg/backtest/actual_vs_expected.go, cmd/paperday/monitor.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./e2e/v3m3/ -run TestActualVsExpectedNegativeConclusionDoesNotFoldToZero -count=1 -v"
+
+  - id: TE-X3-03
+    goal: 错误码语义分层：400/409/422/503 fail-closed，不把装配错折成业务拒绝
+    layer: white
+    phase: round-b
+    journey: X3
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./cmd/analysis/ -run 'TestCreateOrder_Broker5xxReturns503|TestCreateOrder_BrokerUnreachableReturns503|TestCreateOrder_BrokerBusinessRejectionStays400|TestExecution_UnknownGateStatusIs503|TestBacktestPost_AsyncWithoutOrchestrationIs503|TestProvenance_NotReadyIs409' -count=1 -v"
+    oracle: "退出码 0；上游 5xx/不可达/未知门状态/缺装配一律 503；业务拒绝 400；未就绪 409；各路径错误体带稳定 code"
+    negative_control: "把 503 装配错改成 200 或 400 业务拒绝 → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [cmd/analysis/handlers_execution.go, cmd/analysis/handlers_backtest.go, cmd/analysis/handlers_provenance.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./cmd/analysis/ -run 'TestCreateOrder_Broker5xxReturns503|TestCreateOrder_BrokerUnreachableReturns503|TestCreateOrder_BrokerBusinessRejectionStays400|TestExecution_UnknownGateStatusIs503|TestBacktestPost_AsyncWithoutOrchestrationIs503|TestProvenance_NotReadyIs409' -count=1 -v"
+
+  - id: TE-X3-04
+    goal: e2e-runner 退出码契约：零用例/全 skip/缺栈/commit 不匹配一律非零
+    layer: gray
+    phase: round-a
+    journey: X3
+    priority: P0
+    env: hermetic
+    preconditions:
+      - "../tellurion-devkit 已挂载；cmd/e2e-runner 存在"
+      - "现状：e2e-runner 已有 0/1/2 退出码语义，但未接真实活栈；本条只验其自身契约"
+    steps:
+      - "cd ../tellurion-devkit && go test ./cmd/e2e-runner/... -count=1"
+      - "反证：空用例集、全 skip、缺栈、commit 不匹配场景退出码均非 0"
+    oracle: "退出码 0；契约测试覆盖 0=通过 / 1=失败 / 2=配置或前置错误；零用例、全 skip、缺栈、commit 不匹配均非零；未接活栈不判为已验活栈"
+    negative_control: "把零用例或全 skip 判为 0 → 本条红"
+    evidence: [command, exit_code, junit, exit_codes]
+    forbidden_changes: [../tellurion-devkit/cmd/e2e-runner/]
+    ci: gate
+    owner_gate: {required: true, scope: "未接真实活栈；接栈前不得宣称端到端 runner 已验"}
+    runner: "cd ../tellurion-devkit && go test ./cmd/e2e-runner/... -count=1"
+
+  # ======================= X4 三态不互借（治理门） =======================
+  - id: TE-X4-01
+    goal: unavailable 不得渲染成 absent / present（EvidenceBundle 三态）
+    layer: white
+    phase: round-b
+    journey: X4
+    priority: P0
+    env: hermetic
+    preconditions: ["../tellurion-orchestration 已挂载"]
+    steps:
+      - "cd ../tellurion-orchestration && go test ./internal/evidencebundle/... -count=1"
+    oracle: "退出码 0；读失败保持 unavailable 并带 reason；不回落成 absent，也不冒充 present"
+    negative_control: "让 unavailable 回落成 absent → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [../tellurion-orchestration/internal/evidencebundle/bundle.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-orchestration && go test ./internal/evidencebundle/... -count=1"
+
+  - id: TE-X4-02
+    goal: not_evaluated / unavailable / absent 任何情况下不得折算为 pass（风险门与监控面）
+    layer: white
+    phase: round-b
+    journey: X4
+    priority: P0
+    env: hermetic
+    preconditions: ["../tellurion-orchestration 已挂载"]
+    steps:
+      - "go test ./pkg/risk/ -run 'TestOrderChainApplicableButUnconfigured|TestManualOrderPresetNotEvaluatedReasonOverride|TestGatePresetValidateRejectsIncompleteDeclaration|TestExecution_FreshnessGateUndecidableIsNotPass' -count=1 -v"
+      - "cd ../tellurion-orchestration && go test ./internal/monitor/... -count=1"
+    oracle: "退出码 0；未适用/未配置/读不到均保留 not_evaluated 或 unavailable 并写原因，任何情况下不等于 pass；缺一维 coverage 不得 complete"
+    negative_control: "把 not_evaluated 写成 pass，或缺一维仍 complete → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [pkg/risk/manual_order.go, pkg/risk/order_chain.go, ../tellurion-orchestration/internal/monitor/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./pkg/risk/ -run 'TestOrderChainApplicableButUnconfigured|TestManualOrderPresetNotEvaluatedReasonOverride|TestGatePresetValidateRejectsIncompleteDeclaration' -count=1 -v"
+
+  - id: TE-X4-03
+    goal: API/UI 读面不把 not_evaluated/unavailable/absent 误判为 pass
+    layer: black
+    phase: round-a
+    journey: X4
+    priority: P0
+    env: ui-stack
+    preconditions: ["UI 与隔离栈同源构建；准备 unavailable/not_evaluated 夹具并在页面呈现"]
+    steps:
+      - "通过 UI 打开含 unavailable/not_evaluated 项的结果/证据页"
+      - "断言展示为不可用/未评估并带原因，不显示为通过；导出/文案不折算成 pass"
+      - "对照全 pass 夹具，确认可区分"
+    oracle: "退出码 0；页面与 API 响应中三态保持原样；无任何路径折算为 pass；全 pass 与三态可区分"
+    negative_control: "把 unavailable 渲染成通过，或在统计里计为 pass → 本条红"
+    evidence: [command, exit_code, screenshot, response_json]
+    forbidden_changes: [../tellurion-ui/src/, cmd/analysis/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "cd ../tellurion-ui && npx playwright test --workers=1 -g 'unavailable|not_evaluated|absent'"
+
+  # ======================= X5 身份与版本（治理门） =======================
+  - id: TE-X5-01
+    goal: 依赖只用已发布 tag 且 tag 是目标仓 main 祖先；无 replace / go.work
+    layer: white
+    phase: round-a
+    journey: X5
+    priority: P0
+    env: hermetic
+    preconditions: ["core pin：contracts v0.34.0、kit v0.9.1"]
+    steps:
+      - "python3 tools/check_contract_pin.py"
+      - "git ls-files 'go.work*' 必须为空"
+    oracle: "退出码 0；18 腿自证 + 实扫通过；tag 是 main 祖先；无 replace 指向仓外；go.work* 未被跟踪"
+    negative_control: "把 pin 改成旁支 tag 或加入 replace/go.work → 本条红"
+    evidence: [command, exit_code, stdout]
+    forbidden_changes: [go.mod, go.sum, tools/check_contract_pin.py]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "python3 tools/check_contract_pin.py"
+
+  - id: TE-X5-02
+    goal: canonical 归一与严格未知字段/枚举解析 + 跨仓 conformance 双侧无 skip（contracts 未挂载，blocked）
+    layer: white
+    phase: round-b
+    journey: X5
+    priority: P0
+    env: blocked (repo-not-mounted)
+    preconditions:
+      - "blocked (repo-not-mounted): ../tellurion-contracts 未挂载（kit 亦未挂载）"
+      - "现状：contracts pin 不一致（core v0.34.0 / agent v0.33.0 / orchestration v0.33.0 / data v0.25.1 / risk v0.22.0 / broker v0.17.0），跨服务形状靠 conformance 兜、不假设全对齐"
+      - "重开条件：挂载 contracts（及 agent 侧 conformance 对端），按各仓 pin 跑通双侧一致性后复跑；出现任一 [skip] 判未通过"
+    steps:
+      - "cd ../tellurion-contracts && go test ./canonical/... ./lifecycle/... -count=1"
+      - "按两侧一致性的实际入口执行 conformance，核对执行数>0 且零 skip"
+    oracle: "退出码 0；同语义不同写法 canonical hash 一致；未知键 ErrUnknownField 且点名；未知枚举被拒；conformance 双侧 PASS 且执行数>0、无 [skip]"
+    negative_control: "改任一归一规则，或去掉 DisallowUnknownFields，或任一侧改佣金/滑点默认值 → 本条红"
+    evidence: [command, exit_code, junit, conformance_stdout]
+    forbidden_changes: [../tellurion-contracts/canonical/, ../tellurion-contracts/lifecycle/, ../tellurion-contracts/conformance/cases.json]
+    ci: blocked
+    owner_gate: {required: true, scope: "contracts/kit 未挂载且 pin 未全对齐；重开条件满足后由 owner 复验，不得假设全对齐"}
+    runner: "cd ../tellurion-contracts && go test ./canonical/... ./lifecycle/... -count=1"
+
+  - id: TE-X5-03
+    goal: 构建身份可自证（BUILD_COMMIT/模块版本）与 run 身份绑定一致
+    layer: gray
+    phase: round-a
+    journey: X5
+    priority: P0
+    env: isolated-stack
+    preconditions: ["镜像按 BUILD_COMMIT=$(git rev-parse HEAD) 构建；栈已起"]
+    steps:
+      - "curl /healthz 核对 commit == BUILD_COMMIT"
+      - "go test ./cmd/paperday/ -run TestModuleVersionReadsBuildInfo -count=1 -v"
+      - "核对 run_provenance.engine_version 与 BUILD_COMMIT 同源"
+    oracle: "退出码 0；/healthz.commit 等于构建传入值；模块版本从 build info 读取不写死；run_provenance.engine_version 与构建身份一致"
+    negative_control: "不传 BUILD_COMMIT 使 commit=unknown，或在代码写死版本号 → 本条红"
+    evidence: [command, exit_code, response_json, db_row]
+    forbidden_changes: [Dockerfile.service, cmd/paperday/version.go, pkg/backtest/provenance.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "bash -c 'test \"$(curl -sf http://127.0.0.1:8085/healthz | jq -r .commit)\" = \"$BUILD_COMMIT\"'"
+
+  - id: TE-X5-04
+    goal: definition_hash 可复算且任一组成变化即换 hash（strategy 未挂载，blocked）
+    layer: white
+    phase: round-b
+    journey: X5
+    priority: P0
+    env: blocked (repo-not-mounted)
+    preconditions:
+      - "blocked (repo-not-mounted): ../tellurion-strategy 未挂载"
+      - "重开条件：挂载 tellurion-strategy 并对齐 contracts pin 后复跑本 runner；不得在 core 伪造定义哈希实现"
+    steps:
+      - "cd ../tellurion-strategy && go test ./internal/definition/... -count=1"
+    oracle: "退出码 0；同输入 hash 稳定；换股票池/标签/成本后 hash 改变；任一组成变化必换 hash"
+    negative_control: "改字段但不换 hash → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [../tellurion-strategy/internal/definition/]
+    ci: blocked
+    owner_gate: {required: true, scope: "repo 未挂载，未覆盖；重开条件满足后由 owner 复验"}
+    runner: "cd ../tellurion-strategy && go test ./internal/definition/... -count=1"
+
+  # ======================= X6 未触发守卫（治理门） =======================
+  - id: TE-X6-01
+    goal: 事件内核缺省「已注册未获权威」，变化即红
+    layer: white
+    phase: round-b
+    journey: X6
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./e2e/v3m1/ ./e2e/v3m3/ ./e2e/v3m4/ -run 'EventKernelRegisteredButNotAuthoritative' -count=1 -v"
+    oracle: "退出码 0；三条用例均读真实注册表；注册集合与权威状态变化即红；K3 切换前不得冒充权威"
+    negative_control: "删守卫或把注册写成权威 → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [e2e/v3m1/chain_test.go, e2e/v3m3/dual_run_test.go, e2e/v3m4/model_fallback_e2e_test.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./e2e/v3m1/ ./e2e/v3m3/ ./e2e/v3m4/ -run 'EventKernelRegisteredButNotAuthoritative' -count=1 -v"
+
+  - id: TE-X6-02
+    goal: 未触发能力不得偷偷落地（Tier 2 / 蒸馏 / 知识截止 / batch_event_diff / 组合 authoritative / 自动再验证 / M4 生产接线）
+    layer: white
+    phase: round-b
+    journey: X6
+    priority: P0
+    env: hermetic
+    preconditions: ["C 类：未触发/设计挂起，只做守卫不测功能；重开条件=设计 §3 闸门评估通过后另立施工单"]
+    steps:
+      - "cd ../tellurion-devkit && V3_TARGET_REPO=/workspace/tellurion-blf90xdt go test ./probes/ -run TestProbe_UntriggeredCapabilitiesHaveNoLanding -v"
+      - "go test ./e2e/v3m3/ -run TestRevalidationAllSourcesMissingAreEightUnavailable -count=1 -v"
+      - "go test ./pkg/backtest/ -run 'TestDecideModelAtRunStartSkipsWhenUnwired' -count=1 -v"
+    oracle: "退出码 0；go.mod 无 ML 框架依赖；非测试源码无 KnowledgeCutoff/Distill 标识落点；自动再验证只做八源三态；M4 生产接线未触发（零推理调用）；未触发项不得有生产落点"
+    negative_control: "新增 type KnowledgeCutoffSpec、引入 ML 依赖，或给未触发项接线 → 本条红"
+    evidence: [command, exit_code, junit, hit_list]
+    forbidden_changes: [go.mod, pkg/revalidation/, pkg/backtest/model_decider.go]
+    ci: gate
+    owner_gate: {required: true, scope: "未触发项只守卫；任何转正须先过设计闸门并另立施工单"}
+    runner: "cd ../tellurion-devkit && V3_TARGET_REPO=/workspace/tellurion-blf90xdt go test ./probes/ -run TestProbe_UntriggeredCapabilitiesHaveNoLanding -v"
+
+  - id: TE-X6-03
+    goal: 已裁不做项不得出现（webMCP / 多 agent 投票 / SaaS / 实时行情 / 期权两融 / 产业链 UI）
+    layer: white
+    phase: round-b
+    journey: X6
+    priority: P0
+    env: hermetic
+    preconditions: ["E 类：已裁不做，只做不得出现/不得误判检查；扫描范围为已挂载仓"]
+    steps:
+      - "扫描 core / agent / ui 源码与路由清单中上述能力的落点"
+      - "核对路由清单与 OpenAPI 无相关端点；UI 无对应入口"
+    oracle: "退出码 0；六类已裁能力在源码/路由/OpenAPI/UI 中零落点；若出现同名字符串必须落在文档/注释禁用语境且不形成端点"
+    negative_control: "新增 webMCP 路由、多 agent 投票开关、期权两融端点或产业链 UI 页面 → 本条红"
+    evidence: [command, exit_code, hit_list, route_inventory]
+    forbidden_changes: [cmd/analysis/api_index.go, pkg/router/, ../tellurion-ui/src/]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "bash -c '! grep -RIn --exclude-dir=node_modules --exclude-dir=.git -E \"webmcp|web_mcp|multi-agent-vote|multi_agent_vote|options_margin|industry_chain_ui|saas_billing\" ./cmd ./pkg ./docs/openapi.yaml ../tellurion-ui/src ../tellurion-agent/pkg'"
+
+  - id: TE-X6-04
+    goal: 接线护栏只认生产导入者；K3 权威闸对非权威引擎 fail-closed
+    layer: white
+    phase: round-b
+    journey: X6
+    priority: P0
+    env: hermetic
+    preconditions: ["none"]
+    steps:
+      - "go test ./internal/repoguard/ -run 'TestEveryPackageHasAConsumer|TestUnwiredPackagesAreOwnedAndTimeBoxed' -count=1 -v"
+      - "go test ./pkg/backtest/ -run 'TestValidateRunAuthority|TestParseAuthorityPhase|TestAuthorityPhaseFromConfig|TestEngineStampForKernel|TestSetAuthorityPhaseRejectsUnknown' -count=1 -v"
+    oracle: "退出码 0；只有测试导入者的包被判未接线；白名单条目 stale 自检；k3_after 拒日频/侧车、k3_before 拒事件、未知阶段/内核 fail-closed"
+    negative_control: "把测试 import 计为消费者，或把 validateRunAuthority 短路成 return nil → 本条红"
+    evidence: [command, exit_code, junit]
+    forbidden_changes: [internal/repoguard/package_wiring_test.go, pkg/backtest/authority_phase.go]
+    ci: gate
+    owner_gate: {required: false, scope: none}
+    runner: "go test ./internal/repoguard/ -run 'TestEveryPackageHasAConsumer|TestUnwiredPackagesAreOwnedAndTimeBoxed' -count=1 -v && go test ./pkg/backtest/ -run 'TestValidateRunAuthority|TestParseAuthorityPhase|TestAuthorityPhaseFromConfig|TestEngineStampForKernel|TestSetAuthorityPhaseRejectsUnknown' -count=1 -v"
