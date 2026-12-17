@@ -1,7 +1,7 @@
 ---
 status: active
 last-verified: 2026-11-12
-verified-by: 2026-11-12 综合测试前起栈验收——用当前 HEAD（`87cc583`）构建 `tellurion-core:head`，以隔离卷 `tellurion-next_next-pgdata` + 独立容器 `tellurion-next-pg-1` 起 `--profile full` 完整栈（9 容器全 healthy，宿主部署库 `tellurion` 未触碰）。逐服务 `/health` 与 `/readyz` 实测；新库 `core_schema_migrations` 首启 85 行、三次启动 `max(applied_at)` 不变（零重放）；执行面 6 条与读面 5 条端点逐个实测（见 §5）。覆盖层落在 `deploy/compose/isolated-test.override.yml`，一键重建命令见 §2。2026-11-12 追补：ai-service 必须用 agent HEAD 重建（旧镜像早于 `787f9ff`，上游 `/api/explore/review/pending` 404 会让 core 聚合退化为 `unavailable`）；重建后上游 200、core `/api/review/pending` 转 `available`，§2 已固化「重建全部服务镜像」与陈旧镜像自检。**2026-12-18 静态刷新（Round A 起栈准备，未实跑：构建沙箱无 Docker / 无 PG）**：覆盖层默认启用 risk 快照（`RISK_SERVICE_RESOLVE_ENABLED=true` + service token 透传）与 `ENGINE_AUTHORITY_PHASE=k3_after`；镜像构建补 `BUILD_COMMIT`（`/healthz.commit` 自报）；迁移账本按当前代码重算为 **159 条**（迁移编号已到 091，账本按语句计数）；新增确定性夹具 `deploy/seed/isolated-smoke.sql` 与 §4.7 / §5.3 / §5.4 的两条冒烟判据。前一次实测（2026-11-12）的 85 行是历史读数，不是当前预期。
+verified-by: 2026-11-12 综合测试前起栈验收——用当前 HEAD（`87cc583`）构建 `tellurion-core:head`，以隔离卷 `tellurion-next_next-pgdata` + 独立容器 `tellurion-next-pg-1` 起 `--profile full` 完整栈（9 容器全 healthy，宿主部署库 `tellurion` 未触碰）。逐服务 `/health` 与 `/readyz` 实测；新库 `core_schema_migrations` 首启 85 行、三次启动 `max(applied_at)` 不变（零重放）；执行面 6 条与读面 5 条端点逐个实测（见 §5）。覆盖层落在 `deploy/compose/isolated-test.override.yml`，一键重建命令见 §2。2026-11-12 追补：ai-service 必须用 agent HEAD 重建（旧镜像早于 `787f9ff`，上游 `/api/explore/review/pending` 404 会让 core 聚合退化为 `unavailable`）；重建后上游 200、core `/api/review/pending` 转 `available`，§2 已固化「重建全部服务镜像」与陈旧镜像自检。**2026-12-18 静态刷新（Round A 起栈准备，未实跑：构建沙箱无 Docker / 无 PG）**：覆盖层默认启用 risk 快照（`RISK_SERVICE_RESOLVE_ENABLED=true` + service token 透传）与 `ENGINE_AUTHORITY_PHASE=k3_after`；镜像构建补 `BUILD_COMMIT`（`/healthz.commit` 自报）；迁移账本按当前代码重算为 **159 条**（迁移编号已到 091，账本按语句计数）；新增确定性夹具 `deploy/seed/isolated-smoke.sql` 与 §4.7 / §5.3 / §5.4 的两条冒烟判据。前一次实测（2026-11-12）的 85 行是历史读数，不是当前预期。**2026-12-18 隔离栈 smoke 与 B-2 实测收口（QA 宿主，tellurion `435422e`，compose 项目 `tellurion-qa-435422e`，独立卷；本仓沙箱无 Docker，只做静态核对与文档/夹具修正）**：① 覆盖层为 analysis-service / worker 钉 `STRATEGY_ASSET_RESOLVE_URL=http://strategy:8090`（原生 Linux 宿主不再依赖不可解析的 `host.docker.internal`）；② `quant.run_provenance` 在默认 `event_kernel` / `k3_after` 下 0 行是设计（身份记 `quant.reference_runs`），`/provenance` 的 404 `job_not_found` 语义已写清；③ §5.4 手工单改为 `350,000 股 @10` + 必填 `decision_id`（过权重前置门并触发 `participation_cap=0.005` 裁剪 → `328,718→328,700`）；④ 夹具 `volume` 调为 `65,743,697`，期望值可由夹具推出；⑤ `/readyz` 四项检查与黑名单 `not_enabled` / `tradability_check: not_configured` 按实测口径改写。
 ---
 
 # 起栈与测试前提
@@ -16,7 +16,7 @@ verified-by: 2026-11-12 综合测试前起栈验收——用当前 HEAD（`87cc5
 
 | 服务 | 容器 | 宿主端口 | 健康路由实测 |
 |---|---|---|---|
-| analysis-service | `tellurion-next-analysis-service-1` | 8085 | `/healthz` 200；`/readyz` 200 `{"checks":{"database":"ok","schema":"ok"}}` |
+| analysis-service | `tellurion-next-analysis-service-1` | 8085 | `/healthz` 200；`/readyz` 200（checks 现为四项：`database` / `schema` / `sandbox_pit_audit` / `universe_listing`，见 §5.3；2026-11-12 历史实测时只有前两项） |
 | data-service | `tellurion-next-data-service-1` | 8081 | `/healthz` 200；`/readyz` 200 `{"store":"postgres"}` |
 | ai-service | `tellurion-next-ai-service-1` | 8086 | `/health` 200；`/readyz` 200 |
 | risk | `tellurion-next-risk-1` | 8089 | `/healthz` 200；`/readyz` 200 |
@@ -62,7 +62,7 @@ curl -s http://127.0.0.1:8085/readyz
 
 - **陈旧镜像自检**（比时间，不比 tag）：每仓 `git log -1 --format='%h %cI'` 的提交时间必须早于对应镜像的 `docker images --format '{{.Repository}}:{{.Tag}} {{.CreatedAt}}'`。2026-11-12 实测过一次教训：只重建 core 时 ai-service 仍是 01:44 的旧镜像，而 agent 的 `787f9ff`（`GET /api/explore/review/pending`）是 16:25 提交——上游 404，core 的 `/api/review/pending` 就退化成 `ai_explore: unavailable`，看起来像"真缺实现"。
 - 镜像 tag 变了（或 image ID 变了）compose 才会自动重建容器；拿不准就在 ④ 后加 `--force-recreate`。
-- 覆盖层只做四件事：加独立 PG、把**八个**有库服务的 DSN 指过去（含 `orchestration-worker`）、把 core 与 worker 换成 HEAD 镜像并放大限流/打开 kill-switch、把 risk 快照与权威阶段钉成「能跑回测」（`RISK_SERVICE_RESOLVE_ENABLED=true` + `RISK_SERVICE_RESOLVE_TOKEN` 透传 + `ENGINE_AUTHORITY_PHASE=k3_after`）。**它必须叠加在根 `docker-compose.yml` 上**，不是第二份部署形态。
+- 覆盖层只做五件事：加独立 PG、把**八个**有库服务的 DSN 指过去（含 `orchestration-worker`）、把 core 与 worker 换成 HEAD 镜像并放大限流/打开 kill-switch、把 risk 快照与权威阶段钉成「能跑回测」（`RISK_SERVICE_RESOLVE_ENABLED=true` + `RISK_SERVICE_RESOLVE_TOKEN` 透传 + `ENGINE_AUTHORITY_PHASE=k3_after`）、把 analysis-service / worker 的 `STRATEGY_ASSET_RESOLVE_URL` 钉成 `http://strategy:8090`（原生 Linux Docker 宿主不解析根 compose 默认的 `host.docker.internal`；非 compose 的宿主机直跑仍用 yaml 的 `localhost:8090`）。**它必须叠加在根 `docker-compose.yml` 上**，不是第二份部署形态。
 - **worker 是第 8 个 DB 消费者**：根 compose 默认 `DATABASE_HOST=host.docker.internal`（连宿主部署库）；覆盖层必须把它改到 `pg`。漏改的后果不是「跑不通」，而是**结果写进了另一个库**——完成态 run 在 core 读面全 500/404，同时污染宿主部署库。异步用例起 worker 用：
   ```bash
   docker compose -p tellurion-next -f docker-compose.yml \
@@ -99,11 +99,11 @@ docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
 ### 4.2 装配期硬前置（缺一即拒起）
 
 - `BROKER_URL` + `BROKER_CHANNEL=mock` + `BROKER_ALLOW_MOCK=true` + `BROKER_SERVICE_TOKEN`：启动时 GET `{BROKER_URL}/version` 对拍通道，对不上直接 fatal。broker 必须在栈里（默认 profile 已含）。
-- **`RISK_SERVICE_RESOLVE_ENABLED=true`（覆盖层默认）**：`true` 是 fail-closed —— 装配期必须取到快照，取不到即拒起；`false` 虽能起服务，但**每个 run 都会失败**（`risk_rules_unavailable`；run 的 `risk_rules_hash` 不再允许空串，E-V44-3）。地址必须用 compose 服务名 `RISK_SERVICE_RESOLVE_URL=http://risk:8089`（容器里的 localhost 是容器自己），覆盖层已写死。规则集由 `tellurion-risk` 启动时的 `SeedFactory` 自动灌入（四类 global 规则，`risk.rule_defs/revisions/snapshots` 属 risk 仓），空库无需额外夹具。
+- **`RISK_SERVICE_RESOLVE_ENABLED=true`（覆盖层默认）**：`true` 是 fail-closed —— 装配期必须取到快照，取不到即拒起；`false` 虽能起服务，但走日频 go 引擎（写 `quant.run_provenance`）的 run 会以 `risk_rules_unavailable` 失败（`risk_rules_hash` 不再允许空串，E-V44-3）；`k3_after` 下日频引擎本就被 `validateRunAuthority` 拒绝，默认的 `event_kernel` 不写 `run_provenance`（见 §4.5 / §5.3）。地址必须用 compose 服务名 `RISK_SERVICE_RESOLVE_URL=http://risk:8089`（容器里的 localhost 是容器自己），覆盖层已写死。规则集由 `tellurion-risk` 启动时的 `SeedFactory` 自动灌入（四类 global 规则，`risk.rule_defs/revisions/snapshots` 属 risk 仓），空库无需额外夹具。
 - **`RISK_SERVICE_RESOLVE_TOKEN`**：环境变量名以 `config/analysis-service.yaml` 的 `risk_service.resolve_token` 映射为准。仅当 risk 配了 `JWT_SECRET` 时必填（否则 401），签法见 §4.3；risk 无 secret 时本栈走 `AUTH_INSECURE_EXPOSURE=loopback-published` 开放态，空 token 不发 `Authorization` 头。
 - **`ENGINE_AUTHORITY_PHASE=k3_after`**：事件内核是唯一权威引擎；未写 `kernel` 的回测请求经 `backtest.DefaultKernelForPhase` 进 `event_kernel`。写 `kernel:"go"`（日频）的 run 会在写 run 账本时被 `validateRunAuthority` 拒绝——这是 D6「不并行两套权威」的预期失败形态，不是故障。config 出厂值同样是 `k3_after`，覆盖层显式钉住防止换 config / 换镜像时静默回退。
 - `AUTH_INSECURE=true`（或 `AUTH_INSECURE_EXPOSURE=loopback-published`）：容器绑 `0.0.0.0`，无 secret 时必须显式声明才放行。
-- 容器内地址一律用 **compose 服务名**：`DATA_SERVICE_URL=http://data-service:8081`、`AI_SERVICE_URL=http://ai-service:8086`、`STRATEGY_ASSET_URL=http://strategy:8090`；只有「访问宿主机上的东西」才用 `host.docker.internal`。
+- 容器内地址一律用 **compose 服务名**：`DATA_SERVICE_URL=http://data-service:8081`、`AI_SERVICE_URL=http://ai-service:8086`、`STRATEGY_ASSET_URL=http://strategy:8090`、`STRATEGY_ASSET_RESOLVE_URL=http://strategy:8090`；只有「访问宿主机上的东西」才用 `host.docker.internal`。覆盖层已为 analysis-service / worker 钉住 `STRATEGY_ASSET_RESOLVE_URL`，所以原生 Linux 宿主按 §2 ④ 原样起栈即可（2026-12-18 实测：不钉时 `host.docker.internal` 不可解析；显式 `http://strategy:8090` 后 10 容器全 healthy）。
 
 ### 4.3 认证三态取法（以 analysis-service 为准）
 
@@ -184,6 +184,18 @@ risk 侧 `POST /api/risk/resolve` 返回同一个 `risk_rules_hash`，证明该�
 `CORE-V2-P1A-ENGINE-VERSION-STAMP` 的另一单，不要在本复现里绕过。同样的 build-arg
 现在也注入 `/healthz.commit`（见 §2 ①），两处同源。
 
+> **2026-12-18 起与 `k3_after` 的读面口径（`run_provenance` vs `reference_runs`）**：
+> 覆盖层默认 `ENGINE_AUTHORITY_PHASE=k3_after`，未写 `kernel` 的请求走 `event_kernel`。
+> 事件内核只写 `quant.reference_runs`（身份列：`engine` / `authority_phase` /
+> `definition_hash` / `signals_hash` / `identity_json` / `metrics_json`），**不写**
+> `quant.run_provenance` —— 后者只由日频 go 引擎在 `recordRunProvenance` 写入，而 go
+> 引擎在 `k3_after` 下被 `validateRunAuthority` 拒绝。因此上面的 `select ... from
+> quant.run_provenance` 在默认路径下**恒 0 行**，`GET /api/backtest/{id}/provenance`
+> 也恒返回 **404 `job_not_found`**（该读面以 `quant.run_provenance` 为驱动表：无行 ⇒
+> `job_not_found`，不是「回测不存在」，`GET /api/backtest/{id}` 与 `/report` 仍 200）。
+> 事件内核 run 的身份证据改看 `quant.reference_runs`（§5.3）；本节 ⑤/⑥ 的
+> `run_provenance` 对拍只在 `k3_before` + `kernel:"go"` 的历史形态成立。
+
 ### 4.6 data-service 在 `TUSHARE_TOKEN` 有值时拒起（2026-12-08 实测，**同日已修**）
 
 `tellurion-data` `3f1c445` 启动即退出：
@@ -223,7 +235,7 @@ services:
 data-service 的 HTTP 读面就会把同一份数据交给 core。
 
 ```bash
-# 栈 healthy 之后执行（可重放：全部 ON CONFLICT DO NOTHING）
+# 栈 healthy 之后执行（可重放：日历/标的/板块 DO NOTHING；日线 DO UPDATE 刷新为当前夹具口径）
 docker exec -i tellurion-next-pg-1 psql -U postgres -d tellurion \
   -v ON_ERROR_STOP=1 < deploy/seed/isolated-smoke.sql
 ```
@@ -233,15 +245,21 @@ docker exec -i tellurion-next-pg-1 psql -U postgres -d tellurion \
 | 表 | 内容 | 为什么这两条冒烟需要它 |
 |---|---|---|
 | `market.trading_calendar` | 2026-08-03 .. 2027-02-26 的工作日（SSE） | 引擎的日历覆盖探测向 start/end 两侧各探 30 个自然日；窗口比回测区间窄会 409 |
-| `market.ohlcv_daily_qfq` | 2026-09-01 .. 2026-12-17 工作日 × 3 票，确定性价格 | 回测取数；手工单的参考价回看 30 天，末日必须在窗口内 |
+| `market.ohlcv_daily_qfq` | 2026-09-01 .. 2026-12-17 工作日 × 3 票，确定性价格；`volume=65,743,697`、`turnover=close×65,743,697` | 回测取数；手工单的参考价回看 30 天，末日必须在窗口内；ADT 量级支撑裁剪整手判据（见下） |
 | `market.stocks` | 3 票（`000001.SZ` / `000002.SZ` / `600000.SH`） | 票池与读面按 symbol 查 |
 | `market.stock_sector_map` | 3 条板块映射 | 表达式层 `sector` 字段可用性探测；不参与本次两条链的裁决 |
 
+**ADT 与裁剪期望值（从夹具可推）**：三票日线 `volume` 恒为 65,743,697 ⇒ 流动性门取
+20 日中位 ADT = 65,743,697。`risk.liquidity.participation_cap=0.005` 时裁剪上限
+`floor(65,743,697 × 0.005) = floor(328,718.485) = 328,718` 股；`600000.SH` 主板整手
+（100 股）向下归一 ⇒ `328,700` 股。旧夹具 `volume=1,000,000` 会裁出 5,000（已是整百），
+触发不了 `328,718→328,700`，所以 2026-12-18 起改为当前量级。
+
 **黑名单**：本夹具**不灌**。risk 的出厂规则集（`SeedFactory`：position_sizing /
 regime / stop_loss / take_profit）不含 `governance_blacklist` 族，快照不下发该族，
-黑名单门在报告里如实记 `not_configured`（不会被读成「没有名单而放行」）。要演练
-名单门需在 tellurion-risk 侧登记条目并下发该族（名单真相与审批面归 risk 仓），
-不属于本轮两条冒烟的前置。
+黑名单门启动日志如实记 **`not_enabled`**（另有 `tradability_check: not_configured`；
+两者都不会被读成「没有名单而放行」）。要演练名单门需在 tellurion-risk 侧登记条目并
+下发该族（名单真相与审批面归 risk 仓），不属于本轮两条冒烟的前置。
 
 **风险规则**：同样不需要 SQL 夹具 —— risk 启动即 seed 四类 global 规则（幂等、
 不覆盖人工改动），且 seed 完成后才 Listen，`wait-for-deps.sh` 等端口就绪时规则
@@ -252,7 +270,8 @@ curl -s -X POST http://127.0.0.1:8089/api/risk/resolve \
   -H 'Content-Type: application/json' -d '{"ruleset":"latest"}' | jq -r .risk_rules_hash
 ```
 
-返回 64 位小写 hex 即算通过（它必须与 `quant.run_provenance.risk_rules_hash` 同值）。
+返回 64 位小写 hex 即算通过。`k3_after` 默认 `event_kernel` 下 `quant.run_provenance`
+恒 0 行（见 §4.5 / §5.3），不要拿它做对拍；`risk_rules_hash` 是 risk 快照自身的身份。
 
 ## 5. 综合测试端点矩阵（2026-11-12 实测，空库 + mock 通道）
 
@@ -283,11 +302,15 @@ curl -s -X POST http://127.0.0.1:8089/api/risk/resolve \
 # 0) 版本自证：commit 必须等于构建镜像时传入的 BUILD_COMMIT
 curl -s http://127.0.0.1:8085/healthz | jq -r .commit
 
-# 1) 就绪：analysis 的 readyz 必须 database/schema 双 ok；其余服务各自 readyz 200
-#    （broker 无 /readyz 是设计，用 /healthz 判）
-#    另两项 universe_listing / sandbox_pit_audit 是**降级可观测**：显式 stock_pool
-#    的冒烟不依赖它们；若显示 unavailable，按日志里的原因单独排查，不要并进本判据。
-curl -s http://127.0.0.1:8085/readyz | jq -e '.checks.database=="ok" and .checks.schema=="ok"'
+# 1) 就绪：analysis 的 readyz checks 共四项 —— database / schema / sandbox_pit_audit /
+#    universe_listing；判据是 status=ready 且 database/schema 双 ok。其余服务各自 readyz 200
+#    （broker 无 /readyz 是设计，用 /healthz 判）。
+#    后两项是**降级可观测**：显式 stock_pool 的冒烟不依赖它们；若为 unavailable（形如
+#    "unavailable: <原因>"），不判失败，但必须在报告里原样写明（尤其
+#    universe_listing=unavailable：票池不做按日在市过滤，退化为请求票池）。
+curl -s http://127.0.0.1:8085/readyz | tee /tmp/readyz.json | jq .
+jq -e '.status=="ready" and .checks.database=="ok" and .checks.schema=="ok"' /tmp/readyz.json
+jq '{sandbox_pit_audit:.checks.sandbox_pit_audit, universe_listing:.checks.universe_listing}' /tmp/readyz.json
 for p in 8081 8085 8086 8087 8088 8089 8090; do
   printf '%s -> %s\n' "$p" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$p/readyz)"
 done
@@ -323,60 +346,122 @@ RUN_ID=$(jq -r .id /tmp/bt-resp.json)
 docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
   "select result_status from run.backtest_results where run_id='$RUN_ID';"
 
-# 读面：GET 直接读库（不是回放内存里的响应），逐键与 POST 响应比对
+# 读面：GET /:id 是 job envelope，指标在 .result 内（POST 响应本身是平铺的 BacktestResponse）；
+# /report 是平铺的结果体。逐键与 POST 响应比对（任选其一，这里两条都列出）：
 curl -s http://127.0.0.1:8085/api/backtest/$RUN_ID | \
-  jq '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' > /tmp/bt-db.json
-jq '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' /tmp/bt-resp.json > /tmp/bt-post.json
+  jq -S '.result | {total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' > /tmp/bt-db.json
+curl -s http://127.0.0.1:8085/api/backtest/$RUN_ID/report > /tmp/bt-report-full.json
+jq -S '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' /tmp/bt-report-full.json > /tmp/bt-report.json
+jq -S '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' /tmp/bt-resp.json > /tmp/bt-post.json
 diff -u /tmp/bt-post.json /tmp/bt-db.json
+diff -u /tmp/bt-post.json /tmp/bt-report.json
 
-# 权威归属与内核：必须是 event_kernel + k3_after 的产物
+# 权威归属与身份来源：k3_after 默认 event_kernel 只写 quant.reference_runs（不写 run_provenance）
 docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
-  "select engine_version, risk_rules_hash from quant.run_provenance where run_id='$RUN_ID';"
+  "select engine, authority_phase, definition_hash, signals_hash, identity_json from quant.reference_runs where run_id='$RUN_ID';"
+
+# 14 个指标逐值对拍：reference_runs.metrics_json ↔ /report（平铺）
+docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
+  "select metrics_json from quant.reference_runs where run_id='$RUN_ID';" > /tmp/ref-metrics.json
+METRICS_JQ='{status,total_return,annual_return,sharpe_ratio,sortino_ratio,max_drawdown,max_drawdown_date,win_rate,total_trades,win_trades,lose_trades,avg_holding_days,calmar_ratio,fill_timing}'
+jq -S "$METRICS_JQ" /tmp/ref-metrics.json > /tmp/ref-metrics-norm.json
+jq -S "$METRICS_JQ" /tmp/bt-report-full.json > /tmp/bt-report-norm.json
+diff -u /tmp/ref-metrics-norm.json /tmp/bt-report-norm.json
+
+# /provenance 语义（按设计）：该读面以 quant.run_provenance 为驱动表，事件内核不写该表 ⇒
+# 404 job_not_found。它表示「没有 run_provenance 行」，不是「回测不存在」（/:id 与 /report 仍 200）。
+code=$(curl -s -o /tmp/prov.json -w '%{http_code}' http://127.0.0.1:8085/api/backtest/$RUN_ID/provenance)
+test "$code" = "404"
+jq -e '.code=="job_not_found"' /tmp/prov.json
+docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
+  "select (select count(*) from quant.run_provenance where run_id='$RUN_ID'), (select result_status from run.backtest_results where run_id='$RUN_ID');"
 ```
 
-判据：`result_status='completed'`；`diff` 无输出（五键逐值相等）；`engine_version`
-等于 `BUILD_COMMIT`；`risk_rules_hash` 是 64 位小写 hex 且等于 §4.7 的
-`POST /api/risk/resolve` 返回值。任一不成立即算冒烟失败——**不许**把
-「响应有数、库里空」记成通过。
+判据：`result_status='completed'`；两次 `diff` 均无输出（五键 / 14 指标逐值相等）；
+`reference_runs` 恰 1 行且 `engine='event_kernel'`、`authority_phase='k3_after'`、
+`definition_hash` 为 64 位小写 hex 非空、`signals_hash` 为空串（策略路径）或 64 位 hex、
+`identity_json` 是合法 JSON（`{}` = 未声明 V3 身份绑定，含 `definition_hash` /
+`protocol_hash` / `universe_ref` / `label_ref` 时为显式绑定；身份可追溯，不是悬空）；
+`/provenance` 为 404 `job_not_found` 且 `run_provenance` 计数为 0、结果面为 `completed`。
+任一不成立即算冒烟失败——**不许**把「响应有数、库里空」记成通过。
 
-### 5.4 冒烟 B：一笔手工单走完整风控链（裁剪 + 整手）
+> **为什么 `/provenance` 是 404 而不是 500 `provenance_missing`**：读面 SQL 以
+> `quant.run_provenance` 为驱动表（`FROM quant.run_provenance r LEFT JOIN run.backtest_results`），
+> 无留痕行时查询直接 `ErrNoRows` → handler 的 `job_not_found`；只有「留痕有行、结果缺失/失败」
+> 才进入 `provenance_not_ready` / `provenance_missing` 分支。事件内核 run 的身份在
+> `quant.reference_runs`，不要误读成「身份不可追溯」。
 
-出厂规则集的 `max_position_weight = 0.12`（risk `SeedFactory` 的
-`global-position-sizing-v1`），mock 账户权益 100,000,000。因此一笔
-**2,000,000 股**的买单目标权重约 18% > 12%，必然被硬边界门裁剪；裁剪收尾按
-A 股整手向下取整（`ValidateOrderQuantity`），报送量必须是 100 的整数倍。
+### 5.4 冒烟 B：一笔手工单走完整风控链（流动性裁剪 + 整手）
+
+**前置与期望值推导（全部可从夹具与配置推出）**：
+
+- 出厂规则集 `max_position_weight = 0.12`（risk `SeedFactory` 的 `global-position-sizing-v1`），
+  mock 账户权益 100,000,000。
+- 流动性参与率上限 `risk.liquidity.participation_cap` 生效值必须为 **0.005**
+  （QA B-2 通过 runtime_override 设置；yaml 种子默认 0.1，新栈需先设，见下）。
+- 夹具（§4.7）`market.ohlcv_daily_qfq.volume = 65,743,697`（三票恒定）⇒ 20 日中位
+  ADT = 65,743,697 ⇒ 裁剪上限 `floor(65,743,697 × 0.005) = floor(328,718.485) = 328,718` 股；
+  `600000.SH` 主板整手（100 股）向下归一 ⇒ **328,700** 股。
+- 请求 `600000.SH` long limit **350,000 股 @ 10.00** + 必填 `decision_id`（32 位小写 hex）：
+  目标权重 = 350,000 × 10 / 100,000,000 = **3.5% ≤ 12%** ⇒ 过 `CheckOrder` 权重前置门
+  （不会 422 `position_weight`）与 `bounds` 门；350,000 > 328,718 ⇒ 触发 `liquidity` 裁剪
+  并落到整手（2026-12-18 旧示例 2,000,000 股权重 18.45% 被前置 422 拒，进不了裁剪）。
 
 ```bash
-# 请求量故意超限；price 省略 ⇒ 由参考价（持仓 → 行情）折算权重
+# ① 确认生效参与率 = 0.005。若 effective_value != 0.005：
+#    governance_value 非空 ⇒ 由 risk 治理快照决定，PUT 覆盖不了（需改治理面）；
+#    governance_value 为空 ⇒ 用 runtime_override 写入（本栈 open-access 可直接 PUT；有鉴权需 admin token）
+curl -s http://127.0.0.1:8085/api/risk/manual-order-params | \
+  jq '.params[] | select(.key=="risk.liquidity.participation_cap") |
+      {effective_value,effective_source,stored_value,governance_value,seed_value}'
+curl -s -X PUT http://127.0.0.1:8085/api/risk/manual-order-params \
+  -H 'Content-Type: application/json' \
+  -d '{"changes":[{"key":"risk.liquidity.participation_cap","value":0.005}],"reason":"B-2 裁剪整手冒烟"}' | jq .
+
+# ② 下单：decision_id 必填（缺它 400 decision_id_required）；显式 price=10 让权重与
+#    裁剪量只依赖夹具 ADT，不随参考价口径漂移
 curl -s -X POST http://127.0.0.1:8085/api/execution/orders \
   -H 'Content-Type: application/json' \
-  -d '{"symbol":"600000.SH","side":"long","type":"market","quantity":2000000}' \
+  -d '{"symbol":"600000.SH","side":"long","type":"limit","quantity":350000,"price":10,
+       "decision_id":"0a1b2c3d4e5f60718293a4b5c6d7e8f9"}' \
   | tee /tmp/order-resp.json | jq .
 ```
 
 判据（全部成立才算通过）：
 
-| 断言 | 期望 |
-|---|---|
-| HTTP | **201**（拒绝会是非 2xx + `code`；503 是装配错误，不是风控拒绝） |
-| `risk_chain.preset` | `"manual_order"` |
-| `risk_chain.verdict` | `"adjudicated"`（至少一道门真的判过且放行；裁剪是放行后的数量结论）。若 `"rejected"` 看 `risk_chain.gates` 里 reject 的门；`"not_adjudicated"` 表示适用集里没有任何门判过，属装配错误 |
-| `risk_chain.clip.clipped` | `true`，且 `reasons` 点名硬边界维度 |
-| `requested_quantity` | `2000000` |
-| `clipped_quantity` | `> 0` 且 `< requested_quantity`（≈ 权益 × 12% / 参考价） |
-| `submitted_quantity` | `<= clipped_quantity` 且 `% 100 == 0`（整手） |
-| `order_id` | 非空（mock 通道已受理） |
-| `risk_chain.gates` | 硬边界门 `status="pass"` 且带裁剪量；其余门 `not_evaluated` 并点名缺的取数口 |
+| 断言 | 期望 | 来源 |
+|---|---|---|
+| HTTP | **201**（拒绝会是非 2xx + `code`；503 是装配错误，不是风控拒绝） | 执行入口 |
+| `risk_chain.preset` | `"manual_order"` | 预设 |
+| `risk_chain.verdict` | `"adjudicated"`（至少一道门真的判过且放行）。若 `"rejected"` 看 `risk_chain.gates` 里 reject 的门；`"not_adjudicated"` 属装配错误 | 链裁决 |
+| `risk_chain.gates` | `bounds` 与 `liquidity` 均 `status="pass"`；其余门按实际（`not_evaluated` 或已接线时 `pass`） | 链裁决 |
+| `risk_chain.clip.clipped` | `true`，`reasons` 含 `participation→0.005` 与 `board_lot_rounding→328700（原始裁剪量 328718）` | `floor(65,743,697×0.005)` + 主板整手 |
+| `requested_quantity` | `350000` | 请求量 |
+| `clipped_quantity` | `328718`（原始裁剪上限，风控口径不做整手取整） | `floor(ADT×0.005)` |
+| `risk_chain.clip.quantity` | `328700`（整手归一后的可申报量） | `floor(328718/100)×100` |
+| `submitted_quantity` | `328700`（broker 实际收到量，`% 100 == 0`） | 链归一后报送 |
+| `quantity` | `328700`（回执订单数量与报送量一致） | broker 回执 |
+| `order_id` | 非空（mock 通道已受理） | broker 回执 |
 
 ```bash
-jq -e '.risk_chain.clip.clipped == true
-       and (.submitted_quantity > 0)
-       and (.submitted_quantity % 100 == 0)
-       and (.submitted_quantity <= .clipped_quantity)
-       and (.order_id != null)' /tmp/order-resp.json
+jq -e '
+  (.risk_chain.preset == "manual_order")
+  and (.risk_chain.verdict == "adjudicated")
+  and (.risk_chain.clip.clipped == true)
+  and (.risk_chain.clip.quantity == 328700)
+  and (.risk_chain.clip.reasons | any(. == "participation→0.005"))
+  and (.risk_chain.clip.reasons | any(contains("328718")))
+  and (.requested_quantity == 350000)
+  and (.clipped_quantity == 328718)
+  and (.submitted_quantity == 328700)
+  and (.quantity == 328700)
+  and (.order_id != null and .order_id != "")
+  and ([.risk_chain.gates[] | select(.gate == "bounds")][0].status == "pass")
+  and ([.risk_chain.gates[] | select(.gate == "liquidity")][0].status == "pass")
+' /tmp/order-resp.json
 ```
 
-反证腿（同一栈、不必重起）：把 `quantity` 改成 `100`（权重远低于 12%），
+反证腿（同一栈、不必重起）：把 `quantity` 改成 `100`（同样带 `decision_id`），
 必须 201 且 `risk_chain.clip` **缺省**（`clipped=false`）、`submitted_quantity`
 与请求量一致——证明裁剪不是恒真分支。
 

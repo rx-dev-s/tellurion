@@ -235,7 +235,9 @@ services:
       # 资产服务（tellurion-strategy，:8090）在 `full` profile 里，默认栈不起它。
       # yaml 默认是宿主机视角 http://localhost:8090；容器里 localhost 是它
       # 自己，所以缺省指向宿主网关（与 DATABASE_HOST 同一约定）。开了 full
-      # 可改 http://strategy:8090。
+      # 可改 http://strategy:8090；隔离栈覆盖层（deploy/compose/isolated-test.override.yml）
+      # 已在 analysis-service / worker 上钉成 http://strategy:8090，原生 Linux 宿主按
+      # docs/STACK-TEST-PREREQ.md §2 起栈无需再手工传。
       STRATEGY_ASSET_RESOLVE_URL: ${STRATEGY_ASSET_RESOLVE_URL:-http://host.docker.internal:8090}
       # P1-15 (Sprint 6, ODR-021): risk + execution merged into
       # analysis. RISK_SERVICE_URL kept as a legacy fallback only

@@ -157,7 +157,8 @@ meta:
   - 迁移账本按语句计 159 条，Migration 091 只是编号上限
   - TP-G0-03 只在 devkit 侧标 not_planned，core 计划文件没有这条
   - 已知不可用：TinyGo Nightly（需 GitHub workflow scope）、S1 100 轮待无代理复跑、LIVE-FILL-FEED
-  - 黑名单门在 core 出厂规则下报 not_configured 属预期，不算失败
+  - '黑名单门在 core 出厂规则下启动日志报 not_enabled（risk 快照未下发 governance_blacklist 族）属预期，不算失败；另有 tradability_check: not_configured'
+  - 2026-12-18 隔离栈 smoke 实测（tellurion 435422e）：默认 k3_after 的 event_kernel 只写 quant.reference_runs（metrics_json 与响应 14 指标一致），不写 quant.run_provenance；/provenance 因驱动表无行返回 404 job_not_found（表示无留痕行，不是回测不存在）
   - 仅挂载 core/agent/data/risk/orchestration/broker/ui + devkit；strategy/analytics/contracts/kit 未挂载，6 条用例 availability=blocked repo-not-mounted
   - contracts pin 不一致：core v0.34.0、agent/orchestration v0.33.0、data v0.25.1、risk v0.22.0、broker v0.17.0；靠 conformance 兜底，不假设全对齐
   phase_distribution:
@@ -508,7 +509,7 @@ cases:
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J1-03/
   slot: A1
 - id: TE-J2-01
-  goal: 手工回测主链：completed、invalid_reasons 为空、provenance 五个身份非空
+  goal: 手工回测主链：completed、invalid_reasons 为空、event_kernel 身份（reference_runs）非空且 /provenance 404 语义明确
   layer: gray
   phase: round-a
   journey: J2
@@ -520,11 +521,12 @@ cases:
   steps:
   - POST /api/backtest 内联 JSON（显式 stock_pool + locked_params）
   - 断言 HTTP 200/status=completed/invalid_reasons 为空
-  - psql 断言 provenance 五哈希非空、risk_rules_hash 非空才须 64hex、binding 显式
-  - GET report 与 POST 响应五键比对
-  oracle: HTTP 200；status=completed；invalid_reasons 为空（缺省或 []）；quant.run_provenance 五个身份 run_spec_hash / dataset_snapshot_hash / artifact_hash / version_hash / params_hash 均非空；risk_rules_hash 可空、非空时必须为 64 位小写 hex；definition_binding/protocol_binding 为显式 unbound/bound；响应 metrics 与 DB 同源五键逐值相等
+  - psql 断言 quant.reference_runs 有且仅 1 行：engine=event_kernel、authority_phase=k3_after、definition_hash 64hex 非空、signals_hash 为空或 64hex、identity_json 为合法 JSON、metrics_json.status=completed
+  - psql 断言 quant.run_provenance 0 行（按设计，日频 go 引擎在 k3_after 被拒）；GET /provenance 返回 404 job_not_found（驱动表无行，不是回测不存在）
+  - GET /report 与 POST 响应五键比对
+  oracle: HTTP 200；status=completed；invalid_reasons 为空（缺省或 []）；quant.reference_runs 恰 1 行且 engine=event_kernel、authority_phase=k3_after、definition_hash 为 64 位小写 hex 非空、signals_hash 为空串或 64 位小写 hex、identity_json 为合法 JSON（仅允许 definition_hash/protocol_hash/universe_ref/label_ref 键，{} = 显式未绑定）、metrics_json.status=completed；quant.run_provenance 0 行且 GET /provenance 返回 404 code=job_not_found；GET /report 与 POST 响应 metrics 五键逐值相等
   negative_control:
-    summary: 把任一 provenance 哈希写空，或让 invalid run 仍返回 completed → 本条红；响应有数但库里空同样判失败
+    summary: 把 reference_runs.definition_hash 写空、改坏 metrics_json、或让 /provenance 在无留痕行时返回 200 假身份，或让 invalid run 仍返回 completed → 本条红；响应有数但 reference_runs 无行同样判失败
     file: ''
     apply: ''
     runner: ''
@@ -561,19 +563,30 @@ cases:
     test "$code" = "200"
     jq -e '.status=="completed" and ((.invalid_reasons // [])|length)==0' "$E/resp.json"
     RID=$(jq -r .id "$E/resp.json"); test -n "$RID"
-    prod=$(docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc "select coalesce(nullif(run_spec_hash,''),'NULL')||','||coalesce(nullif(dataset_snapshot_hash,''),'NULL')||','||coalesce(nullif(artifact_hash,''),'NULL')||','||coalesce(nullif(version_hash,''),'NULL')||','||coalesce(nullif(params_hash,''),'NULL')||','||coalesce(risk_rules_hash,'')||','||definition_binding||','||protocol_binding from quant.run_provenance where run_id='$RID'")
-    echo "$prod" > "$E/provenance.txt"
-    python3 - "$prod" <<'PY'
-    import sys
-    p=sys.argv[1].split(',')
-    assert len(p)>=8, p
-    assert all(p[i] and p[i]!='NULL' for i in range(5)), 'five identities non-empty'
-    rr=p[5]
-    assert rr=='' or (len(rr)==64 and all(c in '0123456789abcdef' for c in rr)), 'risk_rules_hash non-empty must be 64hex'
-    assert p[6] in ('bound','unbound') and p[7] in ('bound','unbound'), 'binding explicit'
+    ref=$(docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tA -F '|' -c "select coalesce(engine,'')||'|'||coalesce(authority_phase,'')||'|'||coalesce(definition_hash,'')||'|'||coalesce(signals_hash,'')||'|'||coalesce(identity_json::text,'{}')||'|'||coalesce(metrics_json::text,'{}') from quant.reference_runs where run_id='$RID'")
+    echo "$ref" > "$E/reference_run.txt"
+    python3 - "$ref" <<'PY'
+    import sys, json
+    p=sys.argv[1].split('|', 5)
+    assert len(p)==6, p
+    assert p[0]=='event_kernel', p[0]
+    assert p[1]=='k3_after', p[1]
+    assert len(p[2])==64 and all(c in '0123456789abcdef' for c in p[2]), 'definition_hash must be 64hex'
+    assert p[3]=='' or (len(p[3])==64 and all(c in '0123456789abcdef' for c in p[3])), 'signals_hash empty or 64hex'
+    ident=json.loads(p[4]); assert isinstance(ident,dict), ident
+    assert set(ident).issubset({'definition_hash','protocol_hash','universe_ref','label_ref'}), ident
+    metrics=json.loads(p[5]); assert metrics.get('status')=='completed', metrics
     PY
-    curl -sf "http://127.0.0.1:8085/api/backtest/$RID" | jq -e --slurpfile post "$E/resp.json" '.id == $post[0].id' >/dev/null
-    echo "run_id=$RID provenance_ok=yes" | tee -a "$E/summary.txt"
+    prov_cnt=$(docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc "select count(*) from quant.run_provenance where run_id='$RID'")
+    test "$prov_cnt" = "0"
+    pcode=$(curl -sS -o "$E/provenance-resp.json" -w '%{http_code}' "http://127.0.0.1:8085/api/backtest/$RID/provenance")
+    test "$pcode" = "404"
+    jq -e '.code=="job_not_found"' "$E/provenance-resp.json"
+    curl -sf "http://127.0.0.1:8085/api/backtest/$RID/report" > "$E/report.json"
+    jq -S '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' "$E/resp.json" > "$E/post5.json"
+    jq -S '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' "$E/report.json" > "$E/report5.json"
+    diff -u "$E/post5.json" "$E/report5.json"
+    echo "run_id=$RID reference_identity_ok=yes provenance_404_documented=yes" | tee -a "$E/summary.txt"
   availability: blocked
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
@@ -1538,23 +1551,24 @@ cases:
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J6-02/
   slot: A1
 - id: TE-J6-03
-  goal: 真栈手工单完整风控链：risk 快照生效、裁剪整手、黑名单未配置报 not_configured 属预期
+  goal: 真栈手工单完整风控链：risk 快照生效、流动性裁剪整手、黑名单未启用报 not_enabled 属预期
   layer: gray
   phase: round-a
   journey: J6
   priority: P1
   env: isolated-stack
   preconditions:
-  - 隔离栈 risk 快照启用；mock 通道；账户权益 100,000,000
+  - 隔离栈 risk 快照启用；mock 通道；账户权益 100,000,000；生效 participation_cap=0.005
   - fixture loader 落一条真实 RebalanceDecision 并导出 DECISION_ID/CLIENT_ORDER_ID/SYMBOL
   - persona/token 工厂提供 trader token（E2E_TRADER_TOKEN）
-  - 黑名单门报 not_configured 属预期不算失败
+  - '黑名单门启动日志报 not_enabled（快照未下发 governance_blacklist 族）属预期不算失败；另有 tradability_check: not_configured'
+  - 夹具 volume=65,743,697 ⇒ ADT=65,743,697 ⇒ cap=floor(ADT×0.005)=328,718 ⇒ 主板整手归一 328,700
   steps:
   - 读 fixture 提供的 decision_id/client_order_id/token
-  - POST /api/execution/orders 带 decision_id 与 client_order_id
-  - 201 分支断言 board lot/328700/<=clipped；422 分支断言 code=order_clip_unexecutable 并记录命中分支
+  - POST /api/execution/orders 带 decision_id 与 client_order_id（350,000 股 @10 过权重前置门并触发流动性裁剪）
+  - 201 分支断言 clipped_quantity=328718、submitted_quantity=328700（%100==0 且 <=clipped_quantity）；422 分支断言 code=order_clip_unexecutable 并记录命中分支
   - 反证 quantity=100 不触发 clip
-  oracle: HTTP 201 且 risk_chain.preset=manual_order、verdict=adjudicated、submitted_quantity=328700（%100==0 且 <=clipped_quantity）、order_id 非空；或 HTTP 422 且 code=order_clip_unexecutable；两条分支都必须断言并记录命中分支；绝不出现 328718 报单；黑名单 not_configured 如实记录
+  oracle: 'HTTP 201 且 risk_chain.preset=manual_order、verdict=adjudicated、risk_chain.clip.clipped=true、clipped_quantity=328718、submitted_quantity=328700（%100==0 且 <=clipped_quantity）、order_id 非空；或 HTTP 422 且 code=order_clip_unexecutable；两条分支都必须断言并记录命中分支；绝不出现 328718 报单；黑名单 not_enabled 如实记录（另有 tradability_check: not_configured）'
   negative_control:
     summary: 把 quantity=100 也恒真裁剪，或把 not_evaluated 改写成 pass，或提交非整手量 → 本条红
     file: ''
@@ -1578,7 +1592,7 @@ cases:
   ci: gate
   owner_gate:
     required: true
-    scope: 真栈复验未跑；黑名单 not_configured 属预期，需 owner 确认后再判
+    scope: '真栈复验未跑；黑名单 not_enabled 属预期（另有 tradability_check: not_configured），需 owner 确认后再判'
   runner: |-
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J6-03"; mkdir -p "$E"
@@ -1587,12 +1601,12 @@ cases:
     : "${DECISION_ID:?fixture loader must export DECISION_ID}"
     : "${CLIENT_ORDER_ID:?fixture loader must export CLIENT_ORDER_ID}"
     cat > "$E/order-req.json" <<JSON
-    {"symbol":"600000.SH","side":"long","type":"market","quantity":328718,"decision_id":"$DECISION_ID","client_order_id":"$CLIENT_ORDER_ID"}
+    {"symbol":"600000.SH","side":"long","type":"limit","quantity":350000,"price":10,"decision_id":"$DECISION_ID","client_order_id":"$CLIENT_ORDER_ID"}
     JSON
     code=$(curl -sS -o "$E/order-resp.json" -w '%{http_code}' -X POST http://127.0.0.1:8085/api/execution/orders -H 'Content-Type: application/json' -H "Authorization: Bearer $E2E_TRADER_TOKEN" -d @"$E/order-req.json")
     echo "http_code=$code" | tee "$E/summary.txt"
     if [ "$code" = "201" ]; then
-      jq -e '.risk_chain.preset=="manual_order" and .risk_chain.verdict=="adjudicated" and (.submitted_quantity==328700) and ((.submitted_quantity % 100)==0) and (.submitted_quantity <= .risk_chain.clip.quantity) and (.order_id != null)' "$E/order-resp.json"
+      jq -e '.risk_chain.preset=="manual_order" and .risk_chain.verdict=="adjudicated" and (.risk_chain.clip.clipped==true) and (.clipped_quantity==328718) and (.submitted_quantity==328700) and ((.submitted_quantity % 100)==0) and (.submitted_quantity <= .risk_chain.clip.quantity) and (.order_id != null)' "$E/order-resp.json"
       echo "branch=201_board_lot_328700" | tee "$E/branch.txt"
     elif [ "$code" = "422" ]; then
       jq -e '.code=="order_clip_unexecutable"' "$E/order-resp.json"

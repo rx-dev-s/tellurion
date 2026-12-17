@@ -94,9 +94,11 @@
 
 - Compose 单文件**不能**按 profile 切换 `environment`：profile 只控制服务起停，
   不是条件分支。所以不存在"profile 级默认值"，只能"默认值 + 调用方 env 覆盖"。
-- `analysis-service` 的 `STRATEGY_ASSET_RESOLVE_URL` 仍是
-  `host.docker.internal:8090` 缺省；Linux/CI 上要连 compose 内的 strategy，
-  同样需显式设成 `http://strategy:8090`。
+- `analysis-service` / `worker` 的 `STRATEGY_ASSET_RESOLVE_URL` 在根 compose 里仍是
+  `host.docker.internal:8090` 缺省（面向「strategy 在宿主机直跑」的默认栈）；隔离栈覆盖层
+  `deploy/compose/isolated-test.override.yml` 已为二者钉成 `http://strategy:8090`，
+  所以按 `docs/STACK-TEST-PREREQ.md` §2 起 `--profile full` 时原生 Linux 宿主无需再手工传。
+  其他 Linux/CI 的 compose 形态要连 compose 内的 strategy，同样需显式设成 `http://strategy:8090`。
 - 文件头明确**不预置** `extra_hosts: ["host.docker.internal:host-gateway"]`
   （Docker Desktop 上实测会把它从 IPv4 变 IPv6）。Linux 上确实要走宿主网关时
   按需自加，不要指望默认可用。

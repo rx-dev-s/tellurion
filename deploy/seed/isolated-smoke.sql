@@ -2,21 +2,24 @@
 --
 -- 用途：让「按当前 main 从零起隔离栈」能真跑通两条最小链路——
 --   ① 一笔 event_kernel 回测（engine.authority_phase=k3_after 下的默认内核）；
---   ② 一笔手工单走完整风控链（硬边界裁剪 + A 股整手归一后 broker 接受）。
+--   ② 一笔手工单走完整风控链（流动性参与率裁剪 + A 股整手归一后 broker 接受）。
 --
 -- ⚠️ 归属：`market.*` 的 DDL 与写者都是 `tellurion-data`（本仓只读）。
 --    本文件是**测试栈的数据夹具**，不是 core 的写入路径，也不是第二份建表真相：
 --      - 不建表、不改 schema —— 表由 data-service 启动迁移创建；
---      - 只在 `market` schema 里 INSERT 行，且全部 `ON CONFLICT DO NOTHING`（可重放）。
+--      - 只在 `market` schema 里 INSERT 行；日历/标的/板块 `ON CONFLICT DO NOTHING`，
+--        日线 `ON CONFLICT DO UPDATE` 刷新为当前夹具口径（可重放，旧夹具库也能
+--        从 volume=1,000,000 升到 65,743,697）。
 --    core 的生产代码仍零 `INSERT INTO market.*`（护栏
 --    `internal/repoguard:TestNoNewDirectPhysicalTableAccess` 只扫 .go，未放宽）。
 --
 -- ⚠️ 黑名单：本夹具**不灌**治理黑名单。出厂规则集（risk 的
 --    `rule.SeedFactory`，四个 global 规则：position_sizing / regime / stop_loss /
 --    take_profit）不含 `governance_blacklist` 族，快照不下发该族 ⇒ 黑名单门在
---    启动日志与链路报告里如实记 `not_configured`（不会被读成「没有黑名单而放行」）。
---    要演练名单门必须先在 tellurion-risk 侧登记条目并下发该族（名单真相与审批面
---    归 risk 仓），那是另一张单，不在本夹具的范围里。
+--    启动日志里如实记 `not_enabled`（另有 `tradability_check: not_configured`，
+--    两者都不是「没有黑名单而放行」）。要演练名单门必须先在 tellurion-risk 侧
+--    登记条目并下发该族（名单真相与审批面归 risk 仓），那是另一张单，不在本夹具
+--    的范围里。
 --
 -- 用法（栈已 healthy 后）：
 --   docker exec -i tellurion-next-pg-1 psql -U postgres -d tellurion \
@@ -33,6 +36,11 @@
 --     回测窗口宽出至少 30 天，否则 409 `trading calendar does not cover ...`。
 --   - 日线：anchor-110d .. anchor 的工作日，三只票；价格由行号确定性派生
 --     （base × (1 + 0.002n + 0.05sin(n/5))），既有趋势也有波动，动量类策略能选出票。
+--   - 成交量：三只票恒为 65,743,697（此前共享行情量级；旧夹具 1,000,000 会让
+--     participation_cap=0.005 裁出 5,000，已是整百，触发不了整手归一）。
+--     20 日中位 ADT = 65,743,697 ⇒ 裁剪上限 floor(65,743,697 × 0.005)
+--     = floor(328,718.485) = 328,718 ⇒ 600000.SH 主板 100 股整手向下归一 = 328,700。
+--     期望值全部可从本文件推出，见 docs/STACK-TEST-PREREQ.md §4.7 / §5.4。
 
 \if :{?anchor}
 \else
@@ -97,11 +105,18 @@ SELECT symbol,
        close * 1.010,
        close * 0.990,
        close,
-       1000000,
-       close * 1000000,
+       65743697,
+       close * 65743697,
        0
 FROM priced
-ON CONFLICT (symbol, trade_date) DO NOTHING;
+ON CONFLICT (symbol, trade_date) DO UPDATE
+SET open = EXCLUDED.open,
+    high = EXCLUDED.high,
+    low = EXCLUDED.low,
+    close = EXCLUDED.close,
+    volume = EXCLUDED.volume,
+    turnover = EXCLUDED.turnover,
+    trade_days = EXCLUDED.trade_days;
 
 COMMIT;
 

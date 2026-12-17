@@ -16,6 +16,12 @@ package main
 // 已知偏差（待主任追认）：cancelled 的 run 不写结果行，因此从「404」变为
 // 「409 not_ready」——取消不是「跑完且失败」，读成「未收尾」更接近事实。
 //
+// 驱动表口径（2026-12-18）：默认 `k3_after` 的 `event_kernel` run 只写
+// `quant.reference_runs`、不写 `quant.run_provenance`；本读面以 `run_provenance`
+// 为驱动表，所以事件内核 run 恒走 `404 job_not_found`。该码表示「无留痕行」，
+// 不表示回测结果不存在（`GET /api/backtest/{id}` / `/report` 仍 200）；事件内核
+// 身份证据看 `quant.reference_runs`（见 docs/SPEC.md 与 STACK-TEST-PREREQ §5.3）。
+//
 // 可空列显式出 `null`，不省略键（读侧要能区分「没有」与「未提供」）：
 //   - `artifact_uri`：core 的留痕表没有这一列（指针归 worker 投影），恒 null；
 //   - `artifact_hash` / `version_hash`：库内空串 = 无独立字节码，折成 null；

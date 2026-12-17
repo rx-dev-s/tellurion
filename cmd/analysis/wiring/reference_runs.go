@@ -5,7 +5,14 @@ package wiring
 // 事件内核在 `k3_before` 阶段的产物是 reference（ADR-044 D6）：它们不进
 // `run_provenance`（权威输入身份）也不进 `run.backtest_results`（权威结论面）。
 // 但 `batch_event_diff` 的 `event_run_id` 需要一个**真实落库**的坐标，否则
-// 「对拍过」只是一张内存截图。本文件负责：
+// 「对拍过」只是一张内存截图。
+//
+// 2026-12-15 切 `k3_after` 后事件内核是唯一权威引擎：结论仍写
+// `run.backtest_results`，身份仍只记本表（`authority_phase=k3_after`）。
+// `quant.run_provenance` 只由日频 go 引擎写，而该引擎在 `k3_after` 下被
+// `validateRunAuthority` 拒绝 ⇒ 事件内核 run 的 `run_provenance` 恒 0 行，
+// `GET /api/backtest/{id}/provenance` 因驱动表无行返回 404 `job_not_found`
+// （不是回测不存在）。本文件负责：
 //
 //   - 定义身份的规范化哈希（策略 + 参数 + 窗口 + 本金 + 票池 + 无风险利率）；
 //   - 信号流的顺序无关哈希（同一组信号换调用顺序仍是同一份输入）；
