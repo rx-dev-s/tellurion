@@ -1,7 +1,7 @@
 ---
 status: active
 last-verified: 2026-11-12
-verified-by: 2026-11-12 综合测试前起栈验收——用当前 HEAD（`87cc583`）构建 `tellurion-core:head`，以隔离卷 `tellurion-next_next-pgdata` + 独立容器 `tellurion-next-pg-1` 起 `--profile full` 完整栈（9 容器全 healthy，宿主部署库 `tellurion` 未触碰）。逐服务 `/health` 与 `/readyz` 实测；新库 `core_schema_migrations` 首启 85 行、三次启动 `max(applied_at)` 不变（零重放）；执行面 6 条与读面 5 条端点逐个实测（见 §5）。覆盖层落在 `deploy/compose/isolated-test.override.yml`，一键重建命令见 §2。2026-11-12 追补：ai-service 必须用 agent HEAD 重建（旧镜像早于 `787f9ff`，上游 `/api/explore/review/pending` 404 会让 core 聚合退化为 `unavailable`）；重建后上游 200、core `/api/review/pending` 转 `available`，§2 已固化「重建全部服务镜像」与陈旧镜像自检。**2026-12-18 静态刷新（Round A 起栈准备，未实跑：构建沙箱无 Docker / 无 PG）**：覆盖层默认启用 risk 快照（`RISK_SERVICE_RESOLVE_ENABLED=true` + service token 透传）与 `ENGINE_AUTHORITY_PHASE=k3_after`；镜像构建补 `BUILD_COMMIT`（`/healthz.commit` 自报）；迁移账本按当前代码重算为 **159 条**（迁移编号已到 091，账本按语句计数）；新增确定性夹具 `deploy/seed/isolated-smoke.sql` 与 §4.7 / §5.3 / §5.4 的两条冒烟判据。前一次实测（2026-11-12）的 85 行是历史读数，不是当前预期。**2026-12-18 隔离栈 smoke 与 B-2 实测收口（QA 宿主，tellurion `435422e`，compose 项目 `tellurion-qa-435422e`，独立卷；本仓沙箱无 Docker，只做静态核对与文档/夹具修正）**：① 覆盖层为 analysis-service / worker 钉 `STRATEGY_ASSET_RESOLVE_URL=http://strategy:8090`（原生 Linux 宿主不再依赖不可解析的 `host.docker.internal`）；② `quant.run_provenance` 在默认 `event_kernel` / `k3_after` 下 0 行是设计（身份记 `quant.reference_runs`），`/provenance` 的 404 `job_not_found` 语义已写清；③ §5.4 手工单改为 `350,000 股 @10` + 必填 `decision_id`（过权重前置门并触发 `participation_cap=0.005` 裁剪 → `328,718→328,700`）；④ 夹具 `volume` 调为 `65,743,697`，期望值可由夹具推出；⑤ `/readyz` 四项检查与黑名单 `not_enabled` / `tradability_check: not_configured` 按实测口径改写。**2026-12-18 夹具 PIT 修复（隔离栈 `f4f83c0` 复跑暴露）**：`deploy/seed/isolated-smoke.sql` 写 `market.ohlcv_daily_qfq` 时缺 `visible_at`（237 行全 NULL），data-service 读面按 PIT 丢弃全部行，导致 `/datasets/resolve` 500 → `POST /api/backtest` 500；夹具已为日线补 `visible_at = trade_date 当日 15:00 Asia/Shanghai`（`ON CONFLICT DO UPDATE` 同步刷新），并给 A 集的 `market.stock_sector_map` 补 `visible_at = anchor-150d 00:00 Asia/Shanghai`；交易日历 / 标的非 A 集无该列。§5.3 步骤 3 待修复合入后由用户复跑。
+verified-by: 2026-11-12 综合测试前起栈验收——用当前 HEAD（`87cc583`）构建 `tellurion-core:head`，以隔离卷 `tellurion-next_next-pgdata` + 独立容器 `tellurion-next-pg-1` 起 `--profile full` 完整栈（9 容器全 healthy，宿主部署库 `tellurion` 未触碰）。逐服务 `/health` 与 `/readyz` 实测；新库 `core_schema_migrations` 首启 85 行、三次启动 `max(applied_at)` 不变（零重放）；执行面 6 条与读面 5 条端点逐个实测（见 §5）。覆盖层落在 `deploy/compose/isolated-test.override.yml`，一键重建命令见 §2。2026-11-12 追补：ai-service 必须用 agent HEAD 重建（旧镜像早于 `787f9ff`，上游 `/api/explore/review/pending` 404 会让 core 聚合退化为 `unavailable`）；重建后上游 200、core `/api/review/pending` 转 `available`，§2 已固化「重建全部服务镜像」与陈旧镜像自检。**2026-12-18 静态刷新（Round A 起栈准备，未实跑：构建沙箱无 Docker / 无 PG）**：覆盖层默认启用 risk 快照（`RISK_SERVICE_RESOLVE_ENABLED=true` + service token 透传）与 `ENGINE_AUTHORITY_PHASE=k3_after`；镜像构建补 `BUILD_COMMIT`（`/healthz.commit` 自报）；迁移账本按当前代码重算为 **159 条**（迁移编号已到 091，账本按语句计数）；新增确定性夹具 `deploy/seed/isolated-smoke.sql` 与 §4.7 / §5.3 / §5.4 的两条冒烟判据。前一次实测（2026-11-12）的 85 行是历史读数，不是当前预期。**2026-12-18 隔离栈 smoke 与 B-2 实测收口（QA 宿主，tellurion `435422e`，compose 项目 `tellurion-qa-435422e`，独立卷；本仓沙箱无 Docker，只做静态核对与文档/夹具修正）**：① 覆盖层为 analysis-service / worker 钉 `STRATEGY_ASSET_RESOLVE_URL=http://strategy:8090`（原生 Linux 宿主不再依赖不可解析的 `host.docker.internal`）；② `quant.run_provenance` 在默认 `event_kernel` / `k3_after` 下 0 行是设计（身份记 `quant.reference_runs`），`/provenance` 的 404 `job_not_found` 语义已写清；③ §5.4 手工单改为 `350,000 股 @10` + 必填 `decision_id`（过权重前置门并触发 `participation_cap=0.005` 裁剪 → `328,718→328,700`）；④ 夹具 `volume` 调为 `65,743,697`，期望值可由夹具推出；⑤ `/readyz` 四项检查与黑名单 `not_enabled` / `tradability_check: not_configured` 按实测口径改写。**2026-12-18 夹具 PIT 修复（隔离栈 `f4f83c0` 复跑暴露）**：`deploy/seed/isolated-smoke.sql` 写 `market.ohlcv_daily_qfq` 时缺 `visible_at`（237 行全 NULL），data-service 读面按 PIT 丢弃全部行，导致 `/datasets/resolve` 500 → `POST /api/backtest` 500；夹具已为日线补 `visible_at = trade_date 当日 15:00 Asia/Shanghai`（`ON CONFLICT DO UPDATE` 同步刷新），并给 A 集的 `market.stock_sector_map` 补 `visible_at = anchor-150d 00:00 Asia/Shanghai`；交易日历 / 标的非 A 集无该列。§5.3 步骤 3 待修复合入后由用户复跑。**2026-12-18 TE-X1-02 第二态回环配方（本机无 Docker/PG，未实跑）**：新增 §4.8（宿主机 `./cmd/analysis` 回环二进制启动、Linux/macOS 与 PowerShell env、端口/容器冲突处理、503/200/401/403 矩阵与 curl、全闸栈与 viewer token 取法）与 `deploy/scripts/second-state-smoke.sh`（逐条 PASS/FAIL/BLOCKED + 真实退出码，缺 token/服务非零，不记 pass）；不改 auth 实现；TE-X1-02 重开条件已具备，仍待用户实跑，不记为通过。
 ---
 
 # 起栈与测试前提
@@ -283,6 +283,188 @@ curl -s -X POST http://127.0.0.1:8089/api/risk/resolve \
 
 返回 64 位小写 hex 即算通过。`k3_after` 默认 `event_kernel` 下 `quant.run_provenance`
 恒 0 行（见 §4.5 / §5.3），不要拿它做对拍；`risk_rules_hash` 是 risk 快照自身的身份。
+
+### 4.8 第二态回环真栈（TE-X1-02：宿主机二进制，非容器）
+
+**为什么只能宿主机直跑**：容器形态必须绑 `0.0.0.0`；无 `JWT_SECRET` 且未声明
+`AUTH_INSECURE` / `AUTH_INSECURE_EXPOSURE` 时按第 4 态直接拒起（`pkg/bootstrap.DecideAuthStartup`）。
+第二态（无 secret + 无声明 + **回环绑定**）只有宿主机二进制能跑：进程正常起，读面公开，
+写面 / 受保护端点一律 `503 auth_unavailable`。本配方对应
+[`docs/test-plans/v3-e2e.yaml`](test-plans/v3-e2e.yaml) 的 `TE-X1-02` 重开条件；
+可执行矩阵封装在 [`deploy/scripts/second-state-smoke.sh`](../deploy/scripts/second-state-smoke.sh)。
+
+**前置（隔离栈）**：按 §2 起好隔离栈，至少保留 `pg`（宿主 `127.0.0.1:15432`）、
+`data-service`（`8081`）、`broker`（`8091`）、`risk`（`8089`，若
+`RISK_SERVICE_RESOLVE_ENABLED=true`）。`/api/stocks/count` 会反代 data-service，
+所以 data-service 必须是**开放态**（隔离栈默认）；若它配了 `JWT_SECRET`，第二态无 token
+转发会得到上游 401 → core 502，这不是本矩阵的通过条件。夹具（§4.7）不是第二态矩阵的必需项，
+空库 `count=0` 仍返回 200。
+
+**端口 / 容器冲突处理**：
+
+- 第二态进程默认监听 `127.0.0.1:18085`，与容器内 `analysis-service` 的 `:8085` 不冲突；
+  若 `18085` 被占用，换 `SERVER_PORT`（如 `18086`），并同步改下面的 URL / 脚本 `SECOND_STATE_PORT`。
+- 全闸栈（第 1 态）若也占着 `8081/8089/8091/15432`，第二态二进制需要这些依赖仍在跑：
+  **先停全闸 core 容器**（`docker compose -p tellurion-next -f docker-compose.yml \
+  -f deploy/compose/isolated-test.override.yml stop analysis-service`），保留 pg / data / risk /
+  broker / strategy；不要为了腾端口把依赖一起停掉。
+- 若要两个 core 同时跑：全闸栈换端口（如 real-auth 覆盖层的 `9085`，见
+  [`docs/runbook.md`](runbook.md) §5.1），第二态用 `18085`；**不要**让第二态绑非回环地址
+  （会落到第 4 态拒起）。
+- 宿主机二进制启动前，shell 里必须没有 `JWT_SECRET` / `AUTH_JWT_SECRET` /
+  `AUTH_INSECURE` / `AUTH_INSECURE_EXPOSURE`（配置里 `auth.*` 出厂值均为关；
+  残留环境变量会把它推去第 1 / 3 态）。
+
+#### 4.8.1 构建与启动（Linux / macOS）
+
+```bash
+cd <core 仓根>
+go build -o /tmp/tellurion-analysis ./cmd/analysis
+
+unset JWT_SECRET AUTH_JWT_SECRET AUTH_INSECURE AUTH_INSECURE_EXPOSURE
+unset DATABASE_URL
+
+export CONFIG_PATH="$PWD/config/analysis-service.yaml"
+export DATABASE_HOST=127.0.0.1 DATABASE_PORT=15432
+export DATABASE_USER=postgres DATABASE_PASSWORD=postgres DATABASE_DATABASE=tellurion
+export DATA_SERVICE_URL=http://127.0.0.1:8081
+export RISK_SERVICE_RESOLVE_ENABLED=true
+export RISK_SERVICE_RESOLVE_URL=http://127.0.0.1:8089
+export RISK_SERVICE_RESOLVE_TOKEN=
+export STRATEGY_ASSET_RESOLVE_URL=http://127.0.0.1:8090
+export BROKER_URL=http://127.0.0.1:8091
+export BROKER_CHANNEL=mock BROKER_ALLOW_MOCK=true
+export BROKER_SERVICE_TOKEN=dev-only-mock-token BROKER_ACCOUNT_ID=mock
+export SERVER_HOST=127.0.0.1 SERVER_PORT=18085
+export RATE_LIMIT_PER_MINUTE=100000
+
+/tmp/tellurion-analysis
+```
+
+> 若隔离栈 risk 配了 `JWT_SECRET`，把 `RISK_SERVICE_RESOLVE_TOKEN` 填成 service token
+> （签法见 §4.3）；隔离栈默认 risk 无 secret，留空即可。若不想依赖 risk，可把
+> `RISK_SERVICE_RESOLVE_ENABLED=false`（仅让服务起，回测会因规则身份缺失失败；第二态矩阵不跑回测）。
+
+启动日志必须出现第二态标记（不是 `JWT enabled`，也不是 `INSECURE open-access`）：
+
+```json
+{"level":"warn","state":"unavailable","bind":"127.0.0.1","message":"auth: no JWT secret and no explicit declaration — starting DEGRADED: write and protected endpoints return 503 auth_unavailable, reads stay public. ..."}
+```
+
+#### 4.8.2 构建与启动（Windows PowerShell）
+
+```powershell
+Set-Location <core 仓根>
+go build -o "$env:TEMP\tellurion-analysis.exe" ./cmd/analysis
+
+Remove-Item Env:JWT_SECRET, Env:AUTH_JWT_SECRET, Env:AUTH_INSECURE, Env:AUTH_INSECURE_EXPOSURE -ErrorAction SilentlyContinue
+Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+
+$env:CONFIG_PATH = "$PWD\config\analysis-service.yaml"
+$env:DATABASE_HOST='127.0.0.1'; $env:DATABASE_PORT='15432'
+$env:DATABASE_USER='postgres'; $env:DATABASE_PASSWORD='postgres'; $env:DATABASE_DATABASE='tellurion'
+$env:DATA_SERVICE_URL='http://127.0.0.1:8081'
+$env:RISK_SERVICE_RESOLVE_ENABLED='true'
+$env:RISK_SERVICE_RESOLVE_URL='http://127.0.0.1:8089'
+$env:RISK_SERVICE_RESOLVE_TOKEN=''
+$env:STRATEGY_ASSET_RESOLVE_URL='http://127.0.0.1:8090'
+$env:BROKER_URL='http://127.0.0.1:8091'
+$env:BROKER_CHANNEL='mock'; $env:BROKER_ALLOW_MOCK='true'
+$env:BROKER_SERVICE_TOKEN='dev-only-mock-token'; $env:BROKER_ACCOUNT_ID='mock'
+$env:SERVER_HOST='127.0.0.1'; $env:SERVER_PORT='18085'
+$env:RATE_LIMIT_PER_MINUTE='100000'
+
+& "$env:TEMP\tellurion-analysis.exe"
+```
+
+#### 4.8.3 期望矩阵与 curl 命令
+
+| # | 栈 / 态 | 请求 | 期望 HTTP | 响应体关键字段 |
+|---|---|---|---|---|
+| 1 | 第二态（`127.0.0.1:18085`） | `POST /api/backtest`（body `{}`，无 Authorization） | **503** | `code == "auth_unavailable"`；`error` 非空（以 `authentication is not configured` 开头） |
+| 1b | 第二态 | `POST /api/execution/orders`（body `{}`，无 Authorization） | **503** | 同上（不得 200 / 400 冒充 503） |
+| 2 | 第二态 | `GET /healthz`（无 Authorization） | **200** | `status == "healthy"`、`service == "analysis-service"`、`commit`、`timestamp` |
+| 3 | 第二态 | `GET /api/stocks/count`（无 Authorization） | **200** | `count`（整数）、`by_status`（对象）、`latest_date`（字符串或 null） |
+| 4 | 全闸栈（第 1 态，`E2E_FULL_AUTH_URL`） | `POST /api/backtest`（body `{}`，无 Authorization） | **401** | `error == "missing Authorization header"` |
+| 5 | 全闸栈 | `GET /api/auth/admin/users`（`Authorization: Bearer <viewer token>`） | **403** | `error == "insufficient role"`、`have == "viewer"`、`need == ["admin"]` |
+
+```bash
+# 第二态写面：两条都必须 503 + code=auth_unavailable（空 body 会在鉴权后 400，503 证明鉴权先拦）
+curl -sS -i -X POST http://127.0.0.1:18085/api/backtest \
+  -H 'Content-Type: application/json' -d '{}'
+curl -sS -i -X POST http://127.0.0.1:18085/api/execution/orders \
+  -H 'Content-Type: application/json' -d '{}'
+
+# 第二态公开读面：200（/healthz 不碰库；/api/stocks/count 依赖开放态 data-service 200）
+curl -sS -i http://127.0.0.1:18085/healthz
+curl -sS -i http://127.0.0.1:18085/api/stocks/count
+
+# 全闸栈对照：无 token 写面 401；viewer 调 admin 面 403（E2E_VIEWER_TOKEN 来自同一 JWT_SECRET）
+export E2E_FULL_AUTH_URL=http://127.0.0.1:8085
+export E2E_VIEWER_TOKEN=<viewer access token>
+curl -sS -i -X POST "$E2E_FULL_AUTH_URL/api/backtest" \
+  -H 'Content-Type: application/json' -d '{}'
+curl -sS -i "$E2E_FULL_AUTH_URL/api/auth/admin/users" \
+  -H "Authorization: Bearer $E2E_VIEWER_TOKEN"
+```
+
+> Windows PowerShell 用 `curl.exe` 执行同样参数（单引号 JSON 可直接保留）；
+> 环境变量按 §4.8.2 设置。**不要**在 Windows 上另找 PowerShell 版脚本——没有，
+> 按本节命令手工跑即可。
+
+**全闸栈（第 1 态）与 viewer token 取法**：复用隔离栈，只需带 `JWT_SECRET` 重建
+`analysis-service`（`JWT_SECRET` 优先于 compose 里的 `AUTH_INSECURE=true`）。
+**只重建 `analysis-service`**，让 `data-service` 保持开放态——这样第二态宿主进程的
+`/api/stocks/count` 才能拿到上游 200；若把 data-service 也重建为全闸，第二态无 token
+转发会变成 502。
+
+```bash
+export JWT_SECRET=$(openssl rand -hex 32)
+docker compose -p tellurion-next -f docker-compose.yml \
+  -f deploy/compose/isolated-test.override.yml \
+  up -d --no-deps --force-recreate --no-build analysis-service
+# 等 /healthz 200；库为空时先引导首个管理员，再建 viewer 并登录取 token：
+curl -sS -X POST http://127.0.0.1:8085/api/auth/bootstrap \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin-pass-123"}'
+ADMIN_TOKEN=$(curl -sS -X POST http://127.0.0.1:8085/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin-pass-123"}' | jq -r .access_token)
+curl -sS -X POST http://127.0.0.1:8085/api/auth/admin/users \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"username":"viewer","password":"viewer-pass-123","role":"viewer"}'
+E2E_VIEWER_TOKEN=$(curl -sS -X POST http://127.0.0.1:8085/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"viewer","password":"viewer-pass-123"}' | jq -r .access_token)
+export E2E_FULL_AUTH_URL=http://127.0.0.1:8085 E2E_VIEWER_TOKEN
+```
+
+- 库已有用户时 `bootstrap` 会 403 `bootstrap window is closed`：改用已有管理员登录，
+  或由管理员签发 viewer，再登录取 token（口令 ≥8 位；token 不落盘、不进证据）。
+  PowerShell 里取 token 用 `(curl.exe ... | ConvertFrom-Json).access_token` 代替 `jq -r`。
+- 测完恢复隔离栈默认开放态：`unset JWT_SECRET` 后再执行一次同一条
+  `up -d --no-deps --force-recreate --no-build analysis-service`。
+- 若使用独立的 real-auth 覆盖层（`9085` 等端口），按 [`docs/runbook.md`](runbook.md) §5.1
+  起栈并设置 `E2E_FULL_AUTH_URL=http://127.0.0.1:9085`；注意其镜像 tag 是
+  `tellurion-core:realauth`（按需先 `docker build -f Dockerfile.service -t tellurion-core:realauth .`）。
+
+#### 4.8.4 一键脚本
+
+```bash
+export E2E_FULL_AUTH_URL=http://127.0.0.1:8085
+export E2E_VIEWER_TOKEN=<viewer access token>
+bash deploy/scripts/second-state-smoke.sh
+```
+
+脚本行为：从本仓构建 `./cmd/analysis`；以**显式剔除** `JWT_SECRET` / `AUTH_JWT_SECRET` /
+`AUTH_INSECURE` / `AUTH_INSECURE_EXPOSURE` 的环境在 `127.0.0.1:18085` 起第二态进程；
+校验启动日志为降级态；逐条执行上面的 503 / 200 / 401 / 403 矩阵并输出
+`PASS` / `FAIL` / `BLOCKED` 与真实 `curl_exit`；最后打印 `overall_exit`。
+缺 `E2E_FULL_AUTH_URL`、缺 `E2E_VIEWER_TOKEN`、缺 data / risk / broker / PG 或端口被占，
+一律输出 `BLOCKED` 并非零退出——**不得把 BLOCKED 记成 pass**。可覆盖的 env 与
+§4.8.1 同名（如 `SECOND_STATE_PORT`、`DATABASE_PORT`、`DATA_SERVICE_URL` 等）。
+若实测状态码 / 响应体与上表不符，脚本按实际输出记 `FAIL`（非零）；这是缺陷，**不要**
+改文档或 auth 实现去迁就结果，按缺陷登记。
 
 ## 5. 综合测试端点矩阵（2026-11-12 实测，空库 + mock 通道）
 
