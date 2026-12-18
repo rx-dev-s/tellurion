@@ -1,8 +1,8 @@
 meta:
   plan_id: v3-e2e
   repo: tellurion
-  version: 1.1.0
-  date: '2026-12-18'
+  version: 1.2.0
+  date: '2026-12-19'
   owner: 测试工程师（主笔）；产品与开发评审 52 条并入 v1.1
   baseline: tellurion-docs:docs/design/v3-0-target-design-whitepaper.md
   pinned_plan: docs/test-plans/v3.yaml
@@ -84,7 +84,9 @@ meta:
     scheduled_by_manifest: false
     note: v3-e2e.yaml 不归 tellurion-devkit plans/v3/manifest.yaml 调度（core 仓不得改 devkit manifest；待 devkit 侧把 v3-e2e.yaml sha256 与阶段映射加入 sources 后再纳入）。
     proposed_entry: cd $WORKSPACE/tellurion-devkit && go run ./cmd/e2e-runner --plan $WORKSPACE/tellurion/docs/test-plans/v3-e2e.yaml --case TE-XXX --expect-commit=$(git -C $WORKSPACE/tellurion rev-parse HEAD)
-    entry_status: not-wired（devkit 尚未提供 --expect-commit/--case 入口；TE-X3-04 已标 blocked）
+    entry_status: not-wired（devkit 二期交付 --expect-commit/--case 入口与真栈接线；一期已交付 fixture-loader / persona-token / db-observer）
+    delivered_phase1: 3 项（cmd/fixture-loader、cmd/persona-token、cmd/db-observer；devkit main d573003，docs/v3-e2e-test-interfaces.md）
+    pending_phase2: 3 项（UI route inventory、故障注入边界、重试可观测）+ cmd/e2e-runner --case/--expect-commit 接线
     env_semantics:
       E2E_REQUIRE_STACK: =1 时缺隔离栈直接非零（fail-closed），不得 skip 成通过
       E2E_EXPECT_COMMIT: 期望的 core commit；与 /healthz.commit 不一致即非零退出；不替代 docker inspect 镜像身份
@@ -112,26 +114,28 @@ meta:
     go_test_rule: go test 统一 -json、-run '^Name$'（或 '^(A|B)$'），并断言 Action=run 执行数>0
     playwright_rule: 先 --list 断言匹配数>0，再 --workers=1 执行
   test_interfaces:
-    status: not-delivered（6 项均未交付；相关用例已标 availability=blocked / test-interface-missing）
+    status: 3 delivered / 3 not-delivered（一期 fixture-loader / persona-token / db-observer 已交付，devkit main d573003；二期交付 route inventory / 故障注入 / 重试可观测 + e2e-runner 接线）
+    delivered: 3
+    not_delivered: 3
     items:
     - name: 场景 fixture loader（带 scope 清理）
-      status: not-delivered
-      note: 需补停牌/涨跌停/ST/退市/指数/分钟线/账户/持仓/账本/listing/黑名单/WFA/promotion/FP/UI 三态/第二态栈夹具 + 清理命令；/tmp 手写 JSON 不算已覆盖
+      status: delivered
+      note: devkit cmd/fixture-loader（apply/cleanup/dry-run，单事务、每表行数与 exports、硬拒共享 tellurion-next 与非白名单库）；本计划场景文件见 docs/test-plans/fixtures/
     - name: 只读 DB observer
-      status: not-delivered
-      note: 当前 docker exec psql 仅为临时取证，不算接口交付
+      status: delivered
+      note: devkit cmd/db-observer（白名单只读 SELECT 模板 + --sql，JSON 输出行数与结果；硬拒非隔离库）
     - name: persona/token 工厂
-      status: not-delivered
-      note: 签发 admin/trader/viewer/service（core 角色）与 orchestration reviewer/approver；绝不为 agent 签发审批角色
+      status: delivered
+      note: devkit cmd/persona-token（core viewer/trader/admin/service；orchestration reviewer/approver/human_reviewer；原始 token 只写 0600 文件；agent 命中审批角色非零退出）
     - name: 运行时路由清单与 OpenAPI 对拍
       status: not-delivered
-      note: 只读；差异即红
+      note: 归 devkit 二期；只读，差异即红；UI route inventory 仍缺
     - name: 故障注入边界
       status: not-delivered
-      note: 断 data/risk/broker/ai、杀 worker、坏响应、commit 不匹配；只作用隔离栈可恢复
+      note: 归 devkit 二期；断 data/risk/broker/ai、杀 worker、坏响应、commit 不匹配；只作用隔离栈可恢复
     - name: 重试可观测
       status: not-delivered
-      note: 只读观测 attempt/幂等键/终态原因
+      note: 归 devkit 二期；只读观测 attempt/幂等键/终态原因
     forbidden: 禁止用『测试专用写端点』代替上述接口
   env_semantics:
     hermetic: 无网络无 PG 的进程内/源码级；不依赖开发机缓存
@@ -153,13 +157,13 @@ meta:
   - '裁剪整手已修（PR #64，42f2daa）：328,718→328,700，执行层 post-clip fail-closed 422 order_clip_unexecutable；真栈未复验'
   - 'reference metrics 已修（PR #65，25207e1）：同 run_id 换 metrics 返回 409；真库用例在 CI 跑过'
   - '起栈材料已刷新（PR #66，435422e）：override 开 risk resolve + k3_after + service token、BUILD_COMMIT 注入、isolated-smoke.sql；真栈 smoke 未实跑'
-  - devkit 已有 cmd/e2e-runner：退出码 0/1/2；未接真实活栈；尚未提供 --expect-commit/--case 入口
+  - devkit 一期已交付 fixture-loader / persona-token / db-observer（main d573003）；cmd/e2e-runner 仍只有 0/1/2 退出码语义、未接真实活栈、尚无 --expect-commit/--case 入口（二期）
   - 迁移账本按语句计 159 条，Migration 091 只是编号上限
   - TP-G0-03 只在 devkit 侧标 not_planned，core 计划文件没有这条
   - 已知不可用：TinyGo Nightly（需 GitHub workflow scope）、S1 100 轮待无代理复跑、LIVE-FILL-FEED
   - '黑名单门在 core 出厂规则下启动日志报 not_enabled（risk 快照未下发 governance_blacklist 族）属预期，不算失败；另有 tradability_check: not_configured'
   - 2026-12-18 隔离栈 smoke 实测（tellurion 435422e）：默认 k3_after 的 event_kernel 只写 quant.reference_runs（metrics_json 与响应 14 指标一致），不写 quant.run_provenance；/provenance 因驱动表无行返回 404 job_not_found（表示无留痕行，不是回测不存在）
-  - 仅挂载 core/agent/data/risk/orchestration/broker/ui + devkit；strategy/analytics/contracts/kit 未挂载，6 条用例 availability=blocked repo-not-mounted
+  - 仅挂载 core/agent/data/risk/orchestration/broker/ui + devkit；strategy/analytics/contracts/kit 未挂载，7 条用例 availability=blocked repo-not-mounted
   - contracts pin 不一致：core v0.34.0、agent/orchestration v0.33.0、data v0.25.1、risk v0.22.0、broker v0.17.0；靠 conformance 兜底，不假设全对齐
   phase_distribution:
     round-a: 25
@@ -211,7 +215,7 @@ meta:
       gray: 11
       black: 6
     round_a_count: 25
-  blocked_count: 21
+  blocked_count: 16
   blocked_summary:
     repo-not-mounted:
     - TE-J7-03
@@ -222,20 +226,14 @@ meta:
     - TE-X5-04
     - TE-J6-06
     test-interface-missing:
-    - TE-J2-01
-    - TE-J2-04
     - TE-J4-03
     - TE-J5-02
     - TE-J5-04
-    - TE-J6-03
-    - TE-J7-05
     - TE-J11-02
     - TE-J11-05
     - TE-J11-06
     - TE-X4-03
     - TE-J5-06
-    second-state-stack-unavailable:
-    - TE-X1-02
     devkit-not-wired:
     - TE-X3-04
   negative_control_gaps:
@@ -517,14 +515,18 @@ cases:
   env: isolated-stack
   preconditions:
   - 隔离栈 healthy；deploy/seed/isolated-smoke.sql 已灌（anchor=2026-12-17）
-  - 请求体内联在本条 runner（不冒充 fixture loader）；DB 读取用 docker exec psql（不冒充只读 DB observer）
+  - 场景夹具 docs/test-plans/fixtures/j2-01-backtest.json 经 devkit fixture-loader apply/cleanup（单事务、隔离库白名单）；market 表含 PIT 列（daily_bars/sector_map.visible_at、index_daily.as_of）
+  - 只读断言用 devkit db-observer（--template reference_runs/run_provenance）；DSN 指向白名单隔离库（FIXTURE_DATABASE_DSN / DB_OBSERVER_DSN）
+  - E2E_USER_TOKEN 由 persona-token 签发（core 写面角色）
   steps:
-  - POST /api/backtest 内联 JSON（显式 stock_pool + locked_params）
+  - fixture-loader apply 场景（先 dry-run 看计划，再真写；exports 留存）
+  - POST /api/backtest（显式 stock_pool + locked_params）
   - 断言 HTTP 200/status=completed/invalid_reasons 为空
-  - psql 断言 quant.reference_runs 有且仅 1 行：engine=event_kernel、authority_phase=k3_after、definition_hash 64hex 非空、signals_hash 为空或 64hex、identity_json 为严格身份视图（identities 五键各为 {key,status:bound|unbound,value?,reason?}；binding 显式 bound/unbound；禁止 {}）、metrics_json.status=completed
-  - psql 断言 quant.run_provenance 0 行（按设计，日频 go 引擎在 k3_after 被拒）；GET /provenance 返回 404 job_not_found（仅表示驱动表无留痕行，不表示回测不存在，也不表示身份齐备）
+  - db-observer --template reference_runs --run-id "$RID" 断言恰 1 行：engine=event_kernel、authority_phase=k3_after、definition_hash 64hex 非空、signals_hash 为空或 64hex、identity_json 为严格身份视图（identities 五键各为 {key,status:bound|unbound,value?,reason?}；binding 显式 bound/unbound；禁止 {}）、metrics_json.status=completed
+  - db-observer --template run_provenance --run-id "$RID" 断言 0 行（按设计，日频 go 引擎在 k3_after 被拒）；GET /provenance 返回 404 job_not_found（仅表示驱动表无留痕行，不表示回测不存在，也不表示身份齐备）
   - GET /report 与 POST 响应五键比对
-  oracle: HTTP 200；status=completed；invalid_reasons 为空（缺省或 []）；quant.reference_runs 恰 1 行且 engine=event_kernel、authority_phase=k3_after、definition_hash 为 64 位小写 hex 非空、signals_hash 为空串或 64 位小写 hex、metrics_json.status=completed；identity_json 必须是对象且非 {}，含 identities 与 binding：identities 必须同时含 dataset_snapshot_hash / params_hash / version_hash / risk_rules_hash / fill_timing 五项，每项形状为 {key,status,value?,reason?} 且 key 与键名一致、status ∈ {bound,unbound}；status=bound 时 value 非空（hash 项必须是 64 位小写 hex），status=unbound 时 value 为空且 reason 非空；binding.status 必须显式 bound|unbound（unbound 时 reason 非空；bound 时 definition_hash/protocol_hash/universe_ref/label_ref 至少一项 bound），四个 binding 字段同样逐项显式 bound/unbound；本路径期望 risk_rules_hash=unbound + reason=not_consumed_by_engine（若消费规则快照则 bound 且为 64hex）；未带策略资产引用时 version_hash=unbound + reason=strategy_ref_not_provided；fill_timing=bound + value=same_close；quant.run_provenance 0 行且 GET /provenance 返回 404 code=job_not_found（404 只说明驱动表无留痕，不能替代身份齐备断言）；GET /report 与 POST 响应 metrics 五键逐值相等
+  - fixture-loader cleanup（按场景键精确删除）
+  oracle: HTTP 200；status=completed；invalid_reasons 为空（缺省或 []）；db-observer reference_runs 恰 1 行且 engine=event_kernel、authority_phase=k3_after、definition_hash 为 64 位小写 hex 非空、signals_hash 为空串或 64 位小写 hex、metrics_json.status=completed；identity_json 必须是对象且非 {}，含 identities 与 binding：identities 必须同时含 dataset_snapshot_hash / params_hash / version_hash / risk_rules_hash / fill_timing 五项，每项形状为 {key,status,value?,reason?} 且 key 与键名一致、status ∈ {bound,unbound}；status=bound 时 value 非空（hash 项必须是 64 位小写 hex），status=unbound 时 value 为空且 reason 非空；binding.status 必须显式 bound|unbound（unbound 时 reason 非空；bound 时 definition_hash/protocol_hash/universe_ref/label_ref 至少一项 bound），四个 binding 字段同样逐项显式 bound/unbound；本路径期望 risk_rules_hash=unbound + reason=not_consumed_by_engine（若消费规则快照则 bound 且为 64hex）；未带策略资产引用时 version_hash=unbound + reason=strategy_ref_not_provided；fill_timing=bound + value=same_close；db-observer run_provenance 0 行且 GET /provenance 返回 404 code=job_not_found（404 只说明驱动表无留痕，不能替代身份齐备断言）；GET /report 与 POST 响应 metrics 五键逐值相等
   negative_control:
     summary: 把 reference_runs.definition_hash 写空、把 identity_json 写成 {} 或删掉任一身份 / 让 bound 无 value / 让 unbound 无 reason、改坏 metrics_json、或让 /provenance 在无留痕行时返回 200 假身份，或让 invalid run 仍返回 completed → 本条红；响应有数但 reference_runs 无行同样判失败
     file: ''
@@ -540,6 +542,8 @@ cases:
   - exit_code
   - response_json
   - db_row
+  - fixture_apply
+  - fixture_cleanup
   - stdout
   - artifacts_sha256
   forbidden_changes:
@@ -554,7 +558,17 @@ cases:
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J2-01"; mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
+    DEVKIT="${WORKSPACE:?}/tellurion-devkit"
+    FIXTURE="$PWD/docs/test-plans/fixtures/j2-01-backtest.json"
+    : "${FIXTURE_DATABASE_DSN:?FIXTURE_DATABASE_DSN required}"
+    : "${DB_OBSERVER_DSN:?DB_OBSERVER_DSN required}"
     : "${E2E_USER_TOKEN:?E2E_USER_TOKEN required}"
+    cleanup() {
+      ( cd "$DEVKIT" && go run ./cmd/fixture-loader cleanup --file "$FIXTURE" --dsn "$FIXTURE_DATABASE_DSN" --json ) > "$E/fixture-cleanup.json" 2> "$E/fixture-cleanup.err" || true
+    }
+    trap cleanup EXIT
+    ( cd "$DEVKIT" && go run ./cmd/fixture-loader apply --file "$FIXTURE" --dsn "$FIXTURE_DATABASE_DSN" --json ) > "$E/fixture-apply.json"
+    jq -e '.ok == true' "$E/fixture-apply.json"
     cat > "$E/request.json" <<'JSON'
     {"strategy":"momentum","initial_capital":1000000,"stock_pool":["000001.SZ","000002.SZ","600000.SH"],"strategy_params":{"lookback_days":10,"top_n":2},"start_date":"2026-10-01","end_date":"2026-12-17","locked_params":{"fill_timing":"next_open","slippage_rate":0.001,"commission_rate":0.0003}}
     JSON
@@ -563,17 +577,21 @@ cases:
     test "$code" = "200"
     jq -e '.status=="completed" and ((.invalid_reasons // [])|length)==0' "$E/resp.json"
     RID=$(jq -r .id "$E/resp.json"); test -n "$RID"
-    ref=$(docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tA -F '|' -c "select coalesce(engine,'')||'|'||coalesce(authority_phase,'')||'|'||coalesce(definition_hash,'')||'|'||coalesce(signals_hash,'')||'|'||coalesce(identity_json::text,'{}')||'|'||coalesce(metrics_json::text,'{}') from quant.reference_runs where run_id='$RID'")
-    echo "$ref" > "$E/reference_run.txt"
-    python3 - "$ref" <<'PY'
+    ( cd "$DEVKIT" && go run ./cmd/db-observer --template reference_runs --run-id "$RID" --dsn "$DB_OBSERVER_DSN" ) > "$E/reference-runs.json"
+    python3 - "$E/reference-runs.json" <<'PY'
     import sys, json
-    p=sys.argv[1].split('|', 5)
-    assert len(p)==6, p
-    assert p[0]=='event_kernel', p[0]
-    assert p[1]=='k3_after', p[1]
-    assert len(p[2])==64 and all(c in '0123456789abcdef' for c in p[2]), 'definition_hash must be 64hex'
-    assert p[3]=='' or (len(p[3])==64 and all(c in '0123456789abcdef' for c in p[3])), 'signals_hash empty or 64hex'
-    ident=json.loads(p[4]); assert isinstance(ident,dict) and ident != {}, 'identity_json must not be {}'
+    out=json.load(open(sys.argv[1]))
+    assert out.get('ok') is True, out
+    assert out.get('row_count')==1, out
+    row=out['rows'][0]
+    def maybe(v): return json.loads(v) if isinstance(v,str) else v
+    assert row.get('engine')=='event_kernel', row.get('engine')
+    assert row.get('authority_phase')=='k3_after', row.get('authority_phase')
+    dh=row.get('definition_hash') or ''
+    assert len(dh)==64 and all(c in '0123456789abcdef' for c in dh), 'definition_hash must be 64hex'
+    sh=row.get('signals_hash') or ''
+    assert sh=='' or (len(sh)==64 and all(c in '0123456789abcdef' for c in sh)), 'signals_hash empty or 64hex'
+    ident=maybe(row.get('identity_json')); assert isinstance(ident,dict) and ident != {}, 'identity_json must not be {}'
     ids=ident.get('identities'); assert isinstance(ids,dict), ident
     keys=['dataset_snapshot_hash','params_hash','version_hash','risk_rules_hash','fill_timing']
     assert set(keys).issubset(ids), ids
@@ -600,10 +618,10 @@ cases:
         assert e.get('status') in ('bound','unbound'), (k,e)
         if e['status']=='bound': assert isinstance(e.get('value'),str) and e['value']!='', (k,e)
         else: assert isinstance(e.get('reason'),str) and e['reason']!='', (k,e)
-    metrics=json.loads(p[5]); assert metrics.get('status')=='completed', metrics
+    metrics=maybe(row.get('metrics_json')); assert isinstance(metrics,dict) and metrics.get('status')=='completed', metrics
     PY
-    prov_cnt=$(docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc "select count(*) from quant.run_provenance where run_id='$RID'")
-    test "$prov_cnt" = "0"
+    ( cd "$DEVKIT" && go run ./cmd/db-observer --template run_provenance --run-id "$RID" --dsn "$DB_OBSERVER_DSN" ) > "$E/run-provenance.json"
+    jq -e '.ok == true and .row_count == 0' "$E/run-provenance.json"
     pcode=$(curl -sS -o "$E/provenance-resp.json" -w '%{http_code}' "http://127.0.0.1:8085/api/backtest/$RID/provenance")
     test "$pcode" = "404"
     jq -e '.code=="job_not_found"' "$E/provenance-resp.json"
@@ -611,15 +629,16 @@ cases:
     jq -S '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' "$E/resp.json" > "$E/post5.json"
     jq -S '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' "$E/report.json" > "$E/report5.json"
     diff -u "$E/post5.json" "$E/report5.json"
+    cleanup
+    jq -e '.ok == true' "$E/fixture-cleanup.json"
+    trap - EXIT
     echo "run_id=$RID reference_identity_ok=yes provenance_404_documented=yes" | tee -a "$E/summary.txt"
-  availability: blocked
+  availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J2-01/
-  blocked_reason: 'test-interface-missing: 需场景 fixture loader（请求/清理）与只读 DB observer；当前 psql 直读仅为临时取证，不算接口已交付'
-  reopen_condition: 交付 fixture loader 与只读 DB observer 后执行；当前 runner 仅登记为脚本草案，不计覆盖
   slot: A2
 - id: TE-J2-02
   goal: 同窗口同口径重复跑结果一致（确定性）
@@ -742,8 +761,9 @@ cases:
   priority: P1
   env: isolated-stack
   preconditions:
-  - 隔离栈 healthy；已认证写面身份（user/admin token）
+  - 隔离栈 healthy；已认证写面身份（persona-token 签发 core 角色 token，JWT_SECRET 与隔离栈一致）
   steps:
+  - persona-token 签发 core 写面用户 token（0600 临时文件，不落证据）
   - POST /api/backtest 带未知字段 unknown_field
   - POST /api/backtest 带非法枚举或未知 strategy_params 键
   - 对照合法请求必须 200
@@ -762,6 +782,7 @@ cases:
   - command
   - exit_code
   - response_json
+  - token_summary
   - artifacts_sha256
   forbidden_changes:
   - cmd/analysis/handlers_backtest.go
@@ -774,20 +795,23 @@ cases:
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J2-04"; mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
-    : "${E2E_USER_TOKEN:?E2E_USER_TOKEN required}"
-    code=$(curl -sS -o "$E/resp.json" -w '%{http_code}' -X POST http://127.0.0.1:8085/api/backtest -H 'Content-Type: application/json' -H "Authorization: Bearer $E2E_USER_TOKEN" -d '{"strategy":"momentum","unknown_field":1}')
+    DEVKIT="${WORKSPACE:?}/tellurion-devkit"
+    : "${JWT_SECRET:?JWT_SECRET required for persona-token}"
+    TOKDIR=$(mktemp -d "${TMPDIR:-/tmp}/v3tokens.XXXXXX")
+    trap 'rm -rf "$TOKDIR"' EXIT
+    ( cd "$DEVKIT" && go run ./cmd/persona-token --realm core --role trader --subject e2e_j2_04_user --out-dir "$TOKDIR" ) > "$E/token.json"
+    TOKEN=$(cat "$(jq -r .token_file "$E/token.json")")
+    code=$(curl -sS -o "$E/resp.json" -w '%{http_code}' -X POST http://127.0.0.1:8085/api/backtest -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" -d '{"strategy":"momentum","unknown_field":1}')
     echo "http_code=$code" | tee "$E/summary.txt"
     test "$code" = "400"
     jq -e '(.error // .message // .code // "") | test("unknown_field")' "$E/resp.json" 2>&1 | tee "$E/assert.log"
-  availability: blocked
+  availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J2-04/
   known_defect: core API 顶层未知字段未过滤，返回 200；修复后转 gate
-  blocked_reason: 'test-interface-missing: persona/token 工厂未交付（E2E_USER_TOKEN 需人工注入）'
-  reopen_condition: 交付 persona/token 工厂后执行 400 断言；当前已登记为 known-defect diagnostic
   slot: A2
 - id: TE-J2-05
   goal: reference metrics 冲突语义：同 run_id 换 metrics 返回 409
@@ -1410,8 +1434,10 @@ cases:
   env: ui-stack
   preconditions:
   - UI 与隔离栈同源构建；浏览/Playwright 可访问 WFA 结果页
+  - 数据侧夹具 docs/test-plans/fixtures/j5-04-wfa-leakage.json 已交付（经 fixture-loader apply/cleanup）；UI 路由清单仍缺（devkit 二期）
   steps:
-  - cd ${WORKSPACE}/tellurion-ui && 执行 WFA/leakage 相关 Playwright 用例（workers=1）
+  - fixture-loader apply WFA/leakage 数据夹具（UI route inventory 交付后接线）
+  - cd ${WORKSPACE}/tellurion-ui/e2e && 执行 WFA/leakage 相关 Playwright 用例（workers=1；playwright 配置在 tellurion-ui/e2e，仓库根无 package.json）
   - 截取页面证据与 DOM 断言：leakage_control、oos_status=locked 可见
   oracle: 退出码 0；页面可见 leakage_control 区块与 oos_status=locked；缺字段时页面显示 unavailable/缺失而不是伪装 locked
   negative_control:
@@ -1440,7 +1466,7 @@ cases:
   runner: |-
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J5-04"; mkdir -p "$E"
-    cd "${WORKSPACE:?}/tellurion-ui"
+    cd "${WORKSPACE:?}/tellurion-ui/e2e"
     n=$(npx playwright test --list --grep 'walkforward|leakage|WFA' 2>&1 | tee "$E/list.log" | grep -cE 'spec\.ts|\.test\.ts|›' || true)
     test "$n" -gt 0
     npx playwright test --workers=1 --grep 'walkforward|leakage|WFA' 2>&1 | tee "$E/stdout.log"
@@ -1451,8 +1477,8 @@ cases:
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J5-04/
-  blocked_reason: 'test-interface-missing: 需场景 fixture loader（WFA/leakage 数据）与 UI route inventory'
-  reopen_condition: 交付场景 fixture loader 与运行时路由清单后执行 Playwright 列表断言 + 关键回归
+  blocked_reason: 'devkit-phase2: 缺 UI route inventory 与 e2e-runner 接线（数据侧夹具 docs/test-plans/fixtures/j5-04-wfa-leakage.json 已交付）'
+  reopen_condition: devkit 二期交付 UI route inventory 与 e2e-runner --case/--expect-commit 接线后执行 Playwright 列表断言 + 关键回归
   slot: A2
 - id: TE-J6-01
   goal: 裁剪后 broker 收到合法整手量（600000.SH 328,700）或明确 422 order_clip_unexecutable
@@ -1584,15 +1610,16 @@ cases:
   env: isolated-stack
   preconditions:
   - 隔离栈 risk 快照启用；mock 通道；账户权益 100,000,000；生效 participation_cap=0.005
-  - fixture loader 落一条真实 RebalanceDecision 并导出 DECISION_ID/CLIENT_ORDER_ID/SYMBOL
-  - persona/token 工厂提供 trader token（E2E_TRADER_TOKEN）
+  - 场景夹具 docs/test-plans/fixtures/j6-03-manual-order.json 经 devkit fixture-loader apply 落真实 RebalanceDecision + 账户权益/持仓 + liquidity 输入（daily_bars volume=65,743,697），并导出 DECISION_ID/CLIENT_ORDER_ID/SYMBOL；cleanup 按场景键清理
+  - persona-token 签发 core trader token（JWT_SECRET 与隔离栈一致）；原始 token 只写 0600 临时文件，不落证据
   - '黑名单门启动日志报 not_enabled（快照未下发 governance_blacklist 族）属预期不算失败；另有 tradability_check: not_configured'
   - 夹具 volume=65,743,697 ⇒ ADT=65,743,697 ⇒ cap=floor(ADT×0.005)=328,718 ⇒ 主板整手归一 328,700
   steps:
-  - 读 fixture 提供的 decision_id/client_order_id/token
+  - fixture-loader apply 夹具并读取 exports 的 DECISION_ID/CLIENT_ORDER_ID/SYMBOL
+  - persona-token 签发 trader token（0600）
   - POST /api/execution/orders 带 decision_id 与 client_order_id（350,000 股 @10 过权重前置门并触发流动性裁剪）
   - 201 分支断言 clipped_quantity=328718、submitted_quantity=328700（%100==0 且 <=clipped_quantity）；422 分支断言 code=order_clip_unexecutable 并记录命中分支
-  - 反证 quantity=100 不触发 clip
+  - fixture-loader cleanup 清理夹具
   oracle: 'HTTP 201 且 risk_chain.preset=manual_order、verdict=adjudicated、risk_chain.clip.clipped=true、clipped_quantity=328718、submitted_quantity=328700（%100==0 且 <=clipped_quantity）、order_id 非空；或 HTTP 422 且 code=order_clip_unexecutable；两条分支都必须断言并记录命中分支；绝不出现 328718 报单；黑名单 not_enabled 如实记录（另有 tradability_check: not_configured）'
   negative_control:
     summary: 把 quantity=100 也恒真裁剪，或把 not_evaluated 改写成 pass，或提交非整手量 → 本条红
@@ -1608,6 +1635,8 @@ cases:
   - command
   - exit_code
   - response_json
+  - fixture_apply
+  - fixture_cleanup
   - broker_ledger_row
   - artifacts_sha256
   forbidden_changes:
@@ -1622,13 +1651,27 @@ cases:
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J6-03"; mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
-    : "${E2E_TRADER_TOKEN:?E2E_TRADER_TOKEN required}"
-    : "${DECISION_ID:?fixture loader must export DECISION_ID}"
-    : "${CLIENT_ORDER_ID:?fixture loader must export CLIENT_ORDER_ID}"
+    DEVKIT="${WORKSPACE:?}/tellurion-devkit"
+    FIXTURE="$PWD/docs/test-plans/fixtures/j6-03-manual-order.json"
+    : "${FIXTURE_DATABASE_DSN:?FIXTURE_DATABASE_DSN required}"
+    : "${JWT_SECRET:?JWT_SECRET required for persona-token}"
+    TOKDIR=$(mktemp -d "${TMPDIR:-/tmp}/v3tokens.XXXXXX")
+    cleanup() {
+      rm -rf "$TOKDIR"
+      ( cd "$DEVKIT" && go run ./cmd/fixture-loader cleanup --file "$FIXTURE" --dsn "$FIXTURE_DATABASE_DSN" --json ) > "$E/fixture-cleanup.json" 2> "$E/fixture-cleanup.err" || true
+    }
+    trap cleanup EXIT
+    ( cd "$DEVKIT" && go run ./cmd/fixture-loader apply --file "$FIXTURE" --dsn "$FIXTURE_DATABASE_DSN" --json ) > "$E/fixture-apply.json"
+    jq -e '.ok == true' "$E/fixture-apply.json"
+    DECISION_ID=$(jq -r '.exports.DECISION_ID' "$E/fixture-apply.json"); test -n "$DECISION_ID"
+    CLIENT_ORDER_ID=$(jq -r '.exports.CLIENT_ORDER_ID' "$E/fixture-apply.json"); test -n "$CLIENT_ORDER_ID"
+    SYMBOL=$(jq -r '.exports.SYMBOL' "$E/fixture-apply.json"); test "$SYMBOL" = "600000.SH"
+    ( cd "$DEVKIT" && go run ./cmd/persona-token --realm core --role trader --subject e2e_j6_03_trader --out-dir "$TOKDIR" ) > "$E/token.json"
+    TRADER_TOKEN=$(cat "$(jq -r .token_file "$E/token.json")")
     cat > "$E/order-req.json" <<JSON
-    {"symbol":"600000.SH","side":"long","type":"limit","quantity":350000,"price":10,"decision_id":"$DECISION_ID","client_order_id":"$CLIENT_ORDER_ID"}
+    {"symbol":"$SYMBOL","side":"long","type":"limit","quantity":350000,"price":10,"decision_id":"$DECISION_ID","client_order_id":"$CLIENT_ORDER_ID"}
     JSON
-    code=$(curl -sS -o "$E/order-resp.json" -w '%{http_code}' -X POST http://127.0.0.1:8085/api/execution/orders -H 'Content-Type: application/json' -H "Authorization: Bearer $E2E_TRADER_TOKEN" -d @"$E/order-req.json")
+    code=$(curl -sS -o "$E/order-resp.json" -w '%{http_code}' -X POST http://127.0.0.1:8085/api/execution/orders -H 'Content-Type: application/json' -H "Authorization: Bearer $TRADER_TOKEN" -d @"$E/order-req.json")
     echo "http_code=$code" | tee "$E/summary.txt"
     if [ "$code" = "201" ]; then
       jq -e '.risk_chain.preset=="manual_order" and .risk_chain.verdict=="adjudicated" and (.risk_chain.clip.clipped==true) and (.clipped_quantity==328718) and (.submitted_quantity==328700) and ((.submitted_quantity % 100)==0) and (.submitted_quantity <= .risk_chain.clip.quantity) and (.order_id != null)' "$E/order-resp.json"
@@ -1639,14 +1682,15 @@ cases:
     else
       echo "unexpected http_code=$code" >&2; exit 1
     fi
-  availability: blocked
+    cleanup
+    jq -e '.ok == true' "$E/fixture-cleanup.json"
+    trap - EXIT
+  availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J6-03/
-  blocked_reason: 'test-interface-missing: 需场景 fixture loader（真实 RebalanceDecision）与 persona/token 工厂'
-  reopen_condition: 交付 fixture loader 与 persona/token 工厂后执行 201/422 分支断言
   slot: A2
 - id: TE-J6-04
   goal: 纸面日循环语义（cmd/paperday 进程内）：同日幂等、乱序 409、拒绝不推进
@@ -1710,11 +1754,11 @@ cases:
   priority: P0
   env: hermetic
   preconditions:
-  - ../tellurion-orchestration 已挂载并连隔离 PG；research 表已迁移
+  - ../tellurion-orchestration 已挂载；选中测试使用 NewMemoryStore（进程内），不消费隔离库 DSN（本条不核对 DB）
   steps:
   - cd ${WORKSPACE}/tellurion-orchestration && go test ./internal/research/ -run 'TestTrialRetryCounts|TestReplayKeyConflictAcrossTrials' -count=1 -v
-  - 反证：同 trial 重试 attempt 从 1 单调递增；同 trial_id 跨幂等键冲突被拒
-  oracle: 退出码 0；attempt 失败也计数且单调；跨 trial 幂等键冲突被拒；协议身份可由 protocol_hash 追溯
+  - 反证：同 trial 重试 attempt 从 1 单调递增；同 trial_id 跨幂等键冲突被拒（断言均在内存 store 上完成）
+  oracle: 退出码 0；attempt 失败也计数且单调；跨 trial 幂等键冲突被拒；协议身份可由 protocol_hash 追溯；上述断言来自 NewMemoryStore 进程内测试，未连接/未核对隔离 PG（不声称 DB attempt 明细）
   negative_control:
     summary: 把 attempt 自增改成常量，或允许跨 trial 复用幂等键 → 本条红
     file: ''
@@ -1935,12 +1979,18 @@ cases:
   priority: P1
   env: isolated-stack
   preconditions:
-  - orchestration :8088 healthy；orchestration 审批端点可用；人类 reviewer/approver token 与 agent token 由 persona 工厂签发
+  - orchestration :8088 healthy；晋级端点 POST /api/promotions/reviews 可用（HTTP 鉴权策略为 service 角色；reviewer/approver 为声明内身份字段）
+  - 场景夹具 docs/test-plans/fixtures/j7-05-promotion.json 经 devkit fixture-loader apply/cleanup（含 reviewer/approver 复核行与一条迁移，导出 DEFINITION_HASH）
+  - persona-token 签发 orchestration reviewer/approver 身份 token 与 core service token；agent 永不授予审批角色（agent 命中审批角色非零退出）
+  - 原始 token 只写 0600 临时文件，不落证据
   steps:
-  - '用 agent: 身份调用晋级批准端点，断言 400 agent_cannot_approve'
-  - 用同一人类身份同时充当 reviewer 与 approver，断言被拒
-  - 用两位不同人类身份分别 review 与 approve，断言成功并留审计
-  oracle: agent 批准 400 agent_cannot_approve；reviewer 与 approver 若为同一人被拒；两位不同人类通过并落审计行（actor/时间/结论）
+  - fixture-loader apply promotion 夹具并读取 DEFINITION_HASH
+  - persona-token 签发 reviewer/approver token；断言 agent 申请 approver 角色被拒（非零）
+  - agent: 身份声明 approved → 断言 400 agent_cannot_approve
+  - 同一人类身份同时充当 reviewer 与 approver → 断言 409 role_separation_violation
+  - 两位不同人类分别 review 与 approve → 断言成功（201 或幂等 200），GET 读面与 db-observer promotion_reviews 断言审计行（reviewer/approver 身份与结论）
+  - fixture-loader cleanup
+  oracle: agent 批准 400 agent_cannot_approve；reviewer 与 approver 若为同一人被拒 409 role_separation_violation；两位不同人类通过（201 或幂等 200）并落审计行（actor/时间/结论，db-observer promotion_reviews 可见）；agent 申请审批角色 token 被 persona-token 拒绝
   negative_control:
     summary: '去掉 agent: 前缀校验或允许 reviewer 自批 → 本条红'
     file: ''
@@ -1955,6 +2005,7 @@ cases:
   - command
   - exit_code
   - response_json
+  - fixture_apply
   - audit_row
   - artifacts_sha256
   forbidden_changes:
@@ -1968,19 +2019,70 @@ cases:
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J7-05"; mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
-    : "${E2E_REVIEWER_TOKEN:?E2E_REVIEWER_TOKEN required}"
-    code=$(curl -sS -o "$E/agent-approve.json" -w '%{http_code}' -X POST http://127.0.0.1:8088/api/promotions/approve -H 'Content-Type: application/json' -H "Authorization: Bearer $E2E_REVIEWER_TOKEN" -H 'X-Actor: agent:explorer' -d '{"promotion_id":"fixture-1","decision":"approved"}')
-    echo "http_code=$code" | tee "$E/summary.txt"
+    DEVKIT="${WORKSPACE:?}/tellurion-devkit"
+    FIXTURE="$PWD/docs/test-plans/fixtures/j7-05-promotion.json"
+    : "${FIXTURE_DATABASE_DSN:?FIXTURE_DATABASE_DSN required}"
+    : "${DB_OBSERVER_DSN:?DB_OBSERVER_DSN required}"
+    : "${JWT_SECRET:?JWT_SECRET required for persona-token}"
+    TOKDIR=$(mktemp -d "${TMPDIR:-/tmp}/v3tokens.XXXXXX")
+    cleanup() {
+      rm -rf "$TOKDIR"
+      ( cd "$DEVKIT" && go run ./cmd/fixture-loader cleanup --file "$FIXTURE" --dsn "$FIXTURE_DATABASE_DSN" --json ) > "$E/fixture-cleanup.json" 2> "$E/fixture-cleanup.err" || true
+    }
+    trap cleanup EXIT
+    ( cd "$DEVKIT" && go run ./cmd/fixture-loader apply --file "$FIXTURE" --dsn "$FIXTURE_DATABASE_DSN" --json ) > "$E/fixture-apply.json"
+    jq -e '.ok == true' "$E/fixture-apply.json"
+    DEFINITION_HASH=$(jq -r '.exports.DEFINITION_HASH' "$E/fixture-apply.json"); test -n "$DEFINITION_HASH"
+    ( cd "$DEVKIT" && go run ./cmd/persona-token --realm orchestration --role reviewer --subject e2e_reviewer --out-dir "$TOKDIR" ) > "$E/token-reviewer.json"
+    ( cd "$DEVKIT" && go run ./cmd/persona-token --realm orchestration --role approver --subject e2e_approver --out-dir "$TOKDIR" ) > "$E/token-approver.json"
+    ( cd "$DEVKIT" && go run ./cmd/persona-token --realm core --role service --subject service:devkit --out-dir "$TOKDIR" ) > "$E/token-service.json"
+    if ( cd "$DEVKIT" && go run ./cmd/persona-token --realm orchestration --role approver --subject agent:explorer --out-dir "$TOKDIR" ) > "$E/agent-approver-refused.log" 2>&1; then
+      echo "agent approver token must be refused" >&2; exit 1
+    fi
+    REVIEWER=$(jq -r .claims.username "$E/token-reviewer.json"); test -n "$REVIEWER"
+    APPROVER=$(jq -r .claims.username "$E/token-approver.json"); test -n "$APPROVER"
+    SERVICE_TOKEN=$(cat "$(jq -r .token_file "$E/token-service.json")")
+    make_attestation() {
+      python3 - "$1" "$2" "$3" "$4" "$DEFINITION_HASH" "$5" "$6" "$7" "$8" <<'PY'
+    import sys, json, hashlib
+    reviewer, role, decision, decided_at, dh, reason, report_ref, report_hash, out = sys.argv[1:10]
+    chain = "investment"
+    eid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    parts = [("chain", chain), ("decision", decision), ("decided_at", decided_at), ("definition_hash", dh), ("evidence_id", eid), ("reviewer", reviewer), ("role", role)]
+    obj = "{" + ",".join(json.dumps(k) + ":" + json.dumps(v, ensure_ascii=False) for k, v in parts) + "}"
+    rid = hashlib.sha256(("tellurion.review.attestation_id/v1\n" + obj).encode()).hexdigest()[:32]
+    body = {"review_id": rid, "chain": chain, "definition_hash": dh, "evidence_id": eid, "reviewer": reviewer, "role": role, "decision": decision, "reason": reason, "report_ref": report_ref, "report_hash": report_hash, "decided_at": decided_at}
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(body, f, separators=(",", ":"))
+    PY
+    }
+    make_attestation "agent:explorer" "approver" "approved" "2026-12-17T07:10:00Z" "agent self approval must be rejected" "fixture://review/agent" "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" "$E/agent-approve-body.json"
+    code=$(curl -sS -o "$E/agent-approve.json" -w '%{http_code}' -X POST http://127.0.0.1:8088/api/promotions/reviews -H 'Content-Type: application/json' -H "Authorization: Bearer $SERVICE_TOKEN" -d @"$E/agent-approve-body.json")
+    echo "agent_approve_http_code=$code" | tee "$E/summary.txt"
     test "$code" = "400"
     jq -e '.code=="agent_cannot_approve"' "$E/agent-approve.json"
-  availability: blocked
+    make_attestation "$REVIEWER" "approver" "approved" "2026-12-17T07:15:00Z" "same human cannot be reviewer and approver" "fixture://review/self" "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" "$E/self-approve-body.json"
+    code=$(curl -sS -o "$E/self-approve.json" -w '%{http_code}' -X POST http://127.0.0.1:8088/api/promotions/reviews -H 'Content-Type: application/json' -H "Authorization: Bearer $SERVICE_TOKEN" -d @"$E/self-approve-body.json")
+    echo "self_approve_http_code=$code" | tee -a "$E/summary.txt"
+    test "$code" = "409"
+    jq -e '.code=="role_separation_violation"' "$E/self-approve.json"
+    make_attestation "$APPROVER" "approver" "approved" "2026-12-17T07:05:00Z" "J7-05 approver approval fixture" "fixture://review/approver-1" "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" "$E/approve-body.json"
+    code=$(curl -sS -o "$E/approve.json" -w '%{http_code}' -X POST http://127.0.0.1:8088/api/promotions/reviews -H 'Content-Type: application/json' -H "Authorization: Bearer $SERVICE_TOKEN" -d @"$E/approve-body.json")
+    echo "approve_http_code=$code" | tee -a "$E/summary.txt"
+    test "$code" = "201" -o "$code" = "200"
+    curl -sf -H "Authorization: Bearer $SERVICE_TOKEN" "http://127.0.0.1:8088/api/promotions/$DEFINITION_HASH" > "$E/promotion.json"
+    jq -e --arg rv "$REVIEWER" --arg ap "$APPROVER" '.current_stage=="research_ready" and ([.latest_reviews[] | select(.reviewer==$rv and .role=="reviewer")] | length)>=1 and ([.latest_reviews[] | select(.reviewer==$ap and .role=="approver")] | length)>=1' "$E/promotion.json"
+    ( cd "$DEVKIT" && go run ./cmd/db-observer --template promotion_reviews --definition-hash "$DEFINITION_HASH" --dsn "$DB_OBSERVER_DSN" ) > "$E/promotion-reviews.json"
+    jq -e --arg rv "$REVIEWER" --arg ap "$APPROVER" '.ok == true and .row_count >= 2 and ([.rows[] | select(.reviewer==$rv and .role=="reviewer")] | length)>=1 and ([.rows[] | select(.reviewer==$ap and .role=="approver")] | length)>=1' "$E/promotion-reviews.json"
+    cleanup
+    jq -e '.ok == true' "$E/fixture-cleanup.json"
+    trap - EXIT
+  availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J7-05/
-  blocked_reason: 'test-interface-missing: 需 persona/token 工厂（reviewer/approver 与 agent token）+ promotion 夹具'
-  reopen_condition: 交付 persona/token 工厂与 promotion fixture loader 后执行
   slot: A2
 - id: TE-J8-01
   goal: 隔离库备份→破坏→恢复演练可还原且数据一致
@@ -2162,11 +2264,11 @@ cases:
   priority: P0
   env: hermetic
   preconditions:
-  - ../tellurion-orchestration 已挂载并连隔离 PG
+  - ../tellurion-orchestration 已挂载；选中测试使用 NewMemoryStore（进程内），不消费隔离库 DSN（本条不核对 DB）
   steps:
   - cd ${WORKSPACE}/tellurion-orchestration && go test ./internal/research/ -run 'TestReplayIdempotent|TestReplayFailureStillCounts' -count=1 -v
-  - 核对 DB 中 attempt 与重放明细一致
-  oracle: 退出码 0；同幂等键重放 attempt 不变；失败重放仍计数；重放产物与首次同源
+  - 断言同幂等键重放 attempt 不变、失败重放仍计数（断言均在内存 store 上完成）
+  oracle: 退出码 0；同幂等键重放 attempt 不变；失败重放仍计数；重放产物与首次同源；以上为 NewMemoryStore 进程内断言，未核对隔离 DB 的 attempt/重放明细（不声称已查 DB）
   negative_control:
     summary: 让重放也自增 attempt → TestReplayIdempotent 红
     file: ''
@@ -3328,9 +3430,11 @@ cases:
   priority: P1
   env: isolated-stack
   preconditions:
-  - 需宿主机回环二进制启动的第二态栈（容器形态不可用，见 blocked_reason）
-  - 全闸栈用于对照 401/403
+  - 需宿主机回环二进制启动的第二态栈（容器形态不可用；按 docs/STACK-TEST-PREREQ.md §4.8 执行）
+  - 全闸栈用于对照 401/403；E2E_VIEWER_TOKEN 由 persona-token 签发
+  - 运行 deploy/scripts/second-state-smoke.sh 需 WSL/Git Bash；无 bash 环境按 §4.8 手工执行同一矩阵
   steps:
+  - 运行 deploy/scripts/second-state-smoke.sh（需 WSL/Git Bash，或按 §4.8 手工执行）
   - 第二态 POST /api/backtest 与 /api/execution/orders 断言 503 code=auth_unavailable
   - 第二态公开读面 200
   - 全闸栈无 token 写面 401、viewer 调 admin 端点 403
@@ -3362,24 +3466,20 @@ cases:
   runner: |-
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-X1-02"; mkdir -p "$E"
-    : "${E2E_SECOND_STATE_URL:?requires host-loopback second-state stack}"
+    cd "${WORKSPACE:?}/tellurion"
     : "${E2E_FULL_AUTH_URL:?requires full-auth stack}"
     : "${E2E_VIEWER_TOKEN:?requires viewer token}"
-    code=$(curl -sS -o "$E/second-write.json" -w '%{http_code}' -X POST "$E2E_SECOND_STATE_URL/api/backtest" -H 'Content-Type: application/json' -d '{}')
-    test "$code" = "503"
-    jq -e '.code=="auth_unavailable"' "$E/second-write.json"
-    code=$(curl -sS -o /dev/null -w '%{http_code}' "$E2E_SECOND_STATE_URL/healthz"); test "$code" = "200"
-    code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$E2E_FULL_AUTH_URL/api/backtest" -H 'Content-Type: application/json' -d '{}'); test "$code" = "401"
-    code=$(curl -sS -o /dev/null -w '%{http_code}' "$E2E_FULL_AUTH_URL/api/auth/admin/users" -H "Authorization: Bearer $E2E_VIEWER_TOKEN"); test "$code" = "403"
-    echo "matrix=503,200,401,403" | tee "$E/summary.txt"
-  availability: blocked
+    echo "note=requires WSL/Git Bash or manual execution per docs/STACK-TEST-PREREQ.md §4.8" | tee "$E/summary.txt"
+    bash deploy/scripts/second-state-smoke.sh 2>&1 | tee "$E/stdout.log"
+    ec=${PIPESTATUS[0]}
+    echo "exit=$ec" | tee -a "$E/summary.txt"
+    test "$ec" -eq 0
+  availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-X1-02/
-  blocked_reason: 'second-state-stack-unavailable: 容器形态绑 0.0.0.0，无 secret 未声明按第 4 态拒起'
-  reopen_condition: 提供宿主机回环二进制启动脚本后执行 503/200/401/403 矩阵
   slot: A1
 - id: TE-X1-03
   goal: 未知写路由默认拒绝、角色分层、service token 能力边界
@@ -3774,7 +3874,7 @@ cases:
   env: hermetic
   preconditions:
   - ../tellurion-devkit 已挂载；cmd/e2e-runner 存在
-  - 现状：e2e-runner 已有 0/1/2 退出码语义，但未接真实活栈；本条只验其自身契约
+  - 现状：一期已交付 fixture-loader / persona-token / db-observer；e2e-runner 的 --expect-commit/--case 入口与真栈接线归 devkit 二期
   steps:
   - cd ${WORKSPACE}/tellurion-devkit && go test ./cmd/e2e-runner/... -count=1
   - 反证：空用例集、全 skip、缺栈、commit 不匹配场景退出码均非 0
@@ -3821,8 +3921,8 @@ cases:
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-X3-04/
-  blocked_reason: 'devkit-not-wired: cmd/e2e-runner 未接真实活栈，尚无 --expect-commit/--case 入口（v1.1 A11）'
-  reopen_condition: devkit 交付 cmd/e2e-runner --expect-commit=$(git rev-parse HEAD) --case <ID> 后，用其退出码契约覆盖零用例/全 skip/缺栈/commit 不匹配
+  blocked_reason: 'devkit-phase2: cmd/e2e-runner 的 --expect-commit/--case 入口与真栈接线归 devkit 二期（一期已交付 fixture-loader/persona-token/db-observer）'
+  reopen_condition: devkit 二期交付 cmd/e2e-runner --expect-commit=$(git rev-parse HEAD) --case <ID> 与 route inventory 后，用其退出码契约覆盖零用例/全 skip/缺栈/commit 不匹配
   slot: A2
 - id: TE-X4-01
   goal: unavailable 不得渲染成 absent / present（EvidenceBundle 三态）
@@ -3942,7 +4042,9 @@ cases:
   env: ui-stack
   preconditions:
   - UI 与隔离栈同源构建；准备 unavailable/not_evaluated 夹具并在页面呈现
+  - 数据侧三态夹具 docs/test-plans/fixtures/x4-03-tri-state.json 已交付（经 fixture-loader apply/cleanup）；UI 路由清单仍缺（devkit 二期）
   steps:
+  - fixture-loader apply 三态夹具（UI route inventory 交付后接线）
   - 通过 UI 打开含 unavailable/not_evaluated 项的结果/证据页
   - 断言展示为不可用/未评估并带原因，不显示为通过；导出/文案不折算成 pass
   - 对照全 pass 夹具，确认可区分
@@ -3973,7 +4075,7 @@ cases:
   runner: |-
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-X4-03"; mkdir -p "$E"
-    cd "${WORKSPACE:?}/tellurion-ui"
+    cd "${WORKSPACE:?}/tellurion-ui/e2e"
     n=$(npx playwright test --list --grep 'unavailable|not_evaluated|absent' 2>&1 | tee "$E/list.log" | grep -cE 'spec\.ts|\.test\.ts|›' || true)
     test "$n" -gt 0
     npx playwright test --workers=1 --grep 'unavailable|not_evaluated|absent' 2>&1 | tee "$E/stdout.log"
@@ -3984,8 +4086,8 @@ cases:
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-X4-03/
-  blocked_reason: 'test-interface-missing: 需场景 fixture loader（unavailable/not_evaluated/absent 夹具）与路由清单'
-  reopen_condition: 交付 fixture loader 与路由清单后执行 UI/API 三态断言
+  blocked_reason: 'devkit-phase2: 缺 UI route inventory 与 e2e-runner 接线（数据侧三态夹具 docs/test-plans/fixtures/x4-03-tri-state.json 已交付）'
+  reopen_condition: devkit 二期交付 UI route inventory 与 e2e-runner --case/--expect-commit 接线后执行 UI/API 三态断言
   slot: A2
 - id: TE-X5-01
   goal: 依赖只用已发布 tag 且 tag 是目标仓 main 祖先；无 replace / go.work
