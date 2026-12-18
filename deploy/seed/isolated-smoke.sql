@@ -5,11 +5,12 @@
 --   ② 一笔手工单走完整风控链（流动性参与率裁剪 + A 股整手归一后 broker 接受）。
 --
 -- ⚠️ 归属：`market.*` 的 DDL 与写者都是 `tellurion-data`（本仓只读）。
---    本文件是**测试栈的数据夹具**，不是 core 的写入路径，也不是第二份建表真相：
+--    本文件是**测试夹具、不构成数据归属证据**，不是 core 的写入路径，也不是第二份
+--    建表真相：
 --      - 不建表、不改 schema —— 表由 data-service 启动迁移创建；
---      - 只在 `market` schema 里 INSERT 行；日历/标的/板块 `ON CONFLICT DO NOTHING`，
---        日线 `ON CONFLICT DO UPDATE` 刷新为当前夹具口径（可重放，旧夹具库也能
---        从 volume=1,000,000 升到 65,743,697）。
+--      - 只在 `market` schema 里 INSERT 行；日历/标的 `ON CONFLICT DO NOTHING`，
+--        日线/板块映射 `ON CONFLICT DO UPDATE` 刷新为当前夹具口径（可重放，旧夹具库
+--        也能从 volume=1,000,000 升到 65,743,697，并补齐 `visible_at`）。
 --    core 的生产代码仍零 `INSERT INTO market.*`（护栏
 --    `internal/repoguard:TestNoNewDirectPhysicalTableAccess` 只扫 .go，未放宽）。
 --
@@ -41,6 +42,14 @@
 --     20 日中位 ADT = 65,743,697 ⇒ 裁剪上限 floor(65,743,697 × 0.005)
 --     = floor(328,718.485) = 328,718 ⇒ 600000.SH 主板 100 股整手向下归一 = 328,700。
 --     期望值全部可从本文件推出，见 docs/STACK-TEST-PREREQ.md §4.7 / §5.4。
+--   - PIT 可见时刻（`visible_at`；data-service 读面按 `visible_at <= as_of` 过滤，
+--     缺列/全 NULL 会让行情行被丢弃，区间内无可用行时 `/datasets/resolve` 500）：
+--       · `market.ohlcv_daily_qfq`：每行 `visible_at` = trade_date 当日 15:00
+--         Asia/Shanghai（日线收盘可见，与 `market.DailyVisibleAt` 一致）；
+--       · `market.stock_sector_map`：`visible_at` = anchor-150d 00:00 Asia/Shanghai
+--         （板块映射在夹具窗口起点即可见）。
+--     交易日历（`market.trading_calendar`）与标的（`market.stocks`）不在 data 的
+--     A 集 12 表内，schema 没有 `visible_at` 列，也不经过该 PIT 闸门，故不写该列。
 
 \if :{?anchor}
 \else
@@ -49,7 +58,8 @@
 
 BEGIN;
 
--- 1) 交易日历（market.trading_calendar；主键 trade_date，无交易所维度）
+-- 1) 交易日历（market.trading_calendar；主键 trade_date，无交易所维度；
+--    无 visible_at 列：非 A 集表，不经过 PIT 闸门）
 INSERT INTO market.trading_calendar (trade_date, exchange, is_trading_day)
 SELECT d::date, 'SSE', TRUE
 FROM generate_series(
@@ -59,7 +69,8 @@ FROM generate_series(
 WHERE EXTRACT(ISODOW FROM d) BETWEEN 1 AND 5
 ON CONFLICT (trade_date) DO NOTHING;
 
--- 2) 标的清单（market.stocks；动量策略的票池与读面都按 symbol 查）
+-- 2) 标的清单（market.stocks；动量策略的票池与读面都按 symbol 查；
+--    无 visible_at 列：非 A 集表，不经过 PIT 闸门）
 INSERT INTO market.stocks (symbol, name, exchange, industry, market_cap, list_date, status)
 VALUES
     ('000001.SZ', '平安银行', 'SZSE', '银行',   2.4e11, DATE '1991-04-03', 'active'),
@@ -68,12 +79,15 @@ VALUES
 ON CONFLICT (symbol) DO NOTHING;
 
 -- 3) 板块映射（market.stock_sector_map；表达式层的 sector 字段可用性探测读它）
-INSERT INTO market.stock_sector_map (symbol, sector_code, sector_name)
+--    A 集表带 `visible_at`（PIT 必需）；映射在夹具窗口起点（anchor-150d）即可见。
+INSERT INTO market.stock_sector_map (symbol, sector_code, sector_name, visible_at)
 VALUES
-    ('000001.SZ', 'BK0475', '银行'),
-    ('000002.SZ', 'BK0451', '房地产开发'),
-    ('600000.SH', 'BK0475', '银行')
-ON CONFLICT (symbol, sector_code) DO NOTHING;
+    ('000001.SZ', 'BK0475', '银行',       (:'anchor'::date - INTERVAL '150 days') AT TIME ZONE 'Asia/Shanghai'),
+    ('000002.SZ', 'BK0451', '房地产开发', (:'anchor'::date - INTERVAL '150 days') AT TIME ZONE 'Asia/Shanghai'),
+    ('600000.SH', 'BK0475', '银行',       (:'anchor'::date - INTERVAL '150 days') AT TIME ZONE 'Asia/Shanghai')
+ON CONFLICT (symbol, sector_code) DO UPDATE
+SET sector_name = EXCLUDED.sector_name,
+    visible_at = EXCLUDED.visible_at;
 
 -- 4) 日线（market.ohlcv_daily_qfq；唯一进回测的 qfq 口径）
 --    先按「交易日 × 标的」生成笛卡尔积，再用行号派生确定性价格。
@@ -98,7 +112,7 @@ priced AS (
     FROM days d CROSS JOIN symbols s
 )
 INSERT INTO market.ohlcv_daily_qfq
-    (symbol, trade_date, open, high, low, close, volume, turnover, trade_days)
+    (symbol, trade_date, open, high, low, close, volume, turnover, trade_days, visible_at)
 SELECT symbol,
        trade_date,
        close * 0.995,
@@ -107,7 +121,8 @@ SELECT symbol,
        close,
        65743697,
        close * 65743697,
-       0
+       0,
+       ((trade_date::timestamp + INTERVAL '15 hours') AT TIME ZONE 'Asia/Shanghai')
 FROM priced
 ON CONFLICT (symbol, trade_date) DO UPDATE
 SET open = EXCLUDED.open,
@@ -116,11 +131,13 @@ SET open = EXCLUDED.open,
     close = EXCLUDED.close,
     volume = EXCLUDED.volume,
     turnover = EXCLUDED.turnover,
-    trade_days = EXCLUDED.trade_days;
+    trade_days = EXCLUDED.trade_days,
+    visible_at = EXCLUDED.visible_at;
 
 COMMIT;
 
--- 自检（人工核对行数；0 行说明 schema/表没建好，先看 data-service 启动日志）
+-- 自检（人工核对行数；0 行说明 schema/表没建好，先看 data-service 启动日志；
+-- `*_visible_at_null` 必须为 0，否则 data-service 的 PIT 读面会丢行）
 SELECT 'trading_calendar' AS fixture, COUNT(*) AS rows
 FROM market.trading_calendar
 WHERE trade_date BETWEEN :'anchor'::date - INTERVAL '150 days' AND :'anchor'::date + INTERVAL '45 days'
@@ -129,5 +146,15 @@ SELECT 'ohlcv_daily_qfq', COUNT(*)
 FROM market.ohlcv_daily_qfq
 WHERE trade_date BETWEEN :'anchor'::date - INTERVAL '110 days' AND :'anchor'::date
 UNION ALL
+SELECT 'ohlcv_daily_qfq_visible_at_null', COUNT(*)
+FROM market.ohlcv_daily_qfq
+WHERE trade_date BETWEEN :'anchor'::date - INTERVAL '110 days' AND :'anchor'::date
+  AND visible_at IS NULL
+UNION ALL
 SELECT 'stocks', COUNT(*) FROM market.stocks
-WHERE symbol IN ('000001.SZ', '000002.SZ', '600000.SH');
+WHERE symbol IN ('000001.SZ', '000002.SZ', '600000.SH')
+UNION ALL
+SELECT 'stock_sector_map_visible_at_null', COUNT(*)
+FROM market.stock_sector_map
+WHERE symbol IN ('000001.SZ', '000002.SZ', '600000.SH')
+  AND visible_at IS NULL;

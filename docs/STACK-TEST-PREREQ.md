@@ -1,7 +1,7 @@
 ---
 status: active
 last-verified: 2026-11-12
-verified-by: 2026-11-12 综合测试前起栈验收——用当前 HEAD（`87cc583`）构建 `tellurion-core:head`，以隔离卷 `tellurion-next_next-pgdata` + 独立容器 `tellurion-next-pg-1` 起 `--profile full` 完整栈（9 容器全 healthy，宿主部署库 `tellurion` 未触碰）。逐服务 `/health` 与 `/readyz` 实测；新库 `core_schema_migrations` 首启 85 行、三次启动 `max(applied_at)` 不变（零重放）；执行面 6 条与读面 5 条端点逐个实测（见 §5）。覆盖层落在 `deploy/compose/isolated-test.override.yml`，一键重建命令见 §2。2026-11-12 追补：ai-service 必须用 agent HEAD 重建（旧镜像早于 `787f9ff`，上游 `/api/explore/review/pending` 404 会让 core 聚合退化为 `unavailable`）；重建后上游 200、core `/api/review/pending` 转 `available`，§2 已固化「重建全部服务镜像」与陈旧镜像自检。**2026-12-18 静态刷新（Round A 起栈准备，未实跑：构建沙箱无 Docker / 无 PG）**：覆盖层默认启用 risk 快照（`RISK_SERVICE_RESOLVE_ENABLED=true` + service token 透传）与 `ENGINE_AUTHORITY_PHASE=k3_after`；镜像构建补 `BUILD_COMMIT`（`/healthz.commit` 自报）；迁移账本按当前代码重算为 **159 条**（迁移编号已到 091，账本按语句计数）；新增确定性夹具 `deploy/seed/isolated-smoke.sql` 与 §4.7 / §5.3 / §5.4 的两条冒烟判据。前一次实测（2026-11-12）的 85 行是历史读数，不是当前预期。**2026-12-18 隔离栈 smoke 与 B-2 实测收口（QA 宿主，tellurion `435422e`，compose 项目 `tellurion-qa-435422e`，独立卷；本仓沙箱无 Docker，只做静态核对与文档/夹具修正）**：① 覆盖层为 analysis-service / worker 钉 `STRATEGY_ASSET_RESOLVE_URL=http://strategy:8090`（原生 Linux 宿主不再依赖不可解析的 `host.docker.internal`）；② `quant.run_provenance` 在默认 `event_kernel` / `k3_after` 下 0 行是设计（身份记 `quant.reference_runs`），`/provenance` 的 404 `job_not_found` 语义已写清；③ §5.4 手工单改为 `350,000 股 @10` + 必填 `decision_id`（过权重前置门并触发 `participation_cap=0.005` 裁剪 → `328,718→328,700`）；④ 夹具 `volume` 调为 `65,743,697`，期望值可由夹具推出；⑤ `/readyz` 四项检查与黑名单 `not_enabled` / `tradability_check: not_configured` 按实测口径改写。
+verified-by: 2026-11-12 综合测试前起栈验收——用当前 HEAD（`87cc583`）构建 `tellurion-core:head`，以隔离卷 `tellurion-next_next-pgdata` + 独立容器 `tellurion-next-pg-1` 起 `--profile full` 完整栈（9 容器全 healthy，宿主部署库 `tellurion` 未触碰）。逐服务 `/health` 与 `/readyz` 实测；新库 `core_schema_migrations` 首启 85 行、三次启动 `max(applied_at)` 不变（零重放）；执行面 6 条与读面 5 条端点逐个实测（见 §5）。覆盖层落在 `deploy/compose/isolated-test.override.yml`，一键重建命令见 §2。2026-11-12 追补：ai-service 必须用 agent HEAD 重建（旧镜像早于 `787f9ff`，上游 `/api/explore/review/pending` 404 会让 core 聚合退化为 `unavailable`）；重建后上游 200、core `/api/review/pending` 转 `available`，§2 已固化「重建全部服务镜像」与陈旧镜像自检。**2026-12-18 静态刷新（Round A 起栈准备，未实跑：构建沙箱无 Docker / 无 PG）**：覆盖层默认启用 risk 快照（`RISK_SERVICE_RESOLVE_ENABLED=true` + service token 透传）与 `ENGINE_AUTHORITY_PHASE=k3_after`；镜像构建补 `BUILD_COMMIT`（`/healthz.commit` 自报）；迁移账本按当前代码重算为 **159 条**（迁移编号已到 091，账本按语句计数）；新增确定性夹具 `deploy/seed/isolated-smoke.sql` 与 §4.7 / §5.3 / §5.4 的两条冒烟判据。前一次实测（2026-11-12）的 85 行是历史读数，不是当前预期。**2026-12-18 隔离栈 smoke 与 B-2 实测收口（QA 宿主，tellurion `435422e`，compose 项目 `tellurion-qa-435422e`，独立卷；本仓沙箱无 Docker，只做静态核对与文档/夹具修正）**：① 覆盖层为 analysis-service / worker 钉 `STRATEGY_ASSET_RESOLVE_URL=http://strategy:8090`（原生 Linux 宿主不再依赖不可解析的 `host.docker.internal`）；② `quant.run_provenance` 在默认 `event_kernel` / `k3_after` 下 0 行是设计（身份记 `quant.reference_runs`），`/provenance` 的 404 `job_not_found` 语义已写清；③ §5.4 手工单改为 `350,000 股 @10` + 必填 `decision_id`（过权重前置门并触发 `participation_cap=0.005` 裁剪 → `328,718→328,700`）；④ 夹具 `volume` 调为 `65,743,697`，期望值可由夹具推出；⑤ `/readyz` 四项检查与黑名单 `not_enabled` / `tradability_check: not_configured` 按实测口径改写。**2026-12-18 夹具 PIT 修复（隔离栈 `f4f83c0` 复跑暴露）**：`deploy/seed/isolated-smoke.sql` 写 `market.ohlcv_daily_qfq` 时缺 `visible_at`（237 行全 NULL），data-service 读面按 PIT 丢弃全部行，导致 `/datasets/resolve` 500 → `POST /api/backtest` 500；夹具已为日线补 `visible_at = trade_date 当日 15:00 Asia/Shanghai`（`ON CONFLICT DO UPDATE` 同步刷新），并给 A 集的 `market.stock_sector_map` 补 `visible_at = anchor-150d 00:00 Asia/Shanghai`；交易日历 / 标的非 A 集无该列。§5.3 步骤 3 待修复合入后由用户复跑。
 ---
 
 # 起栈与测试前提
@@ -244,10 +244,21 @@ docker exec -i tellurion-next-pg-1 psql -U postgres -d tellurion \
 
 | 表 | 内容 | 为什么这两条冒烟需要它 |
 |---|---|---|
-| `market.trading_calendar` | 2026-08-03 .. 2027-02-26 的工作日（SSE） | 引擎的日历覆盖探测向 start/end 两侧各探 30 个自然日；窗口比回测区间窄会 409 |
-| `market.ohlcv_daily_qfq` | 2026-09-01 .. 2026-12-17 工作日 × 3 票，确定性价格；`volume=65,743,697`、`turnover=close×65,743,697` | 回测取数；手工单的参考价回看 30 天，末日必须在窗口内；ADT 量级支撑裁剪整手判据（见下） |
-| `market.stocks` | 3 票（`000001.SZ` / `000002.SZ` / `600000.SH`） | 票池与读面按 symbol 查 |
-| `market.stock_sector_map` | 3 条板块映射 | 表达式层 `sector` 字段可用性探测；不参与本次两条链的裁决 |
+| `market.trading_calendar` | 2026-08-03 .. 2027-02-26 的工作日（SSE）；**无 `visible_at` 列**（非 A 集，schema 无该列，不经过 PIT 闸门） | 引擎的日历覆盖探测向 start/end 两侧各探 30 个自然日；窗口比回测区间窄会 409 |
+| `market.ohlcv_daily_qfq` | 2026-09-01 .. 2026-12-17 工作日 × 3 票，确定性价格；`volume=65,743,697`、`turnover=close×65,743,697`；**`visible_at = trade_date 当日 15:00 Asia/Shanghai`（必填）** | 回测取数；手工单的参考价回看 30 天，末日必须在窗口内；ADT 量级支撑裁剪整手判据（见下）；data-service PIT 读面依赖 `visible_at` |
+| `market.stocks` | 3 票（`000001.SZ` / `000002.SZ` / `600000.SH`）；**无 `visible_at` 列**（非 A 集，schema 无该列，不经过 PIT 闸门） | 票池与读面按 symbol 查 |
+| `market.stock_sector_map` | 3 条板块映射；**`visible_at = anchor-150d 00:00 Asia/Shanghai`（A 集表必填）** | 表达式层 `sector` 字段可用性探测；不参与本次两条链的裁决 |
+
+**PIT 列（`visible_at`，必需，不是可选）**：data-service 的行情读面按
+`visible_at <= as_of` 过滤，缺该值（NULL）的行会被直接丢弃；区间内可用行为 0 时
+`GET /datasets/resolve` 返回 500，core 的回测随即失败（错误样例见 §5.3）。
+夹具已为 `market.ohlcv_daily_qfq` 全部行写入 `visible_at`（`trade_date` 当日
+15:00 `Asia/Shanghai`，与 `market.DailyVisibleAt` 同口径），并让
+`ON CONFLICT DO UPDATE` 同步刷新；`market.stock_sector_map` 同属 data 的 A 集 12 表，
+也写入 `visible_at`（`anchor-150d 00:00 Asia/Shanghai`，回测窗口起点前可见）。
+`market.trading_calendar` / `market.stocks` 不在 A 集 12 表内，data 侧 schema 没有
+`visible_at` 列，也不经过该 PIT 闸门，**不补也不该补**（加列会直接报列不存在）。
+已灌过旧夹具的库重跑本夹具即可补齐（日线 / 板块映射走 `DO UPDATE`）。
 
 **ADT 与裁剪期望值（从夹具可推）**：三票日线 `volume` 恒为 65,743,697 ⇒ 流动性门取
 20 日中位 ADT = 65,743,697。`risk.liquidity.participation_cap=0.005` 时裁剪上限
@@ -316,7 +327,8 @@ for p in 8081 8085 8086 8087 8088 8089 8090; do
 done
 curl -s -o /dev/null -w 'broker healthz -> %{http_code}\n' http://127.0.0.1:8091/healthz
 
-# 2) 装夹具（§4.7；窗口与夹具锚点 2026-12-17 对齐）
+# 2) 装夹具（§4.7；窗口与夹具锚点 2026-12-17 对齐；夹具已含 PIT 列 visible_at，
+#    自检输出 ohlcv_daily_qfq_visible_at_null / stock_sector_map_visible_at_null 必须为 0）
 docker exec -i tellurion-next-pg-1 psql -U postgres -d tellurion \
   -v ON_ERROR_STOP=1 -v anchor=2026-12-17 < deploy/seed/isolated-smoke.sql
 
@@ -336,6 +348,32 @@ curl -s -X POST http://127.0.0.1:8085/api/backtest \
 #   - metrics 非空（至少 total_return / annual_return / sharpe_ratio / max_drawdown 四项）；
 #   - total_trades > 0（夹具给了约 79 个交易日 × 3 票的确定性行情，空结果就是取数链断了）。
 ```
+
+**夹具 PIT 列（`visible_at`）是步骤 3 的硬前置，不是可选**：
+
+- `market.ohlcv_daily_qfq.visible_at` 必须非空，口径 = `trade_date` 当日 15:00
+  `Asia/Shanghai`（日线收盘可见）。夹具（§4.7）已写入全部行，且
+  `ON CONFLICT DO UPDATE` 会刷新 `visible_at`，可重放。
+- data-service 的行情读面依赖该列做 `visible_at <= as_of` 过滤。若夹具漏写或旧库
+  未重灌（`visible_at IS NULL`），读面会把行整批丢弃并返回：
+
+  ```json
+  {"error":{"code":"internal","message":"serving: bar source returned rows without knowledge_time: 168 row(s) dropped in 2026-10-01T00:00:00Z..2026-12-17T00:00:00Z"}}
+  ```
+
+  区间内没有可用 bar 时 `GET /datasets/resolve` 返回 500，`POST /api/backtest` 随之为
+  500，日志形如：
+
+  ```text
+  计算身份视图失败: 数据版本解析失败: dataset_version_unavailable: GET /datasets/resolve ... 500
+  ```
+
+  遇到上述报错先重跑步骤 2（夹具会补齐日线 / 板块映射的 `visible_at`），不要去改
+  身份实现或放宽 PIT 判据。
+- `market.stock_sector_map` 同属 data 的 A 集 12 表，夹具同样写入 `visible_at`
+  （`anchor-150d 00:00 Asia/Shanghai`）；`market.trading_calendar` 与 `market.stocks`
+  不在 A 集 12 表内，data 侧 schema 无 `visible_at` 列，不参与该 PIT 闸门，夹具不写
+  该列（也不能写，列不存在）。
 
 **响应 metrics 与 DB 同源核对**（同一 `run_id`，两边必须逐值相等）：
 
