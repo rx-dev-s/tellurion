@@ -102,16 +102,14 @@ func TestReferenceRunDB_BlacklistAnnounceTimeBackfill(t *testing.T) {
 		},
 	}
 
-	// 预清派生坐标：同一请求的 run_id 是确定性的，重复本地跑不能撞上一次的残留行。
+	// 预清历史残留：派生坐标含身份视图（dataset/params/fill 等），按定义哈希
+	// 清理同一定义下的旧坐标，避免本地重复跑撞上一次的残留行。
 	defHash, err := referenceDefinitionHash(req)
 	require.NoError(t, err)
-	sigHash, err := referenceSignalsHash(req.Signals)
-	require.NoError(t, err)
-	expectedID := referenceRunID(event.KernelName, string(backtest.PhaseBeforeK3), defHash, sigHash)
-	_, err = store.DB().Exec(ctx, `DELETE FROM quant.reference_runs WHERE run_id = $1`, expectedID)
+	_, err = store.DB().Exec(ctx, `DELETE FROM quant.reference_runs WHERE definition_hash = $1`, defHash)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, _ = store.DB().Exec(context.Background(), `DELETE FROM quant.reference_runs WHERE run_id = $1`, expectedID)
+		_, _ = store.DB().Exec(context.Background(), `DELETE FROM quant.reference_runs WHERE definition_hash = $1`, defHash)
 	})
 
 	// 名单快照 as_of 固定在窗口首日；只改条目公告时间。
@@ -148,7 +146,7 @@ func TestReferenceRunDB_BlacklistAnnounceTimeBackfill(t *testing.T) {
 	before, err := newRunner(newView(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC))).RunBacktest(ctx, req)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, before.TotalTrades, 1, "公告未生效时应当开仓")
-	assert.Equal(t, expectedID, before.ID, "派生坐标必须是 definition / signals 的确定性函数")
+	assert.Len(t, before.ID, 64, "派生坐标必须是 64 位 hex")
 
 	stored, err := store.GetReferenceRun(ctx, before.ID)
 	require.NoError(t, err)
@@ -181,4 +179,78 @@ func TestReferenceRunDB_BlacklistAnnounceTimeBackfill(t *testing.T) {
 	require.NotNil(t, got)
 	assert.JSONEq(t, string(stored.MetricsJSON), string(got.MetricsJSON),
 		"冲突后旧 metrics 不得被覆盖")
+}
+
+// TE-J2-01 真库回归：身份视图（五身份 + binding）真的落进
+// quant.reference_runs.identity_json；同参数一致、改数据版本后新坐标且身份变化。
+func TestReferenceRunDB_EventKernelIdentityStrictPersisted(t *testing.T) {
+	store, ctx := newReferenceRunDBStore(t)
+
+	req := identityTestRequest()
+	req.Strategy = event.WeightReplayStrategy
+	req.Signals = []cengine.SignalWeight{
+		{Symbol: "600000.SH", Weight: 0.5, AsOf: "2026-09-01"},
+	}
+	defHash, err := referenceDefinitionHash(req)
+	require.NoError(t, err)
+
+	// 按定义清理历史残留（派生坐标含身份视图，这里不必预先算出完整 run_id）。
+	_, err = store.DB().Exec(ctx, `DELETE FROM quant.reference_runs WHERE definition_hash = $1`, defHash)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = store.DB().Exec(context.Background(), `DELETE FROM quant.reference_runs WHERE definition_hash = $1`, defHash)
+	})
+
+	resolver := &stubDatasetResolver{identity: backtest.DatasetIdentity{
+		DataVersion: "1d:2026-12-17+n=2#c=abc", AdjustmentBasis: "qfq",
+	}}
+	run := func(res *stubDatasetResolver) *cengine.BacktestResponse {
+		runner := &eventMetricsRunner{
+			kernel:          event.NewKernel(&eventBarSource{router: identityTestReader(), asm: testAssembler(t)}, event.KernelConfig{}),
+			recorder:        store,
+			phase:           backtest.PhaseBeforeK3,
+			datasetResolver: res,
+		}
+		lockedCtx := backtest.WithLockedParams(ctx, identityTestLockedParams())
+		resp, runErr := runner.RunBacktest(lockedCtx, req)
+		require.NoError(t, runErr)
+		return resp
+	}
+
+	first := run(resolver)
+	require.Len(t, first.ID, 64)
+
+	stored, err := store.GetReferenceRun(ctx, first.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored, "事件内核 run 必须落账")
+	doc := assertStrictReferenceIdentity(t, stored.IdentityJSON)
+	assert.Equal(t, identityStatusBound, doc.Identities.DatasetSnapshotHash.Status)
+	assert.Equal(t, identityStatusBound, doc.Identities.ParamsHash.Status)
+	assert.Equal(t, identityStatusBound, doc.Identities.FillTiming.Status)
+	assert.Equal(t, identityStatusUnbound, doc.Identities.VersionHash.Status)
+	assert.Equal(t, identityReasonStrategyRefNotProvided, doc.Identities.VersionHash.Reason)
+	assert.Equal(t, identityStatusUnbound, doc.Identities.RiskRulesHash.Status)
+	assert.Equal(t, identityReasonNotConsumedByEngine, doc.Identities.RiskRulesHash.Reason)
+	assert.Equal(t, identityStatusUnbound, doc.Binding.Status)
+
+	// 同参数再跑一次：同一坐标，库行幂等（不冲突）。
+	again := run(resolver)
+	assert.Equal(t, first.ID, again.ID, "同参数两次必须得到同一坐标")
+
+	// 改数据版本：新坐标、新身份，且两行都真实存在。
+	resolver.identity = backtest.DatasetIdentity{
+		DataVersion: "1d:2026-12-18+n=3#c=def", AdjustmentBasis: "qfq",
+	}
+	changed := run(resolver)
+	require.NotEqual(t, first.ID, changed.ID, "数据版本变化必须得到新坐标")
+	changedRow, err := store.GetReferenceRun(ctx, changed.ID)
+	require.NoError(t, err)
+	require.NotNil(t, changedRow)
+	changedDoc := assertStrictReferenceIdentity(t, changedRow.IdentityJSON)
+	assert.NotEqual(t, doc.Identities.DatasetSnapshotHash.Value, changedDoc.Identities.DatasetSnapshotHash.Value)
+
+	var count int
+	require.NoError(t, store.DB().QueryRow(ctx,
+		`SELECT count(*) FROM quant.reference_runs WHERE definition_hash = $1`, defHash).Scan(&count))
+	assert.Equal(t, 2, count, "两个不同身份坐标都应保留")
 }

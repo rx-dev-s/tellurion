@@ -94,6 +94,26 @@ verified-by: 2026-12-18 `CORE-STACK-SMOKE-BASELINE` 静态收口（Round A 起�
   - **仍未验证（必须真栈执行）**：按 §2 原样命令起栈（原生 Linux 10 容器 healthy）；§5.3 对 event_kernel 回测取 `reference_runs` 身份与 14 指标 diff、`/provenance` 404；§5.4 主单 `350,000@10` 得到 `clipped_quantity=328718` / `submitted_quantity=328700` 且 broker 接受（即 `CORE-V2-W5-V42-CLIP-CONSUME` 的 B-2 步骤 3/5 复验）；夹具旧库重放 `ON CONFLICT DO UPDATE` 升级 volume 后的 ADT 读数。以上均待用户本地 agent 在 merge 后真栈复验，不在此记为通过。
 - **⑤ 边界**：`deploy/compose/isolated-test.override.yml`、`deploy/seed/isolated-smoke.sql`、`docs/STACK-TEST-PREREQ.md`、`docs/SPEC.md`、`docs/ARCHITECTURE.md`、`docs/openapi.yaml`、`docs/test-plans/v3-e2e.{yaml,md}`、`deploy/README.md`、`docker-compose.yml`（仅注释）、`cmd/analysis` 注释、`docs/TASKS.md`；不改 contracts / risk / broker / devkit 仓，不改 `docs/test-plans/v3.yaml`（sha 钉住）。
 
+### CORE-J2-IDENTITY-STRICT-RESTORE
+
+**2026-12-18 恢复被放宽的 J2 身份判据，并让同步 `event_kernel` 路径真正产出五身份** [P1] ✅ 2026-12-18（静态/单测/真库腿条件执行；真栈未实跑）
+
+> 关联：`CORE-STACK-SMOKE-CLOSEOUT`、`TE-J2-01`。**本条撤回上一轮把 `TE-J2-01` 从「五身份非空 + `risk_rules_hash` 非空时 64hex + binding 显式 bound/unbound」放宽为「`identity_json` 合法 JSON 即可（允许 `{}`）」的判据修改**；判据强度不低于原版，且不再改判据适配实现。
+
+- **① 目标**：`TE-J2-01` 恢复严格身份判据；同步 `event_kernel` 回测路径在 `quant.reference_runs.identity_json` 产出显式身份视图，五身份与 binding 均可从 `reference_runs` 或响应机械断言。
+- **② 实现口径（`{key,status:bound|unbound,value?,reason?}`，宁可写 `unbound` 也不留空）**：
+  - `identities.dataset_snapshot_hash`：**bound**（64hex）；复用 `DatasetSnapshotInput` 与 `data_version` 派生口径，取数口与日频引擎共用（analysis / worker 同址同配置）。
+  - `identities.params_hash`：**bound**（64hex）；对生效策略参数（默认 ⊕ 覆写）与入口 `locked_params` 做稳定哈希。
+  - `identities.version_hash`：带策略资产引用时 **bound**（资产服务签发 hash）；未带时 **unbound** + `reason=strategy_ref_not_provided`。
+  - `identities.risk_rules_hash`：本路径（事件内核不消费规则快照）**unbound** + `reason=not_consumed_by_engine`（不得静默省略）；消费时记录绑定值。
+  - `identities.fill_timing`：**bound** + `value=same_close`（同时仍在响应顶层 / `result.fill_timing` / `/report` / `metrics_json->>'fill_timing'`）。
+  - `binding`：显式 `bound|unbound`；未声明 V3 身份时 **unbound** + `reason=not_provided`，四字段逐项显式 `unbound` + reason；`{}` 不再出现且判据不接受。
+  - 身份视图（五身份 + binding）并入派生 `run_id`：改参数 / 数据版本 / 策略版本 / 成交口径得到新坐标；名单公告时间等不在身份视图内的环境因素仍由 metrics 冲突闸拦下（E-V31-3）。
+- **③ 读面与文档**：同步路径不写 `run_provenance` 保留为设计；文档区分「`/provenance` 404 是驱动表无留痕」与「身份是否齐备」（前者不能替代后者断言）；`TE-J2-01` / `STACK-TEST-PREREQ` / `SPEC` / `v3-e2e.md` 同步严格判据。
+- **④ 回归（Go 单测 + 真库腿按 CI 条件）**：同参数两次身份一致；改 `locked_params` / `strategy_params` / `data_version` 后 `params_hash` / `dataset_snapshot_hash` 与坐标随之变化；未带策略引用 `version_hash=unbound` 带 reason；`{}` 与缺项 / bound 无值 / unbound 无 reason 均不通过；真库腿 `TestReferenceRunDB_EventKernelIdentityStrictPersisted` 在 `TEST_DATABASE_DSN` 下执行、`SKIP_DB_TESTS=1` 时按既有约定跳过。
+- **⑤ 边界**：`cmd/analysis/wiring/{event_kernel,reference_runs,strategy_asset,reference_runs_db_test}.go`、`cmd/analysis/{handlers_backtest,setup}.go`、`cmd/worker/main.go`、`pkg/backtest/{run_identity,dataset_version}.go`、`docs/{TASKS,SPEC,STACK-TEST-PREREQ}.md`、`docs/test-plans/v3-e2e.{yaml,md}`；不改 contracts / risk / broker 仓。
+- **未验证**：真栈复验（本沙箱无 Docker / PG）；真库腿需在 CI 的 PG 腿执行。
+
 ### CORE-V2-W5-LIVE-FILL-FEED · 实盘路径缺成交回报流：冷却 / 熔断 / 换手预算在真实链上不可达 [P0] ⛔ 2026-12-01 登记
 
 > 档 5（v2 门禁）· 来源：2026-12-01 收口 `RISK-V35-COOLDOWN-UNWIRED` 时的施工前核查 · 关联：~~`CORE-V2-W5-V35-COOLDOWN-PRODUCER`~~（2026-12-16 已并入本条）、`CORE-V2-W5-V36-BREAKER-TAKEOVER` ⑥、risk 仓 `RISK-V35-COOLDOWN-UNWIRED`

@@ -349,12 +349,14 @@ func TestEventMetricsRunnerBindsRunIdentity(t *testing.T) {
 
 	assert.Equal(t, event.KernelName, boundRec.rec.Engine)
 	assert.Equal(t, string(backtest.PhaseAfterK3), boundRec.rec.AuthorityPhase)
-	var got map[string]string
-	require.NoError(t, json.Unmarshal(boundRec.rec.IdentityJSON, &got), "identity_json 必须是 JSON 对象")
-	assert.Equal(t, id.DefinitionHash, got["definition_hash"], "definition_hash 必须落账（不允许绑了但被吞）")
-	assert.Equal(t, id.ProtocolHash, got["protocol_hash"])
-	assert.Equal(t, id.UniverseRef, got["universe_ref"])
-	assert.Equal(t, id.LabelRef, got["label_ref"])
+	var got referenceIdentity
+	require.NoError(t, json.Unmarshal(boundRec.rec.IdentityJSON, &got), "identity_json 必须是显式身份对象")
+	assert.Equal(t, identityStatusBound, got.Binding.Status, "binding 必须显式 bound")
+	assert.Equal(t, id.DefinitionHash, got.Binding.DefinitionHash.Value, "definition_hash 必须落账（不允许绑了但被吞）")
+	assert.Equal(t, identityStatusBound, got.Binding.DefinitionHash.Status)
+	assert.Equal(t, id.ProtocolHash, got.Binding.ProtocolHash.Value)
+	assert.Equal(t, id.UniverseRef, got.Binding.UniverseRef.Value)
+	assert.Equal(t, id.LabelRef, got.Binding.LabelRef.Value)
 	assert.NotEqual(t, plainResp.ID, boundResp.ID, "不同策略版本身份必须是不同坐标")
 }
 
@@ -370,4 +372,218 @@ func TestEventMetricsRunnerRejectsMalformedIdentityBeforeExecution(t *testing.T)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "definition_hash")
 	assert.Nil(t, rec.rec, "被拒的身份不得落账")
+}
+
+// stubDatasetResolver 是数据版本取数口的确定性替身（可改 version 触发身份变化）。
+type stubDatasetResolver struct {
+	identity backtest.DatasetIdentity
+	err      error
+}
+
+func (s *stubDatasetResolver) ResolveDatasetIdentity(context.Context, backtest.DatasetVersionRequest) (backtest.DatasetIdentity, error) {
+	return s.identity, s.err
+}
+
+func isLowerHex64String(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// assertStrictReferenceIdentity 是 TE-J2-01 严格判据的测试实现：
+// 五身份必须各自 bound（有值）或 unbound（有 reason）；binding 显式 bound/unbound；
+// `{}` 不得通过。
+func assertStrictReferenceIdentity(t *testing.T, raw []byte) referenceIdentity {
+	t.Helper()
+	require.NotEqual(t, "{}", strings.TrimSpace(string(raw)), "identity_json 不得是空对象 {}")
+
+	var doc referenceIdentity
+	require.NoError(t, json.Unmarshal(raw, &doc))
+
+	checkEntry := func(name string, e identityEntry, hashValue bool) {
+		t.Helper()
+		assert.Equal(t, name, e.Key, "%s 的 key 必须与键名一致", name)
+		switch e.Status {
+		case identityStatusBound:
+			assert.NotEmpty(t, e.Value, "%s bound 必须有值", name)
+			assert.Empty(t, e.Reason, "%s bound 不应带 reason", name)
+			if hashValue {
+				assert.True(t, isLowerHex64String(e.Value), "%s bound 值必须是 64 位小写 hex，实际 %q", name, e.Value)
+			}
+		case identityStatusUnbound:
+			assert.Empty(t, e.Value, "%s unbound 不应有 value", name)
+			assert.NotEmpty(t, e.Reason, "%s unbound 必须有 reason", name)
+		default:
+			t.Errorf("%s 的 status 必须是 bound|unbound，实际 %q", name, e.Status)
+		}
+	}
+	ids := doc.Identities
+	checkEntry("dataset_snapshot_hash", ids.DatasetSnapshotHash, true)
+	checkEntry("params_hash", ids.ParamsHash, true)
+	checkEntry("version_hash", ids.VersionHash, true)
+	checkEntry("risk_rules_hash", ids.RiskRulesHash, true)
+	checkEntry("fill_timing", ids.FillTiming, false)
+
+	switch doc.Binding.Status {
+	case identityStatusBound:
+		assert.Empty(t, doc.Binding.Reason)
+	case identityStatusUnbound:
+		assert.NotEmpty(t, doc.Binding.Reason, "binding unbound 必须有 reason")
+	default:
+		t.Errorf("binding.status 必须是 bound|unbound，实际 %q", doc.Binding.Status)
+	}
+	checkEntry("definition_hash", doc.Binding.DefinitionHash, true)
+	checkEntry("protocol_hash", doc.Binding.ProtocolHash, true)
+	checkEntry("universe_ref", doc.Binding.UniverseRef, false)
+	checkEntry("label_ref", doc.Binding.LabelRef, false)
+	return doc
+}
+
+func identityTestRequest() cengine.BacktestRequest {
+	return cengine.BacktestRequest{
+		Strategy:       event.WeightReplayStrategy,
+		StockPool:      []string{"600000.SH"},
+		StartDate:      "2026-09-01",
+		EndDate:        "2026-09-02",
+		InitialCapital: 100_000,
+		Signals: []cengine.SignalWeight{
+			{Symbol: "600000.SH", Weight: 0.5, AsOf: "2026-09-01"},
+		},
+	}
+}
+
+func identityTestReader() fakeReader {
+	day1 := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)
+	return fakeReader{rows: map[string][]market.OHLCV{
+		"600000.SH": {dailyRow("600000.SH", day1, 10), dailyRow("600000.SH", day2, 10.5)},
+	}}
+}
+
+func identityTestLockedParams() json.RawMessage {
+	return json.RawMessage(`{"fill_timing":"next_open","slippage_rate":0.001,"commission_rate":0.0003}`)
+}
+
+func runIdentityTest(t *testing.T, ctx context.Context, req cengine.BacktestRequest, resolver backtest.DatasetVersionResolver, riskRulesHash string) (*cengine.BacktestResponse, *storage.ReferenceRunRecord) {
+	t.Helper()
+	rec := &captureReferenceRecorder{}
+	runner := &eventMetricsRunner{
+		kernel:          event.NewKernel(&eventBarSource{router: identityTestReader(), asm: testAssembler(t)}, event.KernelConfig{}),
+		recorder:        rec,
+		phase:           backtest.PhaseAfterK3,
+		datasetResolver: resolver,
+		riskRulesHash:   riskRulesHash,
+	}
+	resp, err := runner.RunBacktest(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, rec.rec)
+	return resp, rec.rec
+}
+
+// TE-J2-01 回归 1：同参数两次身份完全一致，且五身份 + binding 全部显式落账。
+func TestEventKernelIdentityStrictAndDeterministic(t *testing.T) {
+	resolver := &stubDatasetResolver{identity: backtest.DatasetIdentity{
+		DataVersion: "1d:2026-12-17+n=2#c=abc", AdjustmentBasis: "qfq",
+	}}
+	ctx := backtest.WithLockedParams(context.Background(), identityTestLockedParams())
+	req := identityTestRequest()
+
+	resp1, rec1 := runIdentityTest(t, ctx, req, resolver, "")
+	resp2, rec2 := runIdentityTest(t, ctx, req, resolver, "")
+
+	assert.Equal(t, resp1.ID, resp2.ID, "同参数两次 run 必须派生同一坐标")
+	assert.JSONEq(t, string(rec1.IdentityJSON), string(rec2.IdentityJSON), "同参数两次身份必须一致")
+
+	doc := assertStrictReferenceIdentity(t, rec1.IdentityJSON)
+	assert.Equal(t, identityStatusBound, doc.Identities.DatasetSnapshotHash.Status)
+	assert.Equal(t, identityStatusBound, doc.Identities.ParamsHash.Status)
+	assert.Equal(t, identityStatusBound, doc.Identities.FillTiming.Status)
+	assert.Equal(t, string(cengine.FillTimingSameClose), doc.Identities.FillTiming.Value)
+	assert.Equal(t, identityStatusUnbound, doc.Identities.VersionHash.Status,
+		"未带策略资产引用时 version_hash 必须显式 unbound")
+	assert.Equal(t, identityReasonStrategyRefNotProvided, doc.Identities.VersionHash.Reason)
+	assert.Equal(t, identityStatusUnbound, doc.Identities.RiskRulesHash.Status)
+	assert.Equal(t, identityReasonNotConsumedByEngine, doc.Identities.RiskRulesHash.Reason)
+	assert.Equal(t, identityStatusUnbound, doc.Binding.Status, "未声明 V3 身份时 binding 必须显式 unbound")
+	assert.Equal(t, identityReasonNotProvided, doc.Binding.Reason)
+}
+
+// TE-J2-01 回归 2：改参数 / 改数据版本后身份随之变化（且坐标随之变化）。
+func TestEventKernelIdentityTracksParamsAndDatasetVersion(t *testing.T) {
+	req := identityTestRequest()
+	baseCtx := backtest.WithLockedParams(context.Background(), identityTestLockedParams())
+	resolver := &stubDatasetResolver{identity: backtest.DatasetIdentity{
+		DataVersion: "1d:2026-12-17+n=2#c=abc", AdjustmentBasis: "qfq",
+	}}
+	baseResp, baseRec := runIdentityTest(t, baseCtx, req, resolver, "")
+	baseDoc := assertStrictReferenceIdentity(t, baseRec.IdentityJSON)
+
+	// 改 locked_params（成本口径）⇒ params_hash 变、dataset 不变、坐标变。
+	changedLock := json.RawMessage(`{"fill_timing":"next_open","slippage_rate":0.002,"commission_rate":0.0003}`)
+	changedCtx := backtest.WithLockedParams(context.Background(), changedLock)
+	changedResp, changedRec := runIdentityTest(t, changedCtx, req, resolver, "")
+	changedDoc := assertStrictReferenceIdentity(t, changedRec.IdentityJSON)
+	assert.NotEqual(t, baseDoc.Identities.ParamsHash.Value, changedDoc.Identities.ParamsHash.Value,
+		"locked_params 变化必须改变 params_hash")
+	assert.Equal(t, baseDoc.Identities.DatasetSnapshotHash.Value, changedDoc.Identities.DatasetSnapshotHash.Value)
+	assert.NotEqual(t, baseResp.ID, changedResp.ID, "身份变化必须得到新坐标")
+
+	// 改 strategy_params ⇒ params_hash 变。
+	changedParams := req
+	changedParams.StrategyParams = map[string]any{"lookback_days": 5}
+	_, paramsRec := runIdentityTest(t, baseCtx, changedParams, resolver, "")
+	paramsDoc := assertStrictReferenceIdentity(t, paramsRec.IdentityJSON)
+	assert.NotEqual(t, baseDoc.Identities.ParamsHash.Value, paramsDoc.Identities.ParamsHash.Value,
+		"strategy_params 变化必须改变 params_hash")
+
+	// 改 data_version ⇒ dataset_snapshot_hash 变、params 不变、坐标变。
+	resolverV2 := &stubDatasetResolver{identity: backtest.DatasetIdentity{
+		DataVersion: "1d:2026-12-18+n=3#c=def", AdjustmentBasis: "qfq",
+	}}
+	v2Resp, v2Rec := runIdentityTest(t, baseCtx, req, resolverV2, "")
+	v2Doc := assertStrictReferenceIdentity(t, v2Rec.IdentityJSON)
+	assert.NotEqual(t, baseDoc.Identities.DatasetSnapshotHash.Value, v2Doc.Identities.DatasetSnapshotHash.Value,
+		"data_version 变化必须改变 dataset_snapshot_hash")
+	assert.Equal(t, baseDoc.Identities.ParamsHash.Value, v2Doc.Identities.ParamsHash.Value)
+	assert.NotEqual(t, baseResp.ID, v2Resp.ID, "数据版本变化必须得到新坐标")
+}
+
+// TE-J2-01 回归 3：带策略资产引用时 version_hash 绑定资产服务签发的版本；
+// 消费规则快照时 risk_rules_hash 记录绑定值。
+func TestEventKernelIdentityBindsVersionAndRiskRulesWhenPresent(t *testing.T) {
+	req := identityTestRequest()
+	versionHash := strings.Repeat("c", 64)
+	ctx := backtest.WithStrategyAssetIdentity(context.Background(),
+		backtest.StrategyAssetIdentity{StrategyID: "asset", VersionHash: versionHash})
+	ctx = backtest.WithLockedParams(ctx, identityTestLockedParams())
+	resolver := &stubDatasetResolver{identity: backtest.DatasetIdentity{
+		DataVersion: "1d:2026-12-17+n=2#c=abc", AdjustmentBasis: "qfq",
+	}}
+	riskHash := strings.Repeat("d", 64)
+
+	_, rec := runIdentityTest(t, ctx, req, resolver, riskHash)
+	doc := assertStrictReferenceIdentity(t, rec.IdentityJSON)
+	assert.Equal(t, identityStatusBound, doc.Identities.VersionHash.Status)
+	assert.Equal(t, versionHash, doc.Identities.VersionHash.Value)
+	assert.Equal(t, identityStatusBound, doc.Identities.RiskRulesHash.Status)
+	assert.Equal(t, riskHash, doc.Identities.RiskRulesHash.Value)
+}
+
+// 未带策略资产引用时 version_hash 必须是 unbound + reason（不得留空或省略）。
+func TestEventKernelIdentityUnboundVersionCarriesReason(t *testing.T) {
+	ctx := backtest.WithLockedParams(context.Background(), identityTestLockedParams())
+	resolver := &stubDatasetResolver{identity: backtest.DatasetIdentity{
+		DataVersion: "1d:2026-12-17+n=2#c=abc", AdjustmentBasis: "qfq",
+	}}
+	_, rec := runIdentityTest(t, ctx, identityTestRequest(), resolver, "")
+	doc := assertStrictReferenceIdentity(t, rec.IdentityJSON)
+	assert.Equal(t, identityStatusUnbound, doc.Identities.VersionHash.Status)
+	assert.Equal(t, identityReasonStrategyRefNotProvided, doc.Identities.VersionHash.Reason)
 }

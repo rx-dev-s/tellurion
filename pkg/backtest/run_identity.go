@@ -13,6 +13,7 @@ package backtest
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	apperrors "github.com/ruoxizhnya/tellurion-kit/errors"
@@ -96,3 +97,27 @@ type RunIdentityAware interface {
 // 编译期断言：core 引擎必须实现带身份执行；否则 HTTP 层对带 definition_hash
 // 的请求会一律 400，等于把 V3A-03 的修复停在门外。
 var _ RunIdentityAware = (*Engine)(nil)
+
+// lockedParamsKey 是入口锁定参数块（`locked_params`）在 ctx 里的键。
+//
+// 为什么走 ctx 而不是 BacktestRequest 字段：`contracts.BacktestRequest` 是冻结
+// 四契约（ADR-D31），锁定块是入口层 DTO 的前置声明，不进冻结面。事件内核的
+// `params_hash` 必须覆盖生效参数**与**锁定块（TE-J2-01 身份视图），而
+// RunBacktest 与 RunBacktestWithIdentity 两条调用路径都要拿得到它 —— 走 ctx
+// 时两条路径天然同源，不必把「无 V3 身份」的请求改道去调带身份入口。
+type lockedParamsKey struct{}
+
+// WithLockedParams 把入口已校验过的锁定参数块（原始 JSON 对象）放进 ctx。
+func WithLockedParams(ctx context.Context, raw json.RawMessage) context.Context {
+	if len(raw) == 0 {
+		return ctx
+	}
+	cp := append(json.RawMessage(nil), raw...)
+	return context.WithValue(ctx, lockedParamsKey{}, cp)
+}
+
+// LockedParamsFrom 取出入口放进 ctx 的锁定参数块；未提供返回 (nil, false)。
+func LockedParamsFrom(ctx context.Context) (json.RawMessage, bool) {
+	raw, ok := ctx.Value(lockedParamsKey{}).(json.RawMessage)
+	return raw, ok
+}

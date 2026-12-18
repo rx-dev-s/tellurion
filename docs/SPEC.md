@@ -4096,11 +4096,19 @@ When an execution port is attached, the engine can run in "paper trading" mode w
   `run_provenance` 恒 0 行，`/provenance` 404 `job_not_found` 是「无留痕行」而非「回测不存在」）。
   事件内核实现 `RunIdentityAware`：
   带 `definition_hash` / `protocol_hash` 的 V3 run 身份写入 `reference_runs.identity_json`
-  （Migration 087）并参与派生坐标，不会被入口拒绝或静默丢弃。账本口径（E-V31-3 P0，
-  2026-12-18）：同一 `run_id` 只能对应同一输入身份**与同一组 metrics**；派生坐标不含
-  名单公告时间 / 规则 hash / 数据版本 / 引擎版本，这些环境身份回灌后重发同一请求会得到
-  同一坐标但不同 metrics，写入即 `ErrReferenceRunConflict`（HTTP 409/CONFLICT），不保留
-  旧 metrics 冒充新结论；③ `nautilus`——NT 侧车，受 `$NT_SIDECAR_ENABLED` 控制，
+  （Migration 087）并参与派生坐标，不会被入口拒绝或静默丢弃。`identity_json` 是显式身份
+  视图（TE-J2-01，撤回「合法 JSON / 允许 `{}`」的放宽）：`identities` 含五身份
+  `dataset_snapshot_hash`（复用 data_version 派生口径）/ `params_hash`（生效参数含
+  `locked_params`）/ `version_hash`（请求带策略资产引用时绑定，否则 `unbound` +
+  `reason=strategy_ref_not_provided`）/ `risk_rules_hash`（事件内核不消费规则快照时
+  `unbound` + `reason=not_consumed_by_engine`，消费时记绑定值）/ `fill_timing`
+  （事件内核 `same_close`，同时见响应顶层与 `metrics_json->>'fill_timing'`），每项统一
+  `{key,status:bound|unbound,value?,reason?}`；`binding` 显式 `bound|unbound`，未声明时
+  `unbound` + `reason=not_provided`；`{}` 不得通过。账本口径（E-V31-3 P0，
+  2026-12-18）：同一 `run_id` 只能对应同一输入身份**与同一组 metrics**；派生坐标含身份
+  视图（五身份 + binding），但不含名单公告时间 / 引擎二进制版本等环境因素，这些环境身份
+  回灌后重发同一请求会得到同一坐标但不同 metrics，写入即 `ErrReferenceRunConflict`
+  （HTTP 409/CONFLICT），不保留旧 metrics 冒充新结论；③ `nautilus`——NT 侧车，受 `$NT_SIDECAR_ENABLED` 控制，
   默认不注册。
 - **fail-closed（零静默回退）**：未注册/空名内核 → `Resolve` 返回
   `ErrKernelNotRegistered`，message 点名被拒内核与已注册集合。同步路径映射 400；异步 job

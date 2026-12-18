@@ -86,6 +86,15 @@ func run() error {
 	if err := wiring.AttachRiskRulesFromConfig(engine, v, logger); err != nil {
 		return fmt.Errorf("attach risk rules resolve: %w", err)
 	}
+	// CORE-V2-P1A / TE-J2-01：数据版本取数口与 analysis 同址同配置；事件内核
+	// 的 dataset_snapshot_hash 复用同一个 data_version 派生口径（不能只在
+	// analysis 接线，否则 worker 领到的异步 run 身份缺 dataset 维度）。
+	dataServiceURL, err := bootstrap.DataServiceURL(v)
+	if err != nil {
+		return fmt.Errorf("resolve data service url: %w", err)
+	}
+	engine.SetDatasetVersionResolver(wiring.NewDatasetVersionResolver(
+		dataServiceURL, v.GetString("data_service.token"), logger))
 	// SVC-CORE-RISK-RETIRE（2026-11-09）：限额真相源在 risk 服务快照。
 	// worker 与 analysis 必须用同一份限额（否则同一条 run 在两个进程里算出
 	// 不同的数），所以走**同一个** LoadRiskPolicy；取不到即拒绝启动 ——
@@ -132,7 +141,7 @@ func run() error {
 	// E-V31-3：名单 PIT 传日频引擎上已接线的**同一个视图** —— k3_after 下 worker
 	// 领到的 run 走事件内核，名单门只挂日频引擎等于异步车道没有这道门。
 	if _, err := wiring.RegisterEventKernel(registry, marketdata.NewRouter(store.DB()), store, authorityPhase,
-		engine.BlacklistPIT(), logger); err != nil {
+		engine.BlacklistPIT(), engine.DatasetVersionResolver(), logger); err != nil {
 		return fmt.Errorf("register event_kernel: %w", err)
 	}
 
