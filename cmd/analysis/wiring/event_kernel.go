@@ -168,6 +168,12 @@ type eventMetricsRunner struct {
 	kernel   *event.Kernel
 	recorder ReferenceRunRecorder
 	phase    backtest.AuthorityPhase
+	// datasetResolver 与日频引擎共用同一个数据版本取数口（装配层注入）：
+	// `dataset_snapshot_hash` 复用 data_version 派生口径，不另算一份版本号。
+	datasetResolver backtest.DatasetVersionResolver
+	// riskRulesHash 是事件内核实际消费的规则快照 hash；当前事件内核不消费
+	// 规则快照，生产装配留空 ⇒ 身份视图写 unbound + reason=not_consumed_by_engine。
+	riskRulesHash string
 }
 
 var _ cengine.EngineRunner = (*eventMetricsRunner)(nil)
@@ -252,7 +258,11 @@ func (r *eventMetricsRunner) run(ctx context.Context, req cengine.BacktestReques
 // blacklist 是治理黑名单的 PIT 视图（I-V31.P5 / E-V31-3）：生产装配传入与
 // 日频引擎**同一个**视图（`(*backtest.Engine).BlacklistPIT()`），两条内核因此
 // 共用同一份名单与同一个判定谓词。nil = 未接线（该门 not_evaluated）。
-func NewEventKernelRunner(router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, blacklist *risk.BlacklistPIT, logger zerolog.Logger) (cengine.EngineRunner, error) {
+//
+// datasetResolver 同样应传日频引擎当前注入的**同一个**取数口
+// （`(*backtest.Engine).DatasetVersionResolver()`）：事件内核的
+// `dataset_snapshot_hash` 复用 data_version 派生口径（TE-J2-01），不另造版本号。
+func NewEventKernelRunner(router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, blacklist *risk.BlacklistPIT, datasetResolver backtest.DatasetVersionResolver, logger zerolog.Logger) (cengine.EngineRunner, error) {
 	if router == nil {
 		return nil, fmt.Errorf("event_kernel: marketdata.Router 未装配 —— 事件内核没有取数通道")
 	}
@@ -277,7 +287,12 @@ func NewEventKernelRunner(router *marketdata.Router, recorder ReferenceRunRecord
 		Logger:    &logger,
 	}).
 		WithStrategySource(newStrategySourceFactory(barSource, router, hostStore, logger))
-	return &eventMetricsRunner{kernel: kernel, recorder: recorder, phase: phase}, nil
+	return &eventMetricsRunner{
+		kernel:          kernel,
+		recorder:        recorder,
+		phase:           phase,
+		datasetResolver: datasetResolver,
+	}, nil
 }
 
 // newEventBarAssembler 声明事件内核的行情源口径（日线前复权，CNY/share + share）。
@@ -303,8 +318,8 @@ func newEventBarAssembler() (*marketdata.BarAssembler, error) {
 // blacklist 必须是**日频引擎当前已接线的同一个 PIT 视图**（生产装配传
 // `engine.BlacklistPIT()`）：k3_after 下事件内核是唯一权威执行内核，名单门
 // 只挂日频引擎等于生产路径上没有这道门（QA 2026-12-17 真栈实测）。
-func RegisterEventKernel(reg *cengine.EngineRegistry, router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, blacklist *risk.BlacklistPIT, logger zerolog.Logger) (cengine.EngineRunner, error) {
-	runner, err := NewEventKernelRunner(router, recorder, phase, blacklist, logger)
+func RegisterEventKernel(reg *cengine.EngineRegistry, router *marketdata.Router, recorder ReferenceRunRecorder, phase backtest.AuthorityPhase, blacklist *risk.BlacklistPIT, datasetResolver backtest.DatasetVersionResolver, logger zerolog.Logger) (cengine.EngineRunner, error) {
+	runner, err := NewEventKernelRunner(router, recorder, phase, blacklist, datasetResolver, logger)
 	if err != nil {
 		return nil, err
 	}

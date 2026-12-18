@@ -144,7 +144,7 @@ meta:
   - 历史既有红（2026-12-15 已修）不再列为既有红
   - J13 旅程里程碑统一为 V3 M4
   - market.index_daily 例外已于 2026-12-13 撤销：core 不新增任何 market.* 建表
-  - risk_rules_hash 可空；仅非空时必须是 64 位小写 hex
+  - J2 身份视图为显式结构（撤回上一轮「identity_json 合法 JSON 即可/允许 {}」的放宽）：五身份 dataset_snapshot_hash / params_hash / version_hash / risk_rules_hash / fill_timing 各为 {key,status:bound|unbound,value?,reason?}；bound 必须有值（hash 项为 64 位小写 hex），unbound 必须有 reason；binding 必须显式 bound|unbound；{} 不得通过
   - core JWT 角色只有 viewer/trader/admin/service；human_reviewer/approver 由 tellurion-orchestration 晋级域签发，reviewer≠approver，agent 永不授予审批角色
   - mounted_repos 补 tellurion-devkit
   - forbidden_changes 已按实际文件路径订正（pkg/analysis→cmd/analysis 等）
@@ -509,7 +509,7 @@ cases:
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J1-03/
   slot: A1
 - id: TE-J2-01
-  goal: 手工回测主链：completed、invalid_reasons 为空、event_kernel 身份（reference_runs）非空且 /provenance 404 语义明确
+  goal: 手工回测主链：completed、invalid_reasons 为空、event_kernel 身份视图（reference_runs）五身份严格齐备且 /provenance 404 语义明确
   layer: gray
   phase: round-a
   journey: J2
@@ -521,12 +521,12 @@ cases:
   steps:
   - POST /api/backtest 内联 JSON（显式 stock_pool + locked_params）
   - 断言 HTTP 200/status=completed/invalid_reasons 为空
-  - psql 断言 quant.reference_runs 有且仅 1 行：engine=event_kernel、authority_phase=k3_after、definition_hash 64hex 非空、signals_hash 为空或 64hex、identity_json 为合法 JSON、metrics_json.status=completed
-  - psql 断言 quant.run_provenance 0 行（按设计，日频 go 引擎在 k3_after 被拒）；GET /provenance 返回 404 job_not_found（驱动表无行，不是回测不存在）
+  - psql 断言 quant.reference_runs 有且仅 1 行：engine=event_kernel、authority_phase=k3_after、definition_hash 64hex 非空、signals_hash 为空或 64hex、identity_json 为严格身份视图（identities 五键各为 {key,status:bound|unbound,value?,reason?}；binding 显式 bound/unbound；禁止 {}）、metrics_json.status=completed
+  - psql 断言 quant.run_provenance 0 行（按设计，日频 go 引擎在 k3_after 被拒）；GET /provenance 返回 404 job_not_found（仅表示驱动表无留痕行，不表示回测不存在，也不表示身份齐备）
   - GET /report 与 POST 响应五键比对
-  oracle: HTTP 200；status=completed；invalid_reasons 为空（缺省或 []）；quant.reference_runs 恰 1 行且 engine=event_kernel、authority_phase=k3_after、definition_hash 为 64 位小写 hex 非空、signals_hash 为空串或 64 位小写 hex、identity_json 为合法 JSON（仅允许 definition_hash/protocol_hash/universe_ref/label_ref 键，{} = 显式未绑定）、metrics_json.status=completed；quant.run_provenance 0 行且 GET /provenance 返回 404 code=job_not_found；GET /report 与 POST 响应 metrics 五键逐值相等
+  oracle: HTTP 200；status=completed；invalid_reasons 为空（缺省或 []）；quant.reference_runs 恰 1 行且 engine=event_kernel、authority_phase=k3_after、definition_hash 为 64 位小写 hex 非空、signals_hash 为空串或 64 位小写 hex、metrics_json.status=completed；identity_json 必须是对象且非 {}，含 identities 与 binding：identities 必须同时含 dataset_snapshot_hash / params_hash / version_hash / risk_rules_hash / fill_timing 五项，每项形状为 {key,status,value?,reason?} 且 key 与键名一致、status ∈ {bound,unbound}；status=bound 时 value 非空（hash 项必须是 64 位小写 hex），status=unbound 时 value 为空且 reason 非空；binding.status 必须显式 bound|unbound（unbound 时 reason 非空；bound 时 definition_hash/protocol_hash/universe_ref/label_ref 至少一项 bound），四个 binding 字段同样逐项显式 bound/unbound；本路径期望 risk_rules_hash=unbound + reason=not_consumed_by_engine（若消费规则快照则 bound 且为 64hex）；未带策略资产引用时 version_hash=unbound + reason=strategy_ref_not_provided；fill_timing=bound + value=same_close；quant.run_provenance 0 行且 GET /provenance 返回 404 code=job_not_found（404 只说明驱动表无留痕，不能替代身份齐备断言）；GET /report 与 POST 响应 metrics 五键逐值相等
   negative_control:
-    summary: 把 reference_runs.definition_hash 写空、改坏 metrics_json、或让 /provenance 在无留痕行时返回 200 假身份，或让 invalid run 仍返回 completed → 本条红；响应有数但 reference_runs 无行同样判失败
+    summary: 把 reference_runs.definition_hash 写空、把 identity_json 写成 {} 或删掉任一身份 / 让 bound 无 value / 让 unbound 无 reason、改坏 metrics_json、或让 /provenance 在无留痕行时返回 200 假身份，或让 invalid run 仍返回 completed → 本条红；响应有数但 reference_runs 无行同样判失败
     file: ''
     apply: ''
     runner: ''
@@ -573,8 +573,33 @@ cases:
     assert p[1]=='k3_after', p[1]
     assert len(p[2])==64 and all(c in '0123456789abcdef' for c in p[2]), 'definition_hash must be 64hex'
     assert p[3]=='' or (len(p[3])==64 and all(c in '0123456789abcdef' for c in p[3])), 'signals_hash empty or 64hex'
-    ident=json.loads(p[4]); assert isinstance(ident,dict), ident
-    assert set(ident).issubset({'definition_hash','protocol_hash','universe_ref','label_ref'}), ident
+    ident=json.loads(p[4]); assert isinstance(ident,dict) and ident != {}, 'identity_json must not be {}'
+    ids=ident.get('identities'); assert isinstance(ids,dict), ident
+    keys=['dataset_snapshot_hash','params_hash','version_hash','risk_rules_hash','fill_timing']
+    assert set(keys).issubset(ids), ids
+    hexkeys={'dataset_snapshot_hash','params_hash','version_hash','risk_rules_hash'}
+    for k in keys:
+        e=ids[k]; assert isinstance(e,dict), (k,e)
+        assert e.get('key')==k, (k,e)
+        assert e.get('status') in ('bound','unbound'), (k,e)
+        if e['status']=='bound':
+            assert isinstance(e.get('value'),str) and e['value']!='', (k,e)
+            if k in hexkeys:
+                v=e['value']; assert len(v)==64 and all(c in '0123456789abcdef' for c in v), (k,v)
+        else:
+            assert not e.get('value'), (k,e)
+            assert isinstance(e.get('reason'),str) and e['reason']!='', (k,e)
+    assert ids['risk_rules_hash']['status']=='unbound' and ids['risk_rules_hash'].get('reason')=='not_consumed_by_engine', ids['risk_rules_hash']
+    assert ids['version_hash']['status']=='unbound' and ids['version_hash'].get('reason')=='strategy_ref_not_provided', ids['version_hash']
+    assert ids['fill_timing']['status']=='bound' and ids['fill_timing'].get('value')=='same_close', ids['fill_timing']
+    b=ident.get('binding'); assert isinstance(b,dict), ident
+    assert b.get('status') in ('bound','unbound'), b
+    if b['status']=='unbound': assert b.get('reason'), b
+    for k in ['definition_hash','protocol_hash','universe_ref','label_ref']:
+        e=b.get(k); assert isinstance(e,dict) and e.get('key')==k, (k,e)
+        assert e.get('status') in ('bound','unbound'), (k,e)
+        if e['status']=='bound': assert isinstance(e.get('value'),str) and e['value']!='', (k,e)
+        else: assert isinstance(e.get('reason'),str) and e['reason']!='', (k,e)
     metrics=json.loads(p[5]); assert metrics.get('status')=='completed', metrics
     PY
     prov_cnt=$(docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc "select count(*) from quant.run_provenance where run_id='$RID'")

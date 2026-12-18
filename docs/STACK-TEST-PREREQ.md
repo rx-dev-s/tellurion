@@ -380,8 +380,15 @@ docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
 判据：`result_status='completed'`；两次 `diff` 均无输出（五键 / 14 指标逐值相等）；
 `reference_runs` 恰 1 行且 `engine='event_kernel'`、`authority_phase='k3_after'`、
 `definition_hash` 为 64 位小写 hex 非空、`signals_hash` 为空串（策略路径）或 64 位 hex、
-`identity_json` 是合法 JSON（`{}` = 未声明 V3 身份绑定，含 `definition_hash` /
-`protocol_hash` / `universe_ref` / `label_ref` 时为显式绑定；身份可追溯，不是悬空）；
+`identity_json` 为**显式身份视图**（非 `{}`）：`identities` 必须同时含五身份
+`dataset_snapshot_hash` / `params_hash` / `version_hash` / `risk_rules_hash` / `fill_timing`，
+每项为 `{key,status:bound|unbound,value?,reason?}`，`key` 与键名一致、`status` 只能
+`bound|unbound`；`bound` 时 `value` 非空（hash 项为 64 位小写 hex），`unbound` 时
+`value` 为空且 `reason` 非空；`binding.status` 必须显式 `bound|unbound`（`unbound` 时带
+`reason`，`bound` 时四个 binding 字段至少一项 `bound`），四字段同样逐项显式；
+本路径 `risk_rules_hash` 必须 `unbound` + `reason=not_consumed_by_engine`，
+未带策略资产引用时 `version_hash` 必须 `unbound` + `reason=strategy_ref_not_provided`，
+`fill_timing` 为 `bound` + `value=same_close`；
 `/provenance` 为 404 `job_not_found` 且 `run_provenance` 计数为 0、结果面为 `completed`。
 任一不成立即算冒烟失败——**不许**把「响应有数、库里空」记成通过。
 
@@ -389,7 +396,8 @@ docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc \
 > `quant.run_provenance` 为驱动表（`FROM quant.run_provenance r LEFT JOIN run.backtest_results`），
 > 无留痕行时查询直接 `ErrNoRows` → handler 的 `job_not_found`；只有「留痕有行、结果缺失/失败」
 > 才进入 `provenance_not_ready` / `provenance_missing` 分支。事件内核 run 的身份在
-> `quant.reference_runs`，不要误读成「身份不可追溯」。
+> `quant.reference_runs`；**404 是驱动表无留痕，不等于身份缺失，也不等于身份齐备**——
+> 两者要分别断言（404 一条、`identity_json` 五身份一条），不能混为一谈。
 
 ### 5.4 冒烟 B：一笔手工单走完整风控链（流动性裁剪 + 整手）
 

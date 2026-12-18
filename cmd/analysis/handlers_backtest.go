@@ -536,6 +536,9 @@ func registerBacktestRoutes(router *gin.Engine, engine *backtest.Engine, engineR
 					httpserver.FailCode(c, lockErr.Status, lockErr.Code, lockErr.Message)
 					return
 				}
+				// TE-J2-01：锁定块进入事件内核的 `params_hash` 身份视图（覆盖
+				// 生效策略参数 + locked_params）。放在闸门之后、执行之前。
+				baseCtx = backtest.WithLockedParams(baseCtx, env.LockedParams)
 				logger.Info().
 					Str("fill_timing", lockCaliber.FillTiming).
 					Float64("slippage_rate", lockCaliber.SlippageRate).

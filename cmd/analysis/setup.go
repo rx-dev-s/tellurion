@@ -303,7 +303,7 @@ func buildDataServices(
 	// 这道门（QA 2026-12-17 真栈实测：公告后仍买入、`Open skipped` 日志为 0）。
 	// 传同一个指针而不是再解析一次：两条内核共用一份名单、一个判定谓词。
 	eventRunner, err := wiring.RegisterEventKernel(engineRegistry, eventRouter, store, authorityPhase,
-		engine.BlacklistPIT(), logger)
+		engine.BlacklistPIT(), engine.DatasetVersionResolver(), logger)
 	if err != nil {
 		logger.Fatal().Err(err).Msg("event_kernel registration failed")
 	}

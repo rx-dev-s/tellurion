@@ -768,8 +768,9 @@ func allMigrationStatements() []string {
 	migrations = append(migrations, OrderLedgerSchemaDDL...)
 	// Migration 087（K3 收尾 / V3 身份绑定）：quant.reference_runs 的 V3 身份列。
 	// 事件内核是 k3_after 的权威引擎，带 definition_hash 的 run 必须能落账；
-	// identity_json 记调用方声明的策略版本身份（空对象 = 未绑定），与
-	// definition_hash 列（内容寻址的输入坐标）分开。只追加，不改 085 建表文本。
+	// identity_json 记显式身份视图（TE-J2-01：五身份 + binding，每项 bound/unbound），
+	// 与 definition_hash 列（内容寻址的输入坐标）分开；列默认 `{}` 只覆盖历史行 /
+	// 未接线路径，新写入必须带完整身份视图。只追加，不改 085 建表文本。
 	migrations = append(migrations, ReferenceRunIdentityDDL...)
 	// Migration 088（CORE-ANALYSISARTIFACT-RETENTION）：quant.run_analysis_artifacts
 	// 的 created_at 索引 —— 365 天保留期按 created_at 定位到期产物，并在同一事务里

@@ -97,6 +97,17 @@ func (e *Engine) HasDatasetVersionResolver() bool {
 	return e.datasetVersionResolver != nil
 }
 
+// DatasetVersionResolver 返回当前注入的数据版本取数口。
+//
+// 供装配层把同一个取数口同时交给事件内核（`wiring.RegisterEventKernel`），
+// 避免两条内核各构造一份 HTTP 客户端 / 各用一套配置（同一份数据版本必须
+// 只有一个取数来源）。
+func (e *Engine) DatasetVersionResolver() DatasetVersionResolver {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.datasetVersionResolver
+}
+
 // data_version 的三种合法状态。
 const (
 	datasetVersionStatusResolved      = "resolved"

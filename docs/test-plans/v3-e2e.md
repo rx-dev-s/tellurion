@@ -35,12 +35,12 @@
 6. `TP-G0-03` 只在 devkit 侧标 `not_planned`，core 计划文件没有这条。
 7. 已知不可用：TinyGo Nightly（需 GitHub workflow scope）、S1 100 轮待无代理复跑、`LIVE-FILL-FEED`。
 8. 黑名单门在 core 出厂规则下启动日志报 `not_enabled`（risk 快照未下发 `governance_blacklist` 族）属预期，不算失败；另有 `tradability_check: not_configured`，两者按实际记录。
-   - 默认 `k3_after` 下 `event_kernel` 身份记 `quant.reference_runs`（不写 `quant.run_provenance`）；`/provenance` 404 `job_not_found` 表示驱动表无留痕行，不是回测不存在——J2 身份判据以 `reference_runs` 为证据来源。
+   - 默认 `k3_after` 下 `event_kernel` 身份记 `quant.reference_runs`（不写 `quant.run_provenance`）；`/provenance` 404 `job_not_found` **只表示驱动表无留痕行**，不是回测不存在，也不能替代「身份是否齐备」的断言——J2 身份判据以 `reference_runs.identity_json` 的五身份 + binding 为证据来源。
 9. **v1.1 事实订正**：
    - 历史既有红（ORCH promotion、UI 3 条 vitest）已于 **2026-12-15 修复**，不再列为既有红。
    - J13 里程碑统一为 **V3 M4**（原 V4 M4 是笔误）。
    - `market.index_daily` 例外已于 **2026-12-13 撤销**：core 不新增任何 `market.*` 建表（含 index_daily）。
-   - `risk_rules_hash` **可空**；仅非空时必须是 64 位小写 hex。
+   - **J2 身份判据（撤回上一轮放宽）**：`identity_json` 必须是显式身份视图（非 `{}`）——`identities` 含五身份 `dataset_snapshot_hash` / `params_hash` / `version_hash` / `risk_rules_hash` / `fill_timing`，每项 `{key,status:bound|unbound,value?,reason?}`（`bound` 必须有值、hash 项 64 位小写 hex；`unbound` 必须有 `reason`）；`binding` 必须显式 `bound|unbound`；本路径 `risk_rules_hash=unbound + reason=not_consumed_by_engine`（事件内核不消费规则快照），未带策略资产引用时 `version_hash=unbound + reason=strategy_ref_not_provided`，`fill_timing=bound + value=same_close`。
    - core JWT 角色只有 **viewer / trader / admin / service**；`human_reviewer` / `approver` 由 **tellurion-orchestration 晋级/审批域签发**，reviewer ≠ approver，agent 永不授予 admin/reviewer/approver。
    - `mounted_repos` 补 `tellurion-devkit`；但仍声明 **v3-e2e 不归 devkit manifest 调度**（见 §11）。
    - `forbidden_changes` 已按实际文件路径订正（`pkg/analysis/→cmd/analysis/`、`walkforward_leakage.go`、`handlers_paper.go`、`revalidation.go`、`engine_f1_exit_tradability_test.go`、`model.go` 等）。

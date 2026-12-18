@@ -13,20 +13,21 @@ package storage
 //   - engine / authority_phase：产物是谁、在哪个阶段算的（不可由读方猜）；
 //   - definition_hash / signals_hash：输入身份（定义 = 策略+窗口+本金+票池；
 //     信号流按排序后的内容寻址，与调用顺序无关）；
-//   - identity_json：调用方声明的 V3 身份（definition_hash / protocol_hash /
-//     universe_ref / label_ref，见 pkg/backtest.RunIdentity）。空对象 = 未绑定。
-//     它和 definition_hash 列不是一回事：后者是内容寻址的**输入坐标**，前者是
-//     「这次 run 属于哪个策略版本 / 研究协议」的**声明身份**；V3 的带身份 run
-//     落到本列，绑了还是没绑在读侧可分辨（不允许静默吞掉）；
+//   - identity_json：显式身份视图（TE-J2-01）：identities 五身份（dataset_snapshot_hash /
+//     params_hash / version_hash / risk_rules_hash / fill_timing）+ binding（V3 声明
+//     definition_hash / protocol_hash / universe_ref / label_ref，见 pkg/backtest.RunIdentity）。
+//     每项统一 {key,status:bound|unbound,value?,reason?}；未绑定写 unbound + reason，
+//     新写入不再产生 `{}`（`{}` 只是列默认值 / 历史行）。它和 definition_hash 列不是
+//     一回事：后者是内容寻址的**输入坐标**，前者是「这次 run 的身份 / 声明」；
 //   - metrics_json：指标摘要（同一输入重复跑必须得到同一组数，供对拍读）。
 //
 // 幂等边界与 run_provenance 同口径：同 run_id 且输入身份全同的重复写入允许，
 // 任何一项不同即 ErrReferenceRunConflict —— 静默覆盖会让一个坐标指向两份输入。
 //
-// E-V31-3 真栈复验（2026-12-18）：派生 run_id 只含 definition / signals（不含
-// 名单公告时间、规则 hash、数据版本、引擎版本），所以环境身份回灌后重发同一
-// 请求会派生同一个 run_id，却算出一组不同的 metrics。冲突条件必须把
-// `metrics_json` 也算进去：同 run_id ⇒ 同一份输入**且**同一组 metrics，
+// E-V31-3 真栈复验（2026-12-18）：派生 run_id 含 definition / signals 与身份视图
+// （五身份 + binding），但不含名单公告时间、引擎二进制版本等环境因素，所以环境
+// 身份回灌后重发同一请求会派生同一个 run_id，却算出一组不同的 metrics。冲突条件
+// 必须把 `metrics_json` 也算进去：同 run_id ⇒ 同一份输入**且**同一组 metrics，
 // 否则 fail-loud（ErrReferenceRunConflict）—— 不允许「冲突条件命中但旧
 // metrics 静默保留」，那正是「响应显示 0 成交、库里仍是 total_trades=1」的成因。
 
