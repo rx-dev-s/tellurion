@@ -1,7 +1,7 @@
-# V3.0 全面测试计划 v1.1（产品旅程 + 治理门）
+# V3.0 全面测试计划 v1.2（产品旅程 + 治理门）
 
 - **文件**：[v3-e2e.md](v3-e2e.md)（本文件，叙述版）/ [v3-e2e.yaml](v3-e2e.yaml)（机器可读用例表，86 条，ID 一一对应）
-- **日期**：2026-12-18；**版本**：v1.1（并入产品与开发评审 52 条意见、15 条阻断）
+- **日期**：2026-12-19；**版本**：v1.2（并入 devkit 一期测试接口与实现订正）
 - **最高产品基准**：`tellurion-docs:docs/design/v3-0-target-design-whitepaper.md`；黑盒判定以白皮书为准
 - **硬约束**：**不得修改 `docs/test-plans/v3.yaml`** —— 被 `tellurion-devkit/plans/v3/manifest.yaml` 以 sha256 `6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471` 钉住。新用例只写本文件与 `v3-e2e.yaml`；复用旧用例按 ID 引用（§12）。
 
@@ -30,7 +30,7 @@
 2. reference metrics 已修（PR #65，`25207e1`）：同 `run_id` 换 metrics 返回 409；真库用例在 CI 跑过（TE-J2-05）。
 3. 起栈材料已刷新（PR #66，`435422e`）：override 开 risk resolve + `k3_after` + service token、`BUILD_COMMIT` 注入、`isolated-smoke.sql`；**真栈 smoke 未实跑**。
    - **2026-12-18 QA 隔离栈 smoke 实测（tellurion `435422e`，compose 项目 `tellurion-qa-435422e`，独立卷）**：① 原生 Linux 宿主按 §2 原样起栈时 `STRATEGY_ASSET_RESOLVE_URL` 默认 `host.docker.internal:8090` 不可解析，显式 `http://strategy:8090` 后 10 容器全 healthy；② `quant.run_provenance` 在默认 `k3_after` 的 `event_kernel` 路径下 0 行，`GET /api/backtest/{id}/provenance` 404 `job_not_found`，但 `quant.reference_runs` 有行且 `metrics_json` 与响应 14 指标逐值一致；③ `/readyz` checks 为四项（database/schema/sandbox_pit_audit/universe_listing），`universe_listing=unavailable` 不判失败但须写明；④ 黑名单门日志是 `not_enabled`（快照未下发 `governance_blacklist` 族），另有 `tradability_check: not_configured`；⑤ §5.4 旧示例缺必填 `decision_id`（400 `decision_id_required`），补上后 2,000,000 股被 `position_weight`（18.45% > 12%）前置 422 拒；夹具 `volume=1,000,000` 使裁剪量 5,000 已是整百，触发不了 `328,718→328,700`。收口改动见本仓 PR（覆盖层钉 `STRATEGY_ASSET_RESOLVE_URL`、夹具 `volume=65,743,697`、§5.3/§5.4 与 TE-J2-01/TE-J6-03 口径修正；沙箱无 Docker，真栈复验未执行）。
-4. devkit 已有 `cmd/e2e-runner`：退出码 0/1/2；**未接真实活栈**，且尚未提供 `--expect-commit/--case` 入口（TE-X3-04 标 blocked devkit-not-wired）。
+4. devkit 一期已交付 `cmd/fixture-loader` / `cmd/persona-token` / `cmd/db-observer`（main `d573003`，文档 `docs/v3-e2e-test-interfaces.md`）；`cmd/e2e-runner` 仍只有 0/1/2 退出码语义、**未接真实活栈**、尚无 `--expect-commit/--case` 入口（TE-X3-04 仍 blocked，重开条件归 devkit 二期）。
 5. 迁移账本按语句计 **159 条**；`Migration 091` 只是编号上限，不是 91 条。
 6. `TP-G0-03` 只在 devkit 侧标 `not_planned`，core 计划文件没有这条。
 7. 已知不可用：TinyGo Nightly（需 GitHub workflow scope）、S1 100 轮待无代理复跑、`LIVE-FILL-FEED`。
@@ -45,6 +45,10 @@
    - `mounted_repos` 补 `tellurion-devkit`；但仍声明 **v3-e2e 不归 devkit manifest 调度**（见 §11）。
    - `forbidden_changes` 已按实际文件路径订正（`pkg/analysis/→cmd/analysis/`、`walkforward_leakage.go`、`handlers_paper.go`、`revalidation.go`、`engine_f1_exit_tradability_test.go`、`model.go` 等）。
    - core `/healthz` **没有** `image_digest`/`image_revision`，不得声称已对拍；镜像身份用 `docker inspect` 留档或标未接线。
+12. **v1.2 事实订正**：
+   - devkit 一期交付 3 项测试接口（`fixture-loader` / `persona-token` / `db-observer`）；`test_interfaces` 为 3 delivered / 3 not-delivered，余 3 项（route inventory / 故障注入 / 重试可观测）与 `e2e-runner --case/--expect-commit` 接线归 devkit 二期。
+   - TE-J2-01 改回 `availability: ready`（fixture-loader apply → 请求 → db-observer 断言 `reference_runs` 五身份与 metrics → cleanup）；TE-J2-04 用 `persona-token` 提供 user token，保留 known-defect diagnostic 且期望仍为 400；TE-J6-03/TE-J7-05 放行；TE-X1-02 改回 `ready` 指向 `deploy/scripts/second-state-smoke.sh`（需 WSL/Git Bash 或按 §4.8 手工执行）。
+   - TE-J7-01/TE-J9-02 如实订正：选中测试用 `NewMemoryStore`，隔离库 DSN 未被消费；已删去「查 DB attempt/重放明细」类 oracle，不再暗示已核对 DB。
 10. 挂载范围：core/agent/data/risk/orchestration/broker/ui + devkit；strategy/analytics/contracts/kit 未挂载 → 相关用例 `availability: blocked`（repo-not-mounted）并写可复制重开命令。
 11. contracts pin 不一致：core v0.34.0、agent/orchestration v0.33.0、data v0.25.1、risk v0.22.0、broker v0.17.0；靠 conformance 兜底，不假设全对齐。
 
@@ -90,7 +94,7 @@
 3. 首次起栈迁移账本 `count=159`；重启后 `max(applied_at)` 不变；空库重放零新增。
 4. 黑名单未下发时门报 `not_enabled`（另有 `tradability_check: not_configured`）属预期，不伪造黑名单夹具。
 5. 每个真栈用例记录 HEAD、`BUILD_COMMIT`、`/healthz.commit`、`docker inspect` image id；`/healthz` 无 image_digest/revision，不作对拍声明。
-6. **待补夹具清单（当前 seed 仅 3 票，不足）**：停牌、涨跌停、ST 分段、退市、指数、分钟线、账户/持仓/账本、listing、黑名单、WFA 折数窗口、promotion 缺证据/齐备、forward paper active spec、UI 三态（unavailable/not_evaluated/absent）、第二态栈启动脚本。每类须带 `scope` 清理命令（loader 未交付前，相关用例 `blocked (test-interface-missing)`）。
+6. **夹具清单（devkit fixture-loader 已交付，场景文件在 `docs/test-plans/fixtures/`）**：已交付 J2-01 回测（market 表含 PIT 列 `visible_at`/`as_of`）、J6-03 手工单（RebalanceDecision + 账户权益/持仓 + liquidity 输入）、J7-05 promotion（reviewer/approver）、J5-04 WFA/leakage 数据、X4-03 三态数据；均带 `scope` 清理。仍待补：停牌/涨跌停/ST 分段/退市/分钟线/listing/黑名单/forward paper active spec/第二态栈；J5-04 与 X4-03 因缺 UI route inventory 与 e2e-runner 接线仍 blocked（devkit 二期）。
 7. "测试装填"与"数据归属"：夹具 INSERT 不作为 core 数据归属证据。
 
 ---
@@ -121,7 +125,7 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 
 > 评审 A10：2h 不现实。Round A 拆 **A1**（环境/鉴权/订单链）与 **A2**（orchestration/UI/主链），总窗口 4h；以下开销**移出用例窗口单独计时（preroll）**：G0 全量 `make test`（含覆盖率门）、镜像重建、起栈与 159 条迁移、UI 构建、报告汇总。
 
-- phase=round-a 共 25 条（含 blocked 8 条：`TE-J2-01, TE-J2-04, TE-J5-04, TE-J6-03, TE-J7-05, TE-X1-02, TE-X3-04, TE-X4-03` 等按 availability 计 blocked，不计入有效执行时长）；有效可执行 = 17 条。
+- phase=round-a 共 25 条（含 blocked 3 条：`TE-J5-04, TE-X3-04, TE-X4-03` 等按 availability 计 blocked，不计入有效执行时长）；有效可执行 = 22 条。
 - 分层：scheduled 25 = 白 8 / 灰 11 / 黑 6（32% / 44% / 24%）；目标 25/50/25，因必须白盒项（订单链裁剪/auth 三态）整数拆分与 blocked 变动产生偏差，已在 meta `round_a_split` 如实记录。
 - **`not_planned`（Round A 明确不排，留待 Round B / Full）**：`phase: round-b` 的 50 条 + `phase: full` 的 11 条（全部 ID 可直接从 `v3-e2e.yaml` 过滤 `phase != round-a` 得到；例如 `TE-J2-02/03/06, TE-J3-01/02/03, TE-J4-01/02/03/04/05/06/07, TE-J5-02/03/05/06, TE-J6-05/06/07, TE-J7-02/03/04, TE-J8-01/02, TE-J9-01/03/04/05, TE-J10-01/02/04/05/06, TE-J11-02..07, TE-J12-01..04, TE-J13-01..03, TE-X1-02, TE-X2-01..03, TE-X3-01..04, TE-X4-01..03, TE-X5-02/04, TE-X6-01..04`）。
 - 纳入 G0（F 层，不计 25 条）：`TP-G0-01/02/04/05/06` + CI staticcheck/govulncheck + `tools/check_doc_links.py` + 迁移/保留期守卫；`TP-G0-03` 仅 devkit 侧 not_planned。
@@ -161,7 +165,7 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 **入口（任一不满足则 E2E 不启动）**：
 1. G0/F 全绿：CI 基线、build/vet、`gofmt -l .` 空、staticcheck、govulncheck、`tools/check_doc_links.py`、迁移与保留期守卫；`v3.yaml` sha256 仍 `6a20dbd7…5471`。
 2. 隔离栈按当前提交构建，`/healthz.commit == BUILD_COMMIT`（镜像身份用 `docker inspect` 留档）；八服务 healthy（broker `/readyz` 404 属设计）。
-3. 夹具可灌可清（scope）；迁移 `count=159`；risk resolve 可用（`k3_after`）；第二态栈若未提供则 TE-X1-02 记 blocked。
+3. 夹具可灌可清（scope）；迁移 `count=159`；risk resolve 可用（`k3_after`）；TE-X1-02 按 `deploy/scripts/second-state-smoke.sh` 执行（需 WSL/Git Bash，或按 §4.8 手工执行矩阵）。
 4. 证据目录可写；persona/token 工厂与其余 5 个测试接口按 §10 状态标注（未交付即 blocked，不降口径）。
 5. 未提交工作区或陈旧镜像 → 入口不成立，不出结论。
 
@@ -191,16 +195,16 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 
 ---
 
-## 10. 需补的测试接口（均 `not-delivered`，相关用例已 blocked test-interface-missing）
+## 10. 测试接口状态（3 delivered / 3 not-delivered；未交付项归 devkit 二期）
 
 | # | 接口 | 状态 | 边界 |
 |---|---|---|---|
-| 1 | 场景 fixture loader（带 scope 清理） | not-delivered | 覆盖停牌/涨跌停/ST/退市/指数/分钟线/账户/持仓/账本/listing/黑名单/WFA/promotion/FP/UI 三态/第二态栈；`/tmp/*.json` 不算 |
-| 2 | 只读 DB observer | not-delivered | 只读导出；`docker exec psql` 仅临时取证，不算接口交付 |
-| 3 | persona / token 工厂 | not-delivered | 签发 core viewer/trader/admin/service + orchestration reviewer/approver；绝不为 agent 签发审批角色 |
-| 4 | 运行时路由清单与 OpenAPI 对拍 | not-delivered | 只读；差异即红 |
-| 5 | 故障注入边界 | not-delivered | 断 data/risk/broker/ai、杀 worker、坏响应、commit 不匹配；只作用隔离栈可恢复 |
-| 6 | 重试可观测 | not-delivered | 只读 attempt/幂等键/终态原因 |
+| 1 | 场景 fixture loader（带 scope 清理） | delivered | devkit `cmd/fixture-loader`（apply/cleanup/dry-run，单事务、每表行数与 exports、硬拒共享 `tellurion-next` 与非白名单库）；本计划场景文件见 `docs/test-plans/fixtures/` |
+| 2 | 只读 DB observer | delivered | devkit `cmd/db-observer`（白名单只读 SELECT 模板 + `--sql`，JSON 输出行数与结果） |
+| 3 | persona / token 工厂 | delivered | devkit `cmd/persona-token`（core viewer/trader/admin/service + orchestration reviewer/approver/human_reviewer；原始 token 只写 0600 文件；agent 命中审批角色非零退出） |
+| 4 | 运行时路由清单与 OpenAPI 对拍 | not-delivered | 归 devkit 二期；只读，差异即红；UI route inventory 仍缺 |
+| 5 | 故障注入边界 | not-delivered | 归 devkit 二期；断 data/risk/broker/ai、杀 worker、坏响应、commit 不匹配；只作用隔离栈可恢复 |
+| 6 | 重试可观测 | not-delivered | 归 devkit 二期；只读 attempt/幂等键/终态原因 |
 
 **禁止**用「测试专用写端点」代替。
 
@@ -225,39 +229,38 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 | 旅程 | 用例数 | P0/P1 | 用例 ID |
 |---|---|---|---|
 | J1 环境/身份就绪 | 3 | 3/0 | TE-J1-01, TE-J1-02, TE-J1-03 |
-| J2 手工回测 | 6 | 4/2 | TE-J2-01, TE-J2-02, TE-J2-03, TE-J2-04, TE-J2-05, TE-J2-06（blocked：J2-01, J2-04） |
+| J2 手工回测 | 6 | 4/2 | TE-J2-01, TE-J2-02, TE-J2-03, TE-J2-04, TE-J2-05, TE-J2-06 |
 | J3 数据准备 | 3 | 3/0 | TE-J3-01, TE-J3-02, TE-J3-03 |
 | J4 AI 探索与采纳 | 7 | 6/1 | TE-J4-01, TE-J4-02, TE-J4-03, TE-J4-04, TE-J4-05, TE-J4-06, TE-J4-07（blocked：J4-03） |
 | J5 WFA/批量 | 6 | 3/3 | TE-J5-01, TE-J5-02, TE-J5-03, TE-J5-04, TE-J5-05, TE-J5-06（blocked：J5-02, J5-04, J5-06） |
-| J6 纸面与手工单风控 | 7 | 5/2 | TE-J6-01, TE-J6-02, TE-J6-03, TE-J6-04, TE-J6-05, TE-J6-06, TE-J6-07（blocked：J6-03, J6-06） |
-| J7 协议→证据→八级→策略资产 | 5 | 2/3 | TE-J7-01, TE-J7-02, TE-J7-03, TE-J7-04, TE-J7-05（blocked：J7-03, J7-04, J7-05） |
+| J6 纸面与手工单风控 | 7 | 5/2 | TE-J6-01, TE-J6-02, TE-J6-03, TE-J6-04, TE-J6-05, TE-J6-06, TE-J6-07（blocked：J6-06） |
+| J7 协议→证据→八级→策略资产 | 5 | 2/3 | TE-J7-01, TE-J7-02, TE-J7-03, TE-J7-04, TE-J7-05（blocked：J7-03, J7-04） |
 | J8 备份/恢复/升级 | 2 | 0/2 | TE-J8-01, TE-J8-02 |
 | J9 V3 M0 协议主线 | 5 | 5/0 | TE-J9-01, TE-J9-02, TE-J9-03, TE-J9-04, TE-J9-05 |
 | J10 V3 M1 组合主线 | 6 | 5/1 | TE-J10-01, TE-J10-02, TE-J10-03, TE-J10-04, TE-J10-05, TE-J10-06 |
 | J11 V3 M2 证据/晋级/FP | 7 | 4/3 | TE-J11-01, TE-J11-02, TE-J11-03, TE-J11-04, TE-J11-05, TE-J11-06, TE-J11-07（blocked：J11-02, J11-05, J11-06） |
 | J12 V3 M3 双跑/监控/退役 | 4 | 0/4 | TE-J12-01, TE-J12-02, TE-J12-03, TE-J12-04（blocked：J12-03, J12-04） |
 | J13 V3 M4 模型宿主 | 3 | 2/1 | TE-J13-01, TE-J13-02, TE-J13-03 |
-| X1 鉴权写面 | 4 | 3/1 | TE-X1-01, TE-X1-02, TE-X1-03, TE-X1-04（blocked：X1-02） |
+| X1 鉴权写面 | 4 | 3/1 | TE-X1-01, TE-X1-02, TE-X1-03, TE-X1-04 |
 | X2 AI 红线 | 3 | 3/0 | TE-X2-01, TE-X2-02, TE-X2-03 |
 | X3 失败语义 | 4 | 3/1 | TE-X3-01, TE-X3-02, TE-X3-03, TE-X3-04（blocked：X3-04） |
 | X4 三态不互借 | 3 | 2/1 | TE-X4-01, TE-X4-02, TE-X4-03（blocked：X4-03） |
 | X5 身份与版本 | 4 | 2/2 | TE-X5-01, TE-X5-02, TE-X5-03, TE-X5-04（blocked：X5-02, X5-04） |
 | X6 未触发守卫 | 4 | 3/1 | TE-X6-01, TE-X6-02, TE-X6-03, TE-X6-04 |
 
-**总计 86 条：P0 58 / P1 28；白 39 / 灰 30 / 黑 17；blocked 21。**
+**总计 86 条：P0 58 / P1 28；白 39 / 灰 30 / 黑 17；blocked 16。**
 
 ### 12.2 未覆盖 / 未验证项
 
 1. **blocked repo-not-mounted（7 条，P1）**：TE-J7-03、TE-J7-04、TE-J12-03、TE-J12-04、TE-X5-02、TE-X5-04、TE-J6-06；重开条件（可复制命令）已逐条写在 YAML `reopen_condition`。
-2. **blocked test-interface-missing（12 条，P1）**：TE-J2-01、TE-J2-04、TE-J4-03、TE-J5-02、TE-J5-04、TE-J5-06、TE-J6-03、TE-J7-05、TE-J11-02、TE-J11-05、TE-J11-06、TE-X4-03；待 §10 接口交付。
-3. **blocked second-state-stack-unavailable（1 条）**：TE-X1-02（容器绑 0.0.0.0 会按第 4 态拒起；需宿主机回环二进制启动脚本；矩阵 503/200/401/403 已写进 runner）。
-4. **blocked devkit-not-wired（1 条）**：TE-X3-04（等 `cmd/e2e-runner --expect-commit --case` 入口）。
-5. **真栈/真库未实跑**：PR #64 真栈复验、PR #65 真库重跑、PR #66 起栈 smoke、devkit 接活栈；在跑出证据前不得写通过。
-6. **C 类未触发项**：Tier 2、知识截止、Event 权威、`batch_event_diff`、组合 `authoritative`、自动再验证、M4 生产接线只守卫（TE-X6-01/02/04、TE-J10-03、TE-J13-03，均不混 P0 主链）。
-7. **D 类 excluded**：真钱/XTP、实盘回报、`CORE-BROKER-RUNTIME-RECHECK`、DOC-14。
-8. **已知不可用**：TinyGo Nightly、S1 100 轮无代理复跑、`LIVE-FILL-FEED`。
-9. **负控缺口**：78 条 `negative_control.status=gap`（见 `meta.negative_control_gaps`），待开发补 mutation 点后转 bound；未转前相关 P0 只能记「负控未完成」。
-10. **既有红已核实修复**（2026-12-15），不再列既有红。
+2. **blocked test-interface-missing（8 条，P1）**：TE-J4-03、TE-J5-02、TE-J5-04、TE-J5-06、TE-J11-02、TE-J11-05、TE-J11-06、TE-X4-03；其中 J5-04/X4-03 的数据侧夹具已交付，仍缺 UI route inventory 与 e2e-runner 接线，重开条件为 devkit 二期。
+3. **blocked devkit-not-wired（1 条）**：TE-X3-04（devkit 二期交付 `cmd/e2e-runner --expect-commit --case` 入口与真栈接线后重开）。
+4. **真栈/真库未实跑**：PR #64 真栈复验、PR #65 真库重跑、PR #66 起栈 smoke、devkit 接活栈；在跑出证据前不得写通过。
+5. **C 类未触发项**：Tier 2、知识截止、Event 权威、`batch_event_diff`、组合 `authoritative`、自动再验证、M4 生产接线只守卫（TE-X6-01/02/04、TE-J10-03、TE-J13-03，均不混 P0 主链）。
+6. **D 类 excluded**：真钱/XTP、实盘回报、`CORE-BROKER-RUNTIME-RECHECK`、DOC-14。
+7. **已知不可用**：TinyGo Nightly、S1 100 轮无代理复跑、`LIVE-FILL-FEED`。
+8. **负控缺口**：78 条 `negative_control.status=gap`（见 `meta.negative_control_gaps`），待开发补 mutation 点后转 bound；未转前相关 P0 只能记「负控未完成」。
+9. **既有红已核实修复**（2026-12-15），不再列既有红。
 
 ### 12.3 缺陷回仓
 
@@ -283,4 +286,4 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 
 ---
 
-*Last updated: 2026-12-18（v1.1：86 条用例；未改 `v3.yaml` 与业务代码）*
+*Last updated: 2026-12-19（v1.2：接入 devkit 一期接口并订正实现描述；86 条用例；未改 `v3.yaml` 与业务代码）*

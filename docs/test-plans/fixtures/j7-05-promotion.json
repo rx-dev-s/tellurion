@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "scenario": "j7-05-promotion",
+  "scope": "v3e2e_j705",
+  "anchor": "2026-12-17",
+  "market": {},
+  "promotion_transitions": [
+    {
+      "definition_hash": "9999999999999999999999999999999999999999999999999999999999999999",
+      "from_stage": "draft",
+      "to_stage": "research_ready",
+      "actor": "e2e_reviewer",
+      "reason": "J7-05 promotion fixture transition",
+      "decided_at": "2026-12-17T07:00:00Z"
+    }
+  ],
+  "promotion_reviews": [
+    {
+      "review_id": "236da21708711423b5a02ce4db671a73",
+      "chain": "investment",
+      "definition_hash": "9999999999999999999999999999999999999999999999999999999999999999",
+      "evidence_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "reviewer": "e2e_reviewer",
+      "role": "reviewer",
+      "decision": "approved",
+      "reason": "J7-05 reviewer approval fixture",
+      "report_ref": "fixture://review/reviewer-1",
+      "report_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "decided_at": "2026-12-17T07:00:00Z"
+    },
+    {
+      "review_id": "009e90b7aaf42a59247acbb9a5576796",
+      "chain": "investment",
+      "definition_hash": "9999999999999999999999999999999999999999999999999999999999999999",
+      "evidence_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "reviewer": "e2e_approver",
+      "role": "approver",
+      "decision": "approved",
+      "reason": "J7-05 approver approval fixture",
+      "report_ref": "fixture://review/approver-1",
+      "report_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "decided_at": "2026-12-17T07:05:00Z"
+    }
+  ]
+}

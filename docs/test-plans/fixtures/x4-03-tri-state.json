@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "scenario": "x4-03-tri-state",
+  "scope": "v3e2e_x403",
+  "anchor": "2026-12-17",
+  "market": {},
+  "tri_state": {
+    "absent": [
+      {
+        "run_id": "v3e2e_x403_absent_run"
+      }
+    ],
+    "not_evaluated": [
+      {
+        "run_id": "v3e2e_x403_not_evaluated_run",
+        "created_at": "2026-12-17T07:00:00Z",
+        "completed_at": "2026-12-17T07:05:00Z"
+      }
+    ],
+    "unavailable": [
+      {
+        "run_id": "v3e2e_x403_unavailable_run",
+        "kind": "shadow_comparison",
+        "payload_json": {
+          "fixture_state": "unavailable",
+          "reason": "shadow_comparison_unavailable"
+        },
+        "created_at": "2026-12-17T07:00:00Z"
+      }
+    ]
+  }
+}
