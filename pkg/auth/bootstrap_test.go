@@ -163,8 +163,17 @@ func TestCreateFirstAdmin_OnlyOnce(t *testing.T) {
 // The "two goroutines, count the winners" version of this test would pass with
 // or without the lock — the in-transaction COUNT(*) already decides that — so it
 // would be a guard that cannot fail. Blocking, by contrast, can only happen if
-// the same lock key is actually taken. Remove the pg_advisory_xact_lock call and
-// the first select fires immediately.
+// the same lock key is actually taken.
+//
+// Why we observe pg_stat_activity instead of a fixed 500ms sleep
+// (CORE-AUTH-BOOTSTRAP-LOCK-GUARD): CreateFirstAdmin hashes the password with
+// bcrypt BEFORE taking pg_advisory_xact_lock (auth.go keeps bcrypt outside the
+// critical section on purpose). Under `-race`, bcrypt(cost 12) alone takes ~3.4s,
+// so "still running after 500ms" passes inside bcrypt even if the lock is
+// removed — a false-green guard. Instead we wait until a backend other than the
+// holder is actually blocked on an advisory lock in pg_advisory_xact_lock, and
+// re-check right before releasing that it is still blocked there. Removing the
+// lock prevents that state from occurring: done fires first and the test fails.
 func TestCreateFirstAdmin_SerialisedByAdvisoryLock(t *testing.T) {
 	pool := authTestPool(t)
 	requireEmptyUsers(t, pool)
@@ -177,6 +186,9 @@ func TestCreateFirstAdmin_SerialisedByAdvisoryLock(t *testing.T) {
 	require.NoError(t, err)
 	_, err = holder.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, bootstrapLockKey)
 	require.NoError(t, err)
+	var holderPID int
+	require.NoError(t, holder.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&holderPID))
+
 	released := false
 	release := func() {
 		if released {
@@ -197,24 +209,65 @@ func TestCreateFirstAdmin_SerialisedByAdvisoryLock(t *testing.T) {
 		done <- result{u, err}
 	}()
 
-	select {
-	case r := <-done:
-		release()
-		t.Fatalf("CreateFirstAdmin 没有等锁就返回了 (err=%v)；"+
-			"说明它没有取 bootstrapLockKey(%d) 这把事务级咨询锁", r.err, bootstrapLockKey)
-	case <-time.After(500 * time.Millisecond):
-		// Still blocked — the expected shape.
+	const lockQuerySQL = `SELECT pg_advisory_xact_lock($1)`
+	// COALESCE(..., 0) returns a single int row without ErrNoRows handling.
+	findWaitingSQL := `
+		SELECT COALESCE((
+			SELECT pid FROM pg_stat_activity
+			WHERE pid <> $1 AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+			  AND query = $2
+			ORDER BY pid LIMIT 1
+		), 0)`
+
+	deadline := time.Now().Add(30 * time.Second)
+	var blockedPID int
+	observed := false
+	for time.Now().Before(deadline) {
+		select {
+		case r := <-done:
+			t.Fatalf("CreateFirstAdmin 没有等锁就返回了 (err=%v)；"+
+				"说明它没有取 bootstrapLockKey(%d) 这把事务级咨询锁", r.err, bootstrapLockKey)
+		default:
+		}
+		require.NoError(t, pool.QueryRow(ctx, findWaitingSQL, holderPID, lockQuerySQL).Scan(&blockedPID))
+		if blockedPID != 0 {
+			// Close the observation race: confirm neither `done` nor the lock
+			// wait disappeared between polling and asserting.
+			select {
+			case r := <-done:
+				t.Fatalf("刚观测到锁等待 CreateFirstAdmin 就返回了（锁未真正阻塞，err=%v）", r.err)
+			default:
+			}
+			var stillBlocked int
+			require.NoError(t, pool.QueryRow(ctx,
+				`SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock' AND wait_event = 'advisory'`,
+				blockedPID).Scan(&stillBlocked))
+			require.Equal(t, 1, stillBlocked, "放行前观测到的后端必须仍处于 advisory 锁等待态")
+			observed = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !observed {
+		select {
+		case r := <-done:
+			t.Fatalf("30s 内未观测到锁等待，CreateFirstAdmin 随后自行返回 (err=%v)", r.err)
+		default:
+		}
+		t.Fatal("30s 内未在 pg_stat_activity 观测到 CreateFirstAdmin 阻塞在 advisory 锁上（也未返回）")
 	}
 
 	release()
 
 	select {
 	case r := <-done:
+		// 走到这里说明调用方确实阻塞在持有者会话的锁上；bcrypt 在取锁前已完成，
+		// 放行后只剩 count + insert 事务收尾，给 30s 调度余量抗满载调度抖动。
 		require.NoError(t, r.err, "放开锁之后必须成功")
 		require.NotNil(t, r.user)
 		assert.Equal(t, RoleAdmin, r.user.Role)
-	case <-time.After(10 * time.Second):
-		t.Fatal("放开锁之后 CreateFirstAdmin 仍未返回")
+	case <-time.After(30 * time.Second):
+		t.Fatal("放开锁之后 CreateFirstAdmin 仍未返回（30s 收尾超时）")
 	}
 }
 
