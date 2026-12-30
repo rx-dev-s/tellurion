@@ -286,4 +286,164 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 
 ---
 
-*Last updated: 2026-12-19（v1.2：接入 devkit 一期接口并订正实现描述；86 条用例；未改 `v3.yaml` 与业务代码）*
+## 14. QA 环境执行补充口径（2026-12-31 增补，docs-only）
+
+### 14.1 效力与边界（只增执行说明，不改判据）
+
+- 本节只补充「在 QA 环境执行时如何核对前置、如何分组报告、遇到已核实的工具/环境冲突如何记账」，**不改 `v3-e2e.yaml` 一个字**（86 条 ID、`layer`、`env`、`priority`、`ci`、`availability`、`oracle`、三个条件字段、`runner`、`negative_control` 全部不动），**不改 `v3.yaml`**（sha256 仍为 `6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471`），**不改业务代码**，版本号保持 `v1.2`。
+- 本节不修改 §1–§13 任何 oracle 或状态定义。涉及 oracle / `pass_when` / `fail_when` / `inconclusive_when` 的判定仍以 YAML 字段与 §7–§9 为准；本节解释的是「多条字段同时命中时如何按既有条文裁决」与「当前 `origin/main` 工具源码的真实行为」。
+- 关联工单：`docs/TASKS.md` 的 `CORE-E2E-QA-EXEC-01`（QA 落地执行与全量重跑）与 `CORE-E2E-DBNAME-01`（§14.3 库名/容器名硬编码冲突的计划修订）。
+
+### 14.2 执行位置、目标隔离池与 QA 共存约束
+
+- **用户裁决（2026-12-31，已生效决策；执行落地属后续步骤）**：所有 E2E 在 QA 环境执行；Windows 开发机只作控制端与证据归档端，不在 Windows 本机跑 E2E 充当有效覆盖。
+- **池 A（Docker Compose 隔离栈，QA 宿主 Docker）**：
+  - 目标承接 `env=isolated-stack`（14 条）以及 `runner` 中指向 `127.0.0.1:8085`（9 条）、`:8088`（`TE-J7-05`、`TE-J9-04`）、`:8092`（`TE-J11-06`）的用例。
+  - 对齐 §4 与 `docs/STACK-TEST-PREREQ.md` §2：Compose 项目名 `tellurion-next`，PG 发布在 `127.0.0.1:15432`；**严禁宿主 `5432`，严禁 Compose 项目名 `tellurion`**。
+- **池 B（K3s 独立命名空间 `qa-e2e`）——当前未就绪**：
+  - 截至 2026-12-31 只读核查，K3s 中**不存在 `qa-e2e` namespace**。本集群 `CreateNamespace=false`，新建 namespace **必须先经 `homelab-terraform` PR 并由 CI apply**；**禁止 `kubectl create namespace`**，禁止直推 `homelab-terraform` / `k8s-gitops` 的 `main`，禁止手工改 ArgoCD 管理下的 `qa`（`qa-apps` 为 `prune+selfHeal`，手改会被回滚）。
+  - K3s 内 Pod 镜像只能来自 `127.0.0.1:5000` 本地 registry。agent 会话对集群的写操作只走 `qa-ops` 白名单动词或人工 PR，不持直连 `kubectl` 写权限。
+  - 池 B 未就绪前，任何要求 K3s `qa-e2e` 隔离拓扑的项如实记未就绪/前置不满足，**不得拿共享 `qa` namespace（`postgres-0`、在跑业务 Pod）冒充池 B 做故障注入**。
+- **QA 共享环境共存红线（2026-12-31 实测）**：
+  - 现有旧测试栈 Compose 项目 `tellurion-qa-435422e` 的 **10 个容器全部 healthy 在跑**（已运行 12 天），占用 `127.0.0.1:15432` 以及 `8085`–`8092` 端口；独占卷为 `tellurion-qa-435422e_next-pgdata` 与 `tellurion-qa-435422e_strategy-artifacts`。起池 A 项目 `tellurion-next` 前**必须先经用户明确授权清理该旧栈的容器/网络/上述两个卷**，不得擅自删栈或删卷，不得顺手删除 `/home/ruoxi/qa-rounda-1218` 源码与历史证据目录。
+  - K3s `qa` namespace 的 `postgres-0`、ArgoCD、`qa-registry`、`observability` namespace 观测栈（Prometheus/Grafana/Loki/Tempo/Alertmanager 已运行 16 天且健康）**一律不动**。`observability` 内有 `v3-probe` CronJob **每 10 分钟**运行一次（12-31 观测：最近 3 次 Completed，此前多次 Error）——证明 QA 存在后台定时活动，池 A/B 不得占用或依赖其他租户的共享服务实例。
+  - `qa-ops` 实况（2026-12-31 只读核实）：进程 `/home/ruoxi/qa-bin/qa-ops` 在 `127.0.0.1:8199` 提供 `/healthz=ok`，但**由 nohup 直接拉起（2026-12-15 起未重启），无 systemd 单元托管、用户 `Linger=no`**，宿主重启后不会自动恢复；环境变量由 `~/qa-ops.env` 注入，`QA_OPS_ALERTMANAGER_URL` 与 `QA_OPS_LOKI_URL` **均未设置**（`silence_alert` 生产审计调用次数为 0，告警静默当前不可依赖）。若测试依赖告警静默，必须把该项作为前置不满足处理，不得假定 `silence_alert` 可用。
+- **QA 用户级工具链现状与缺口（2026-12-31 实测）**：
+  - 已在 PATH：`jq 1.7`、`python3`、`curl`、`git`、`docker`、`bash`；`psql`/`pg_dump` 等 libpq 客户端不在宿主 PATH（相关 runner 用 `docker exec "$PG" psql/pg_dump/createdb/dropdb` 调用容器内工具，不依赖宿主 `psql`）。
+  - **宿主用户 PATH 中无 `go` 二进制**（全盘未见用户态 Go 安装；Docker 本地已有 `golang:1.26.12-alpine` 与 `golang:1.26.11-alpine` 镜像），而 core `go.mod` 要求 `go 1.26.12`。YAML runner 内有大量 `go test` 与 `go run ./cmd/fixture-loader|persona-token|db-observer`，因此**池 A 正式执行前必须在 QA 用户目录安装/部署 Go `1.26.12` 并加入执行会话 PATH**（无需 sudo），并设置独立的用户级 `GOCACHE`/`GOPATH`（避免污染或争用 self-hosted runner 的缓存）。本机现有兄弟仓 `go.mod` pin 须核对兼容（core `go.mod` 当前要求 Go `1.26.12`）。
+
+### 14.3 池 A 库名/容器名与 `isolateddb` 白名单硬冲突（C-DBNAME）
+
+以下三方事实均已在 `origin/main` 源码中逐字核实：
+
+1. `deploy/compose/isolated-test.override.yml` 固定 `POSTGRES_DB: tellurion`，PG 发布 `127.0.0.1:15432`（容器名由 Compose 项目名派生：项目 `tellurion-next` ⇒ 容器 `tellurion-next-pg-1`）。`TE-J1-03` 与 `TE-J8-01` 的 `runner` 及其 `negative_control` 均**硬编码 `docker exec tellurion-next-pg-1 psql -U postgres -d tellurion`（或 `PG=tellurion-next-pg-1; DB=tellurion`）**，且 `TE-J1-03` runner 内含 `cd "${WORKSPACE}/tellurion" && docker compose -p tellurion-next restart analysis-service`。
+2. devkit `internal/isolateddb/dsn.go` 的 `ValidateDSN`（`fixture-loader` 与 `db-observer` 连库前必过此守卫）：
+   - 库名必须匹配 `^(env_[a-z0-9_]{2,40}|tellurion_test_[a-z0-9_]{2,40}|tellurion_e2e_[a-z0-9_]{2,40})$`；
+   - 显式拒绝库名 `tellurion` / `tellurion-next` / `tellurion_next`、系统库 `postgres`/`template0`/`template1`，并拒绝 host 或连接串参数中出现子串 `tellurion-next` / `tellurion_next`。
+3. 因此**同一个物理数据库不可能同时满足两侧字符串约束**：库名 `tellurion` 过不了 `isolateddb`；库名改成 `tellurion_e2e_<runid>` 能过 `isolateddb`，但 `TE-J1-03`/`TE-J8-01` 里写死的 `-d tellurion` 连的不是业务库。
+
+**处置规则（不绕过守卫、不制造假验证）**：
+
+- **池 A 默认采用隔离业务库名 `tellurion_e2e_<runid>`**（`<runid>` 仅用 `[a-z0-9_]`，整库名长度控制在 47 字符内），DSN host 写 `127.0.0.1:15432`（不写 `tellurion-next`）。通过**仓库目录外的 Compose override 文件**（例如 `/home/ruoxi/qa-e2e/overrides/pool-a-dbname.yml` 用 `docker compose -f ... -f ...` 叠加）统一设置 `POSTGRES_DB` 与各服务 DSN 的库名，**不修改仓内 `isolated-test.override.yml` 文件内容**（以满足各用例 `forbidden_changes` 对仓内文件零改动的检查），同时把池 A Compose 项目名设为 `tellurion-next`，使容器名自然为 `tellurion-next-pg-1`。
+- 在此配置下，`fixture-loader`/`db-observer` 与被测服务连的是**同一个物理业务库**，`TE-J2-01`、`TE-J6-03` 等可合规执行；而 `TE-J1-03` 与 `TE-J8-01`（YAML 中虽 `availability: ready`）因 runner 硬编码 `-d tellurion` 无法作用于业务库，**如实判 `inconclusive`**（reason_code=`interface_env_conflict`，owner=`CORE-E2E-DBNAME-01`，附冲突说明），并按 §8 出口判据如实列入未闭环 `inconclusive`（不为消除它而放宽出口判据）。
+- **两条绝对禁令**：
+  1. **严禁在 `tellurion_e2e_<runid>` 业务栈旁另建一个空的/非服务所用的 `tellurion` 库给 `TE-J1-03`/`TE-J8-01` 充数**——`TE-J1-03` 的「重启前后 `max(applied_at)` 不变」若查在无人写入的库上就是假通过，`TE-J8-01` 备份恢复也会偏离真实业务库；
+  2. **严禁用 PgBouncer/代理把名为 `tellurion_test_*`/`tellurion_e2e_*` 的逻辑库映射到物理库 `tellurion`，或利用 DSN 解析差异欺骗 `ValidateDSN`**——这等于把名为隔离测试库的 DSN 实际写入 `tellurion`，属于绕过安全守卫本意（违反 `qa-env-map` §2 与 §9.8 诚实原则）。
+- **解锁路径（目标，非现状）**：由 `CORE-E2E-DBNAME-01` 走正式计划修订 PR（§7、§9.7，判据与实现分 commit），把 runner（含 `negative_control.apply`）中的容器名与库名参数化为环境变量，并同步修订 `isolated-test.override.yml` 支持注入 `tellurion_e2e_*` 库名；oracle 数值断言（迁移计数 159、`max(applied_at)` 重启前后相等、备份恢复前后表级 hash 相等）一字不改。
+
+### 14.4 `execution_form`（runner 实际执行形态；仅作报告分组维度）
+
+§3 已有黑/灰/白盒 `layer`（white 39 / gray 30 / black 17），§4 已有 `env` 四项（hermetic 66 / isolated-stack 14 / temp-db 3 / ui-stack 3）。`execution_form` 描述的是 **`runner` 脚本实际用什么方式取证**，三者正交，报告中每行并列展示 `layer`、`env`、`execution_form`，**`execution_form` 不回写 YAML、不改 §3 配比、不改 oracle**。
+
+按以下**互斥优先级**（自上而下首条命中即定）对 `origin/main`（`3eb7f5b`）86 条 `runner` 静态归类，结果经脚本断言总和为 86：
+
+| `execution_form` | 判定规则（按优先级） | 条数 | 说明 / 代表 |
+|---|---|---|---|
+| `ui-playwright` | `runner` 调用 `playwright` / `npx playwright` | 4 | `TE-J5-04, TE-J5-06, TE-J11-05, TE-X4-03`（需 UI 依赖与可达 `baseURL`） |
+| `db-admin` | 非 UI，`runner` 含 `pg_dump`/`pg_restore`/`createdb`/`dropdb` | 1 | `TE-J8-01`（`docker exec "$PG" pg_dump/createdb/dropdb`） |
+| `script-static` | 非以上，`TE-X1-02` / `TE-X5-01` / `TE-X6-03` | 3 | `TE-X1-02` 跑 `second-state-smoke.sh`（Linux 原生 bash 即可，无需 §8 L168 针对 Windows 所写的 WSL）；`TE-X5-01` 跑 `check_contract_pin.py --self-test`/`--offline`；`TE-X6-03` 跑跨仓路径检查与禁用词 `grep`（命中为 0 才通过） |
+| `go-test-http` | 非以上，同时含 `go test` 与 `curl` | 2 | `TE-J1-03`（另含 `docker exec` psql 与 `docker compose ... restart`）、`TE-X5-03` |
+| `http-flow` | 非以上，含 `curl`（主判据为 HTTP 状态码与响应字段；前置可 `go run` fixture-loader/persona-token） | 8 | `TE-J1-01, TE-J2-01, TE-J2-04, TE-J4-03, TE-J5-02, TE-J6-03, TE-J7-05, TE-J11-06` |
+| `go-test` | 其余以 `go test` 为判据的 runner（前置可含 `go run` 工具或 `cd`） | 68 | 完整成员由上方规则直接对 `v3-e2e.yaml` 计算生成，不在文档手抄第二份清单防漂移 |
+
+`execution_form` 与 YAML `availability` 的交叉分布（脚本从 `v3-e2e.yaml` 实算）：
+
+| `execution_form` | `availability: ready` | `availability: blocked` | 成员明细（`go-test` 的 ready 成员由规则导出） |
+|---|---|---|---|
+| `go-test` | 59 | 9 | ready 代表：`TE-J1-02`, `TE-J2-02`, `TE-J2-03`, `TE-J2-05`, `TE-J3-01` 等；blocked：`TE-J7-03`, `TE-J7-04`, `TE-J11-02`, `TE-J12-03`, `TE-J12-04`, `TE-X3-04`, `TE-X5-02`, `TE-X5-04`, `TE-J6-06` |
+| `http-flow` | 5 | 3 | ready 代表：`TE-J1-01`, `TE-J2-01`, `TE-J2-04`, `TE-J6-03`, `TE-J7-05`；blocked：`TE-J4-03`, `TE-J5-02`, `TE-J11-06` |
+| `go-test-http` | 2 | 0 | ready 代表：`TE-J1-03`, `TE-X5-03` |
+| `script-static` | 3 | 0 | ready 代表：`TE-X1-02`, `TE-X5-01`, `TE-X6-03` |
+| `ui-playwright` | 0 | 4 | ready 代表：无；blocked：`TE-J5-04`, `TE-J11-05`, `TE-X4-03`, `TE-J5-06` |
+| `db-admin` | 1 | 0 | ready 代表：`TE-J8-01` |
+| **合计** | **70** | **16** | **86** |
+
+从交叉表可见两个必须明说的事实：
+
+1. **`ui-playwright` 4 条当前全部是 `availability: blocked`（`ready=0`）**——按本 YAML 现行状态，**没有任何一条 ready 的 Playwright UI 用例**。因此 UI 真实链路在 `availability` 正式解锁前只能作为重开证据出现，**不得用 `go-test` 里的内存/桩测试冒充「UI 浏览器 E2E 已覆盖」**。
+2. `ready` 的 70 条中，`TE-J1-03` 与 `TE-J8-01` 受 §14.3 库名硬冲突影响，在计划修订前运行时只能判 `inconclusive`；`TE-J2-04`（`ci=diagnostic` + `known_defect`）在缺陷未修前预期按 `fail` 记（见 §14.7）；`TE-X5-01` 要求 `${WORKSPACE}` 下挂载 `tellurion-contracts` 与 `tellurion-kit`（否则按其专属 `inconclusive_when` 判 `inconclusive`，禁止在线 clone）；`TE-X1-02` 硬必填 `E2E_FULL_AUTH_URL` 与 `E2E_VIEWER_TOKEN`（第二态鉴权栈前置）。因此 **`ready` 70 不等于「70 条开箱即绿」**。
+
+### 14.5 三套「状态 / 就绪」概念分离（防旧结论与字段混同）
+
+1. **YAML `availability`（`ready` 70 / `blocked` 16）——静态契约声明**：
+   - 每条 `pass_when` 都含「且不在 blocked/inconclusive 状态」，§6.1 亦明写「按 availability 计 blocked」。
+   - 因此，**16 条 `availability: blocked`（7 条 `repo-not-mounted`、8 条 `test-interface-missing`、1 条 `devkit-not-wired`）在正式计划修订把 YAML `availability` 改为 `ready` 之前，用例 `status` 一律保持 `blocked`**（填 YAML 的 `blocked_reason` 与 `reopen_condition`）。
+   - 若在 QA 已挂载兄弟仓、工具已部分交付，为收集解锁证据手动运行了某条 `blocked` 的 `runner` 且退出码为 0，**只允许把该事实记入非状态附注字段 `reopen_evidence`**（执行命令、退出码、产物 sha256、观测时间、满足的 `reopen_condition` 子项），作为后续申请计划修订解锁的依据；**严禁据此把 `status` 写成 `pass`，严禁据此宣称 `blocked` 覆盖已达成**。同理，`TE-J4-03` 虽同时带 `known_defect`，只要 `availability: blocked` 未改，仍先记 `blocked`。
+2. **历史轮次结果（如 2026-12-18 A1/A2）——只代表当时快照**：
+   - A1（`core@abd43ab`）为 10 pass / 0 fail / 1 blocked（`TE-X1-02`）；A2 为 7 pass / 0 fail / 7 blocked。这些数字属于历史证据，**不得沿用到新轮次**。
+   - A2 的 7 条 `blocked` 理由部分已过时（当时早于 devkit PR #7 与 core PR #73 落地/生效）：
+     - 「fixture-loader / persona-token 未交付」已不适用于 `origin/main`：devkit `origin/main`（`d573003`）已有 `cmd/fixture-loader`、`cmd/db-observer`、`cmd/persona-token`，§10 已标为 delivered；`TE-J2-04`、`TE-J6-03` 等 runner 已在脚本内调用它们。当前真实前置是**活栈 `JWT_SECRET` 与 runner 注入的 `JWT_SECRET` 一致、夹具可 apply/cleanup、DSN 过 `isolateddb`**。
+     - 「`e2e-runner` 尚无 `--expect-commit`」已过时：devkit `origin/main` 的 `cmd/e2e-runner` 已有 `-expect-commit`（`cmd/e2e-runner/main.go` L43）。但 `-plan` 与 `-case` **仍不存在**（详见 §14.6），`TE-X3-04` 的 `availability: blocked`（`devkit-not-wired`）与 §12.2.3 重开条件不变。
+3. **当前轮次结果 `status`（§9.4 五值 `pass`/`fail`/`blocked`/`skipped`/`inconclusive`）——唯一计入本轮结论的状态列**：
+   - 报告与 `manifest.json` 中，每条 `status` 只能取这五个字符串之一；`execution_form`、`layer`、`env`、`ci`、`yaml_availability`、`reopen_evidence` 等一律放在独立字段，**禁止拼成第六种状态字符串**（如 `pass-diagnostic`）。
+   - 执行者只产出原始证据（命令、真实退出码、`stdout.log`、`go test -json` 流、HTTP 响应体、SQL 查询结果、`docker inspect` 留档等）；**独立 verifier** 依 `oracle` + `pass_when`/`fail_when`/`inconclusive_when` + 本节裁决规则判读并写 `summary.json` 与 `sha256.txt`，执行者不得自签 `pass`（§5、§7）。
+
+### 14.6 `e2e-runner` 源码核对口径（防误用目标入口）
+
+以下结论逐行核对自 devkit `origin/main`（`d573003`）的 `cmd/e2e-runner/main.go` 与 `runner.go`：
+
+- **实际 CLI 旗标只有 12 个**（`main.go` L40–L51）：`-base-url`（默认 `http://localhost:8085`）、`-require-stack`（默认 `E2E_REQUIRE_STACK=1`）、`-force-skip`、`-expect-commit`（默认 `E2E_EXPECT_COMMIT`）、`-expect-image-digest`、`-expect-image-revision`、`-token`、`-health-path`（默认 `/healthz`）、`-auth-probe-path`（默认 `/api/strategies`）、`-test-cmd`（必填，须输出 `go test -json` 事件流）、`-workdir`、`-json`。
+  - **没有 `-plan`，也没有 `-case`**；`parseConfig` 走 `fs.Parse(args)` 后不读位置参数，**也不解析 `v3-e2e.yaml` 的 `oracle` 字段**。因此 §11「目标入口 `cmd/e2e-runner --plan ... --case ...`」目前**不可执行**，§2.4 中「尚无 `--expect-commit`」已过时（目标入口描述留待后续计划修订统一更新，本节先给出事实纠偏）。
+- **退出码与真实分支**（`ExitPass=0`、`ExitFail=1`、`ExitInconclusive=2`）：
+  - 参数解析失败返回 `ExitFail`（=**1**，fail-closed），**不是 2**；`ExitInconclusive`（=2）仅用于 `OutcomeInconclusive`。
+  - `-require-stack=1` 时：缺 `-expect-commit`（或环境 `BASE_SHA`）→ `fail`（1）；`/healthz` 不可达或 `commit` 为 `unknown`/不匹配 → `fail`（1）；`force-skip` 与 `require-stack` 同开 → `fail`（1，reason `config`）。
+  - **镜像字段陷阱**：若设了 `-expect-image-digest`（或 `E2E_EXPECT_IMAGE_DIGEST`）/ `-expect-image-revision`，runner 会要求 **HTTP `/healthz` JSON 自报** `image_digest`/`image_revision`，缺失即 `fail`（1）。而 core `/healthz` **没有这两个字段**（§2.9、§11 已核实）——因此**用 `e2e-runner` 检查 core 活栈时严禁设置这两个变量**，镜像身份改由 `docker inspect <容器>` 的 `.Image` 与 image `.Id`/RepoDigests 落盘留档。
+  - `-auth-probe-path` 默认 `/api/strategies`：跑 `:8085`（analysis-service）等其他服务时必须显式换成该服务**真实存在且未带 token 返回 401/403、带 service token 返回 2xx** 的受保护端点，并先手动 `curl` 验证两端状态码，再传 `-token`。
+  - 测试判读：测试命令退出码非 0 或 `fail>0` → `fail`（1）；`run` 执行数为 0（零用例或全 skip）→ `fail`（1）；存在 `skip`（但有非零执行）时，`-require-stack=1` → `fail`（1），否则 → `inconclusive`（2）。不带 `-require-stack` 时栈不可达判 `inconclusive`（2）。
+- **QA 推荐执行方式**：
+  1. **正式用例计数以直接运行 YAML 各条 `runner` 脚本为准**（`bash` 执行、记录 `PIPESTATUS`/真实退出码、`go test -json` 事件流落盘），避免 `e2e-runner` 把「部分测试 skip」映射成退出码 1 后与 YAML 的 `skipped`/`fail` 语义产生二次映射歧义；
+  2. `e2e-runner` 用于 **G0 / preroll 活栈版本与存活预检**（参数 `-require-stack -expect-commit=<BUILD_COMMIT> -token=<service token 文件内读取> -base-url=... -auth-probe-path=<已核实端点> -test-cmd='<最小 smoke go test -json 命令>'`，不设 image digest/revision），其输出作为 `preroll` 证据单独计时与存档，不计入 §6 用例执行窗口。
+
+### 14.7 前置变量、工作区布局与运行时状态裁决顺序
+
+**`WORKSPACE` 与兄弟仓挂载（86 条 runner 全部引用 `${WORKSPACE:?}`）**：
+
+- `WORKSPACE` 必须指向一个同级父目录，使 `${WORKSPACE}/tellurion` **恰好是本论被测的 core checkout**（`WORKSPACE=/path/to/ws`，`cd $WORKSPACE/tellurion` 后执行各条 `runner`）；这样 runner 中的相对路径 `../tellurion-*`（如 `TE-X6-03` 检查 `../tellurion-ui/src`、`../tellurion-agent/pkg`）与 `${WORKSPACE}/tellurion-<repo>` 同时成立。
+- YAML `meta.mounted_repos` / `unmounted_repos` 是制定计划时 Windows 沙箱的挂载快照，**不是 QA 挂载白名单**：例如 `TE-X5-01`（`ready`）需要 `${WORKSPACE}` 下有 `contracts` 与 `kit`，而它们在 `meta.unmounted_repos` 中。因此 **QA 的 `${WORKSPACE}` 下应挂载/检出 runner 所需全部兄弟仓**（`tellurion`、`tellurion-devkit`、`tellurion-contracts`、`tellurion-kit`、`tellurion-ui`、`tellurion-agent`，以及 7 条 `repo-not-mounted` 解锁证据所需的 `strategy`/`analytics` 等），版本按 core `go.mod` 的 `require` pin 对齐（`replace` 禁用；禁止在工作区落 `go.work*` 文件——`TE-X5-01` 会显式断言 `git ls-files 'go.work*'` 为空）。
+- runner 的 `${VAR:?}` **硬必填环境变量**（未设置即 bash 立即非零退出、在业务断言前失败；具体用例清单由 `v3-e2e.yaml` 实时检索生成并随轮次前置核验表留档，重点包括 `BUILD_COMMIT`、`FIXTURE_DATABASE_DSN`、`DB_OBSERVER_DSN`、`E2E_USER_TOKEN`、`JWT_SECRET`、`TEST_DATABASE_DSN`、`E2E_SERVICE_TOKEN`、`FP_RUN_DAY_BODY`、`E2E_FULL_AUTH_URL`、`E2E_VIEWER_TOKEN`、`FIXTURE_WFA_REQUEST`）：
+  - `JWT_SECRET` 必须与池 A 活栈 core 的 `JWT_SECRET` **逐字节相同**（供 `persona-token` 签发 trader/reviewer 等角色 token）；token 落临时目录后权限 0600，用后清理。
+  - `FIXTURE_DATABASE_DSN` / `DB_OBSERVER_DSN` 指向 `tellurion_e2e_<runid>` 业务库（host 用 `127.0.0.1:15432`），**必须过 `isolateddb` 白名单**。
+  - `TEST_DATABASE_DSN`（`TE-J8-02`）按 Go 测试自身的隔离库要求指向 `tellurion_test_*` 临时库，**不得指向业务库或宿主 `5432`**。
+  - `E2E_FULL_AUTH_URL` / `E2E_VIEWER_TOKEN`（`TE-X1-02`）指向第二态鉴权栈；`FP_RUN_DAY_BODY`（`TE-J11-06`）当前属 `blocked` 前置之一，未交付时不编造请求体。
+
+
+`${VAR:?}` 硬必填变量 → 用例精确映射（`WORKSPACE` 全部 86 条必填，其余如下，由脚本从 `runner` 实算）：
+
+| 变量 | 条数 | 用例 ID |
+|---|---|---|
+| `BUILD_COMMIT` | 2 | `TE-J1-01`, `TE-X5-03` |
+| `DB_OBSERVER_DSN` | 2 | `TE-J2-01`, `TE-J7-05` |
+| `E2E_FULL_AUTH_URL` | 1 | `TE-X1-02` |
+| `E2E_SERVICE_TOKEN` | 1 | `TE-J11-06` |
+| `E2E_USER_TOKEN` | 4 | `TE-J2-01`, `TE-J4-03`, `TE-J5-02`, `TE-J5-06` |
+| `E2E_VIEWER_TOKEN` | 1 | `TE-X1-02` |
+| `FIXTURE_DATABASE_DSN` | 3 | `TE-J2-01`, `TE-J6-03`, `TE-J7-05` |
+| `FIXTURE_WFA_REQUEST` | 1 | `TE-J5-06` |
+| `FP_RUN_DAY_BODY` | 1 | `TE-J11-06` |
+| `JWT_SECRET` | 3 | `TE-J2-04`, `TE-J6-03`, `TE-J7-05` |
+| `TEST_DATABASE_DSN` | 1 | `TE-J8-02` |
+
+**运行时状态裁决顺序（仅用于 `availability: ready` 且入口闸已通过的用例；与 `pass_when/fail_when/inconclusive_when` 不冲突）**：
+
+为什么需要显式顺序：当 `${VAR:?}` 未设置、DSN 被 `isolateddb` 拒绝、目标端口连接拒绝时，bash runner 同样以**非零退出码**结束，字面上同时命中 `fail_when`（「runner 非零退出码」）与 `inconclusive_when`（「前置不满足……环境不可达」）。YAML 已给出优先级范例：`TE-X5-01` 的专属 `inconclusive_when` 明写「contracts/kit 未 checkout → 记 inconclusive，不得折成 pass」，覆盖了它自身 `python3 ... --offline` 的非零退出。据此统一按以下顺序裁决（**向严取值，举证责任在 `inconclusive`**）：
+
+1. **`blocked`**：仅 `availability: blocked`（§14.5 第 1 条），未执行或手动执行但未解锁；结论恒为 `blocked`。
+2. **`inconclusive`**：满足以下全部条件——(a) 已有**落盘的前置失败证据**证明失败发生在业务断言执行之前（bash `${VAR:?}` `required` 报错行、`isolateddb` 拒绝日志、目标端口 `connection refused`、兄弟仓路径不存在检查 `missing path` 输出、`CORE-E2E-DBNAME-01` 库名冲突说明、`TE-X5-01` 的 contracts/kit 缺失证据等）；且 (b) **没有任何业务断言被执行并失败的证据**；且 (c) 不属于「零用例」或「白皮书 draft 以外的 oracle 矛盾」。必须填 `reason` 与 `owner`。
+3. **`fail`**（满足其一即判，且**优先级高于 `inconclusive`** 当 (a) 不成立时）：
+   - **有任何业务断言失败证据**（例如 `TE-J2-04` 的 `curl` 已打到活栈并返回 HTTP `200` 而 runner `test "$code" = "400"` 失败；或 `go test -json` 中出现目标测试 `Action:"fail"`；或响应字段/状态码与 `oracle` 不符）→ 一律 `fail`。**特别警示**：部分 runner 用 `go test -json ... | tee ...` 后未校验 `${PIPESTATUS[0]}` 而只统计 `"Action":"run"` 数（实测 `TE-J1-03` 即是：后两行 `go test` 管道退出码被 `tee` 吞掉，只要 `run` 计数 `n > 0` 脚本就会成功退出）——因此 verifier **绝不能只看 runner 退出码 0**，必须检查落盘的 `*-test.json` / `storage-test.json` / `paperday-test.json` 事件流中目标测试有 `Action:"pass"` 且无 `Action:"fail"`（哪怕同时伴随其他环境告警，也不许用 `inconclusive` 掩盖已发生的真实失败）；
+   - **零用例执行**：`go test -json` 中目标测试 `Action:"run"` 事件数为 0（测试名不存在/`-run` 未匹配到）→ `fail`（§9.1「零用例判 fail」）；
+   - runner 非零退出但不满足第 2 条严格前置举证（即**默认非零退出 = `fail`**）。
+4. **`skipped`**：`go test -json` 中目标测试 `Action:"run"` 事件数 > 0，但 `pass+fail=0`（测试被 `t.Skip` 跳过、进程退出码为 0）→ 按 §9.1 记 `skipped`（单独计数，写明 skip 原因与重开条件；若该条 `oracle`/`pass_when` 明确要求 skip 即不成立，则按该 oracle 判 `fail`）。**严禁因 `go test` 退出码 0 就把 skip 写成 `pass`**。
+5. **`pass`**：仅当 `availability: ready`、runner 退出码为 0、`oracle` 全部断言经 verifier 复核成立、证据三件套齐全且 sha256 校验一致、无 skip/零用例、且不满足任何 `inconclusive` 条件。`ci=diagnostic` 的用例（如 `TE-J8-01`）若符合上述条件可得 `pass`，但只计入 `ci=diagnostic` 分项，**不混入 `ci=gate` 门禁通过计数**。
+6. **关于 `TE-J2-04` 的 `ci=diagnostic` + `known_defect`（专门消歧）**：`ci=diagnostic` 的含义是「**不作 CI gate 阻断项**」，**不是**「失败改记非 fail」或「可签 pass」。`TE-J2-04` runner 断言 `http_code == "400"`；缺陷未修返回 `200` 时按第 3 条判 **`fail`**，附注 `known_defect` 与归属（core API owner），因 `ci=diagnostic` 不计入 CI gate 阻断，但如实计入五态 `fail` 计数；缺陷修复后由正式计划修订把 `ci` 改为 `gate` 并移除 `known_defect`。
+7. **入口闸优先于一切用例状态（§8）**：若 §8 入口条件未满足（G0/F 未全绿、`v3.yaml` sha256 不符、`/healthz.commit != BUILD_COMMIT`、容器非 healthy 等），**整轮 E2E 不启动**，不产出假装执行过的 86 条 `manifest.json`；轮次报告只记录 G0/入口失败详情与「本轮未启动用例数」，绝不把未运行条目标为任何非阻断通过态。此外，P0 中 78 条 `negative_control.status=gap` 在出口报告必须单列「P0 负控未完成 N 条」（§9.2、§12.2.8），8 条 `bound`（`TE-J1-01, TE-J1-03, TE-J3-03, TE-J4-02, TE-X2-01, TE-X5-01, TE-X6-02, TE-X6-03`）须在**独立 `git worktree`**（严禁在共享 checkout）完成「改坏→红→逐路径还原并 `git hash-object` 核对→绿」，还原纪律遵守 core `AGENTS.md` §8.5；注意 `TE-J1-03` 的负控依赖 `-d tellurion` 硬编码，在 C-DBNAME 解决前同样记未完成并注明原因，不伪造负控证据。
+
+### 14.8 QA 执行安全与脱敏清单
+
+- **token / secret 处理**：SSH 远端执行时 token 只在远端 shell 内从 0600 权限文件读取（`TOKEN=$(cat ...)`），**关闭 `set -x`**，不把 token 字面量拼进 SSH 命令行，不写进 `stdout.log`、`summary.txt`、`manifest.json` 或 Git；落盘的 curl 证据仅保留状态码与脱敏响应体。QA 上历史遗留的 `~/qa-gov/*.jwt` 等文件**不读取、不复制进证据**。所有 YAML/配置/命令行 URL 入档前剔除内嵌凭证（`user:pass@`）。
+- **集群与数据库红线复核**：禁止把 kubeconfig、`jwt_secret`、ArgoCD 密码/token 或 tfstate 读进会话或写进证据；禁止 `kubectl get secret -o yaml`；写集群只走 `qa-ops` 白名单动词或 `homelab-terraform`/`k8s-gitops` PR；池 A 负控/恢复演练只操作池 A 专属 PG 容器与 `tellurion_e2e_<runid>`/`tellurion_restore_*` 临时库（`TE-J8-01` 自建自删 `RDB`，清理时核对库名前缀不误删业务库）。
+- **资源限流**：QA 宿主 8 vCPU / 15 GiB 内存（与 K3s 同机共存），池 A 起栈与 `go test` 限制并发（避免未限流 `-p` 打满 CPU/内存影响 `qa` 命名空间 `postgres-0` 与观测栈），UI 类运行沿用 `--workers=1`。
+
+---
+
+*Last updated: 2026-12-31（追加 §14 QA 环境执行补充口径，关联 `CORE-E2E-QA-EXEC-01` / `CORE-E2E-DBNAME-01`；版本仍为 v1.2，未改 `v3-e2e.yaml`、`v3.yaml`、任何 oracle 与业务代码。上一版：2026-12-19 v1.2）*
