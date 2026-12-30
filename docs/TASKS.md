@@ -43,6 +43,7 @@ verified-by: 2026-12-18 `CORE-STACK-SECOND-STATE-RECIPE` 交付 TE-X1-02 第二�
 
 > ✅ 2026-12-18 `CORE-REFERENCE-RUN-METRICS-CONFLICT` · 收口（P0：同内容寻址 run_id 换 metrics 即 `ErrReferenceRunConflict` + HTTP 409；旧 metrics 不再静默保留；真库回归见 `pkg/storage` 与 `cmd/analysis/wiring` 两条 DSN 腿）；原文、选型理由与施工记录见 [归档 · REFERENCE-RUN-METRICS-CONFLICT 收口](archive/tasks-archive-2026-12.md#task-CORE-REFERENCE-RUN-METRICS-CONFLICT)（PR [#65](https://github.com/rx-dev-s/tellurion/pull/65)；merge `25207e1`；CI run `50159155978` `success`，含 Test / Integration tag tests）。
 > ✅ 2026-12-31 `CORE-AUTH-BOOTSTRAP-LOCK-GUARD` · 收口（修 `TestCreateFirstAdmin_SerialisedByAdvisoryLock` 在 `-race` 下的空判据与 10s 硬超时：改为 `pg_stat_activity` 实证锁等待并在放行前复核，放行后收尾预算 30s；旧测试在错锁 key 变异下 3/3 假绿，新测试在错锁 key 与整段删锁下均 6s 内精确变红，真锁 `-race -count=5`、`--cpus=2` 受限与 `pkg/auth` 整包 `-race` 全绿；零改 `auth.go` 生产代码）；原文与破坏验证记录见 [归档 · CORE-AUTH-BOOTSTRAP-LOCK-GUARD](archive/tasks-archive-2026-12.md#task-CORE-AUTH-BOOTSTRAP-LOCK-GUARD)
+> ✅ 2026-12-31 `CORE-SECOND-STATE-SMOKE-PREFLIGHT` · 收口（`second-state-smoke.sh` 增加 §4.8 开放态上游 `data-service` 无 token `GET /stocks` 前置探测：非 200 时仅 `second_state_read_stocks_count` 记 `BLOCKED`（无 FAIL 时 `overall_exit=2`），不冒充 FAIL 也不计 PASS；QA 实测非开放态 5 PASS+1 BLOCKED/exit=2、临时开放态上游 6/6 PASS/exit=0；同步 `docs/STACK-TEST-PREREQ.md` §4.8/§4.8.4，并将 staticcheck 48 条存量发现按主任裁决立单列观察 backlog 单 `CORE-STATICCHECK-BASELINE`）；原文与实测记录见 [归档 · CORE-SECOND-STATE-SMOKE-PREFLIGHT](archive/tasks-archive-2026-12.md#task-CORE-SECOND-STATE-SMOKE-PREFLIGHT)
 
 > ✅ 2026-12-18 `CORE-STACK-SMOKE-BASELINE` · 收口（Round A 起栈准备：v3 计划补丁落盘且 sha 与 devkit manifest 一致；隔离栈默认启用 risk 快照 + `k3_after` + `BUILD_COMMIT` 注入；新增行情/日历夹具与两条冒烟判据）。本仓无 Docker / PG，**起栈冒烟未实跑**，判据为静态可验证 + 待用户本地执行。原文与施工记录见本节 [`CORE-STACK-SMOKE-BASELINE`](#core-stack-smoke-baseline)（PR [#66](https://github.com/rx-dev-s/tellurion/pull/66)；merge `435422e`；CI run `50165050337` `success`，六腿全绿）。
 
@@ -463,6 +464,15 @@ verified-by: 2026-12-18 `CORE-STACK-SECOND-STATE-RECIPE` 交付 TE-X1-02 第二�
   2. 池 A 真栈实证（QA）：在业务库名为 `tellurion_e2e_<runid>` 的隔离栈上，`fixture-loader`/`db-observer`（`TE-J2-01` 等）与 `TE-J1-03`、`TE-J8-01` 的 runner 都明确连接并操作**同一个业务库 `tellurion_e2e_<runid>`**（日志含实际库名证据，无其他 `tellurion` 充数库参与断言）；两条用例按各自 oracle 真实跑出 `pass` 或如实记录业务结果，三件套齐全；
   3. 负控验证：`TE-J1-03`（bound）在隔离临时窗口用参数化后的 `negative_control` 在独立副本/临时库改坏→目标断言变红→还原→变绿，证据含真实退出码；同时核对 `TE-J8-01` 若仍为 gap 则如实保留 `gap` 标签，不顺手改状态为 `bound`。
 - **⑥ 边界**：core 侧范围仅限 `docs/test-plans/v3-e2e.yaml` 对应两条 runner/负控与元数据版本同步、`deploy/compose/isolated-test.override.yml`（或新增并列 override）参数化、`docs/test-plans/v3-e2e.md` 对应章节更新，全部经 PR 评审，不与任何业务代码修复混在一个 commit。devkit `internal/isolateddb` 代码与测试归 tellurion-devkit 仓，本单不默认修改；其余 `http-flow`/`script-static` 用例不在本单改动范围。
+
+### CORE-STATICCHECK-BASELINE · 清理存量 staticcheck 48 条发现基线（单列观察项，不卡 v3.yaml G0 5 条门禁） [P2] ⬜
+
+- **① 目标**：清理 core 存量 `staticcheck@v0.8.2 ./...` 发现（2026-12-31 首轮 G0 实测 48 条），使该补充静态检查达到 0 发现（rc=0），或对确需保留的个别项给出经评审的逐条豁免理由。
+- **② 上下文**：来源 = 2026-12-31 首轮 G0 预检（证据目录 `g0-20261230T184627Z` 的 `G0-S3-staticcheck.log`），`go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...` 实测发现 48 行；core `.github/workflows/ci.yml` 当前无 `staticcheck` job，`docs/test-plans/v3-e2e.md` §8 把 staticcheck 列为补充基线项，而 `docs/test-plans/v3.yaml` 的 G0 门禁仅 `TP-G0-01` / `TP-G0-02` / `TP-G0-04` / `TP-G0-05` / `TP-G0-06` 5 条（`v3.yaml` sha256 = `6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471`）。2026-12-31 主任裁决：**G0 门禁按 `v3.yaml` G0 5 条为准**，`staticcheck` 48 条作为单列观察项如实报告（`observation_only`），不单独卡 Round A 门禁，另立本 backlog 单跟踪收口。
+- **③ 要求**：① 先在最新 main 重跑 `go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...` 导出当前清单，按规则码与包归类登记真实条数（不以 2026-12-31 的 48 条硬编码为准）；② 按「疑似真缺陷（SA 类优先，逐条核实是否掩盖 bug）→ 其他正确性/简化类 → 纯风格类」分批小 PR 清理，每批附独立测试或既有测试绿证据；③ 确属误报或收益不抵改动成本的条目，优先最小范围逐行豁免并在注释写明理由，禁止大面积 `//lint:file-ignore` 或全局关规则凑 0。
+- **④ 约束与非目标**：不改 `docs/test-plans/v3.yaml` 及其 sha、不改 `v3-e2e.yaml` oracle；不在本单内把 `staticcheck` 塞进 `ci.yml` 强制门禁或改 `Makefile`（是否纳入 CI 门禁属另一裁决，需另立单）；不为消 lint 改变业务行为、鉴权三态、错误码、接口契约或表结构——若某条 SA 发现指向真实业务 bug，先确认复现再修并补回归测试；避免触碰同期 E2E `forbidden_changes` 造成混淆。
+- **⑤ 验收**：在最新 main 上 `go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...` 实测 0 发现且退出码 0（或剩余条目附逐条评审豁免记录）；`go build ./...`、`go vet ./...`、`gofmt -l .`（空输出）、`go test ./internal/repoguard -count=1` 与涉及包测试全绿；台账收口时把本单移入月度归档并在 §一 留 `> ✅` 指针。
+- **⑥ 边界**：core 仓内 `staticcheck` 报告涉及的 Go 源文件及对应测试文件；不动 `docs/test-plans/` 下任何计划/oracle 文件、不动 `.github/workflows/ci.yml` 与 `Makefile`（除非另立 CI 接线单获批）。
 
 ## 二、跨仓指针（不在本仓，勿双写）
 

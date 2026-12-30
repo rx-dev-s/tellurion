@@ -13,6 +13,9 @@
 #   3. 跑 TE-X1-02 的 503/200/401/403 矩阵，逐条输出 PASS/FAIL/BLOCKED 与
 #      真实退出码；
 #   4. 缺 token、缺服务、缺依赖命令一律非零退出，BLOCKED 不计 PASS。
+#   5. 矩阵 4（second_state_read_stocks_count）依赖开放态上游 data-service
+#      （docs/STACK-TEST-PREREQ.md §4.8）：无 token GET /stocks 非 200 时仅该格
+#      记 BLOCKED（不冒充 FAIL 也不计 PASS），其余格照常实测。
 #
 # 不改 auth 实现；若实测行为与文档不符，脚本 FAIL 并如实输出实际状态/响应。
 # Windows 无 bash 时按 docs/STACK-TEST-PREREQ.md §4.8 手工执行同样命令。
@@ -178,6 +181,7 @@ fi
 # ── 第二态依赖前置（隔离栈 PG + data / risk / broker）──────────────────
 SECOND_BLOCK=""
 SECOND_BLOCK_EXIT=2
+DATA_STOCKS_OPEN_BLOCK=""
 
 pre_code=$(curl -s --max-time 1 -o /dev/null -w '%{http_code}' "$SECOND_STATE_URL/healthz" 2>/dev/null)
 pre_rc=$?
@@ -196,6 +200,17 @@ if [ -z "$SECOND_BLOCK" ]; then
   if [ "$rc" -ne 0 ] || [ "$code" != "200" ]; then
     SECOND_BLOCK="data-service unreachable: GET ${DATA_SERVICE_URL%/}/healthz -> HTTP ${code} curl_exit=${rc}"
     SECOND_BLOCK_EXIT="$rc"
+  fi
+fi
+
+# /api/stocks/count 由 data-service GET /stocks 派生（handlers_proxy.go），§4.8 要求上游开放态。
+# 非开放态只影响矩阵 4，不放进 SECOND_BLOCK（避免误阻塞矩阵 1/2/3）。
+if [ -z "$SECOND_BLOCK" ]; then
+  probe="$(http_probe "${DATA_SERVICE_URL%/}/stocks")"
+  ds_code="${probe%:*}"
+  ds_rc="${probe##*:}"
+  if [ "$ds_rc" -ne 0 ] || [ "$ds_code" != "200" ]; then
+    DATA_STOCKS_OPEN_BLOCK="data-service GET /stocks open-read precondition unmet (docs/STACK-TEST-PREREQ.md §4.8 requires open-posture data-service): GET ${DATA_SERVICE_URL%/}/stocks -> HTTP ${ds_code} curl_exit=${ds_rc}"
   fi
 fi
 
@@ -362,19 +377,23 @@ else
       fi
 
       # ── 矩阵 4：第二态公开读面 /api/stocks/count → 200 ───────────────
-      status=$(curl -sS --max-time 15 -o "$BODY" -w '%{http_code}' \
-        "$SECOND_STATE_URL/api/stocks/count" 2>"$CURL_ERR")
-      rc=$?
-      count_val="$(json_get "$BODY" count)"
-      has_count=0; has_by=0; has_latest=0
-      json_has_key "$BODY" count && has_count=1
-      json_has_key "$BODY" by_status && has_by=1
-      json_has_key "$BODY" latest_date && has_latest=1
-      detail="expected=200 with count/by_status/latest_date; actual=HTTP ${status:-000} count=${count_val:-<none>} keys=${has_count}${has_by}${has_latest} curl_exit=${rc}"
-      if [ "$rc" -eq 0 ] && [ "$status" = "200" ] && [ "$has_count" -eq 1 ] && [ "$has_by" -eq 1 ] && [ "$has_latest" -eq 1 ] && printf '%s' "$count_val" | grep -Eq '^[0-9]+$'; then
-        record PASS second_state_read_stocks_count "$detail"
+      if [ -n "$DATA_STOCKS_OPEN_BLOCK" ]; then
+        record BLOCKED second_state_read_stocks_count "expected=200 with count/by_status/latest_date; $DATA_STOCKS_OPEN_BLOCK"
       else
-        record FAIL second_state_read_stocks_count "$detail"
+        status=$(curl -sS --max-time 15 -o "$BODY" -w '%{http_code}' \
+          "$SECOND_STATE_URL/api/stocks/count" 2>"$CURL_ERR")
+        rc=$?
+        count_val="$(json_get "$BODY" count)"
+        has_count=0; has_by=0; has_latest=0
+        json_has_key "$BODY" count && has_count=1
+        json_has_key "$BODY" by_status && has_by=1
+        json_has_key "$BODY" latest_date && has_latest=1
+        detail="expected=200 with count/by_status/latest_date; actual=HTTP ${status:-000} count=${count_val:-<none>} keys=${has_count}${has_by}${has_latest} curl_exit=${rc}"
+        if [ "$rc" -eq 0 ] && [ "$status" = "200" ] && [ "$has_count" -eq 1 ] && [ "$has_by" -eq 1 ] && [ "$has_latest" -eq 1 ] && printf '%s' "$count_val" | grep -Eq '^[0-9]+$'; then
+          record PASS second_state_read_stocks_count "$detail"
+        else
+          record FAIL second_state_read_stocks_count "$detail"
+        fi
       fi
     fi
   fi

@@ -297,8 +297,15 @@ curl -s -X POST http://127.0.0.1:8089/api/risk/resolve \
 `data-service`（`8081`）、`broker`（`8091`）、`risk`（`8089`，若
 `RISK_SERVICE_RESOLVE_ENABLED=true`）。`/api/stocks/count` 会反代 data-service，
 所以 data-service 必须是**开放态**（隔离栈默认）；若它配了 `JWT_SECRET`，第二态无 token
-转发会得到上游 401 → core 502，这不是本矩阵的通过条件。夹具（§4.7）不是第二态矩阵的必需项，
-空库 `count=0` 仍返回 200。
+转发会得到上游 401 → core 502，这不是本矩阵的通过条件。`second-state-smoke.sh` 除
+`/healthz` 外会额外探测无 token `GET ${DATA_SERVICE_URL%/}/stocks`（core 由该端点派生
+`/api/stocks/count`）：非 `200`（或 curl 非零）时**仅** `second_state_read_stocks_count`
+记 `BLOCKED`（不冒充 FAIL 也不计 PASS，无 FAIL 时脚本 `overall_exit=2`），矩阵 1/2/3 与
+全闸对照照常实测。注意根 `docker-compose.yml` 的 `data-service` 有
+`JWT_SECRET: ${JWT_SECRET:-}`——若 shell 全局导出了 `JWT_SECRET`，`docker compose up`
+会把它一并传给 `data-service` 使其落入第 1 态；要保持本节默认开放态，可在仓外 override
+给 `data-service.environment` 单独设 `JWT_SECRET: ""`（不改动仓内 compose 文件）。
+夹具（§4.7）不是第二态矩阵的必需项，空库 `count=0` 仍返回 200。
 
 **端口 / 容器冲突处理**：
 
@@ -461,7 +468,9 @@ bash deploy/scripts/second-state-smoke.sh
 校验启动日志为降级态；逐条执行上面的 503 / 200 / 401 / 403 矩阵并输出
 `PASS` / `FAIL` / `BLOCKED` 与真实 `curl_exit`；最后打印 `overall_exit`。
 缺 `E2E_FULL_AUTH_URL`、缺 `E2E_VIEWER_TOKEN`、缺 data / risk / broker / PG 或端口被占，
-一律输出 `BLOCKED` 并非零退出——**不得把 BLOCKED 记成 pass**。可覆盖的 env 与
+一律输出 `BLOCKED` 并非零退出——**不得把 BLOCKED 记成 pass**。上游 data-service 可达
+但无 token `GET /stocks` 非 200（非开放态）时，仅 `second_state_read_stocks_count` 记
+`BLOCKED`（无 FAIL 时 `overall_exit=2`），其余格照常实测。可覆盖的 env 与
 §4.8.1 同名（如 `SECOND_STATE_PORT`、`DATABASE_PORT`、`DATA_SERVICE_URL` 等）。
 若实测状态码 / 响应体与上表不符，脚本按实际输出记 `FAIL`（非零）；这是缺陷，**不要**
 改文档或 auth 实现去迁就结果，按缺陷登记。
