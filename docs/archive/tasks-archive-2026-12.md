@@ -3294,3 +3294,21 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
 - **⑦ 边界**：只改 reference run 账本的写入语义与错误映射；`run_provenance` / `run.backtest_results` / 订单链 / `clipSubmission` 零改动。
 - **交付**：PR [#65](https://github.com/rx-dev-s/tellurion/pull/65)（分支 `trae/p0-reference-run-metrics-conflict`），merge `25207e17743f13cbcf777b4103c57e065f526b3a`（2026-12-18）。
 - **CI 验证结论**：run `50159155978`（head `5cdd5a6`）`success`；Build & Test 的 `Test`、`Integration tag tests`、`gofmt`、`Apply core migrations` 全部通过；另 Doc link check / agent-compat / NT sidecar / Dual-run alignment gate / Docker image build 均通过。真库腿（`TestIntegration_ReferenceRuns_MetricsDriftIsConflict` / `TestReferenceRunDB_BlacklistAnnounceTimeBackfill`）在 CI 的已迁移库上实际执行。
+## 2026-12-31 台账归档搬入（G0 阻塞修复）
+
+<a id="task-CORE-AUTH-BOOTSTRAP-LOCK-GUARD"></a>
+### CORE-AUTH-BOOTSTRAP-LOCK-GUARD · 修复 G0 引导锁测试在 `-race` 下的假护栏与 10s 超时误红 ✅ 2026-12-31 收口（分支 `fix/auth-bootstrap-lock-guard`，PR 合并信息见活跃层指针行更新）
+
+- **① 目标**：让 `TP-G0-02`（`make test`）真正测到 `CreateFirstAdmin` 对 `bootstrapLockKey`（7215001）事务级咨询锁的串行化，消除 `-race` 下 bcrypt 前算导致的空判据假护栏，以及满载调度下释放锁后固定 10s 硬超时的环境性误红。
+- **② 上下文与冻结契约**：`TP-G0-02` 定义于 `docs/test-plans/v3.yaml` L52（`v3.yaml` sha256 `6a20dbd7…5471` 一字未动，oracle「退出码 0；覆盖率输出 total ≥ 67%、pkg/backtest ≥ 77%」不变），门禁地位见 `docs/test-plans/v3-e2e.md` §1 F 层与 §8 入口 1。2026-12-31 QA（池 A 宿主 8 核 + K3s 常驻负载）两次全量 `make test`（attempt 1 908s、attempt 2 788s solo）均仅在 `pkg/auth` 的 `TestCreateFirstAdmin_SerialisedByAdvisoryLock` 报 `放开锁之后 CreateFirstAdmin 仍未返回`（精确 10.60s），其余包全绿、`pkg/backtest` 覆盖率 83.6%、已有 `coverage.out` 总覆盖率 76.8%；GitHub Actions 同 commit `7b7f82c` 为 success。诊断实证：纯 `bcrypt(cost 12)` 在 `-race` 下实测 3.31～3.42s，而 `CreateFirstAdmin` 按 `auth.go:339-354` 设计先 bcrypt 再开事务取 `pg_advisory_xact_lock`，故旧断言「500ms 未返回即证明等锁」在 `-race` 下恒在 bcrypt 内成立（锁被替换/删除照样绿），且两次释放锁后的收尾在全量并发负载下超过 10s（释放后为何超 10s 的负载/锁竞争权重未抓 `pg_locks` 快照，如实记未定论）。
+- **③ 要求（改动）**：仅改 `pkg/auth/bootstrap_test.go` 的 `TestCreateFirstAdmin_SerialisedByAdvisoryLock`：以 `pg_stat_activity` 轮询（条件 `pid <> holderPID AND wait_event_type = 'Lock' AND wait_event = 'advisory' AND query = $2`，`query` 精确等于 `SELECT pg_advisory_xact_lock($1)`；50ms 间隔、30s 观测预算；每轮先非阻塞查 `<-done`，提前返回立即 `t.Fatalf`）实证后端确实阻塞在该锁 SQL 上；在 `release()` 前再次确认 `<-done` 未到达且该 `pid` 仍处于 `advisory` 锁等待态；放行后断言原有成功结果（`NoError`、`NotNil`、`RoleAdmin`），收尾等待预算调整为 30s。注释同步说明为何不用固定 500ms 睡眠。
+- **④ 约束与非目标**：零改 `pkg/auth/auth.go` 及任何生产代码（先 hash 后取锁的临界区设计保持不变）；不改 `docs/test-plans/v3.yaml`、`v3-e2e.yaml` 及任何 E2E `forbidden_changes` 文件（本单为 G0 单测修复，非某条 E2E 用例的 oracle 改动）；不放宽断言、不引入新 `t.Skip`、不改鉴权策略/角色/错误码/表结构/迁移/配置键/flag/部署文件。真库验证只连一次性 `tellurion_test_*` 库，测后销毁。
+- **⑤ 验收（2026-12-31 在 QA 真 PG 与 `-race` 容器工具链 `pool-a/g0-toolchain:bookworm-py` 实测）**：一次性库 `tellurion_test_authguard_1798660293`（`go run ./tools/ci/applymigrations` rc=0；测试结束后已 `DROP DATABASE ... WITH (FORCE)`，`tellurion_test_*` 库残留计数 = 0，池 A 业务库 `tellurion_e2e_38a7ed8b` 迁移仍为 `count=159`、`max(applied_at)=2026-12-30 18:40:24.431603+00` 未变；证据原件在 QA `/home/ruoxi/qa-e2e-poolA/evidence/fix-pr-a/`）：
+  1. 反证旧护栏为空判据（破坏验证基线）：未改测试 + `auth.go` 锁参数改为 `bootstrapLockKey+1`（错锁变异）⇒ **rc=0，3/3 PASS**（14s，`T2-oldtest-wronglockkey.log`）——旧测试对锁失效完全无感。
+  2. 新测试 + 错锁 key（`bootstrapLockKey+1`）变异 ⇒ **rc=1，6s 内精确变红**：`bootstrap_test.go:228: CreateFirstAdmin 没有等锁就返回了`（`T3-newtest-wronglockkey.log`）。
+  3. 新测试 + 整段删除 `pg_advisory_xact_lock` 调用 ⇒ **rc=1，6s 内精确变红**在同一行断言（`T4-newtest-lockdeleted.log`）。
+  4. 新测试对未改 `auth.go` 真锁 `-race -count=5` ⇒ **rc=0，5/5 PASS**（73s 含首次 `-race` 编译，`T1-new-genuine-race-count5.log`）。
+  5. 新测试在 `--cpus=2` CPU 饥饿约束下 `-race -count=5` ⇒ **rc=0，5/5 PASS**（20s，`T5-newtest-cpus2-count5.log`）。
+  6. `pkg/auth` 整包连真库 `-race -count=1` 全量执行 ⇒ **rc=0，PASS**（16s，`T6-full-pkg-auth-race.log`）。
+  7. 工程门禁：本机 `gofmt -l` 空输出、`go vet ./pkg/auth/...` rc=0；`internal/repoguard` 台账计数守卫与 `python tools/check_doc_links.py --include-archive` 通过；GitHub PR CI 全绿后合入 main，再于池 A 重跑 G0 完整 `TP-G0-02`。
+- **⑥ 边界**：只动测试同步观测与超时余量，不改任何被测生产语义；`staticcheck` 48 条发现按 2026-12-31 主任裁决以 `v3.yaml` G0 5 条为准作单列观察项，不在本单内处理也不卡 Round A 门禁。
