@@ -22,19 +22,25 @@
 # 宿主端口与默认栈一致（8081/8085/8086/8087/8088/8089/8090/8091），PG 额外
 # 发布 127.0.0.1:15432 便于 psql；起本栈前先 `docker compose --profile full stop`
 # 让出端口。完整前提见 docs/STACK-TEST-PREREQ.md。
+#
+# 2026-12-31 CORE-E2E-DBNAME-01（v1.3）：库名参数化为 `${E2E_DB_NAME:-tellurion}`
+# （PG 的 POSTGRES_DB / healthcheck 与八个有库服务的 DSN / DATABASE_DATABASE 同源）。
+# 不设该变量时行为与旧版完全一致（库名 tellurion）；隔离真栈推荐起栈时注入
+# `E2E_DB_NAME=tellurion_e2e_<runid>`，TE-J1-03 / TE-J8-01 runner 使用同名变量并
+# 断言其等于 analysis-service 容器环境 DATABASE_DATABASE（不一致直接前置失败）。
 services:
   pg:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: tellurion
+      POSTGRES_DB: ${E2E_DB_NAME:-tellurion}
     ports:
       - "127.0.0.1:15432:5432"
     volumes:
       - next-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d tellurion"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${E2E_DB_NAME:-tellurion}"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -42,7 +48,7 @@ services:
 
   data-service:
     environment:
-      DATABASE_URL: postgres://postgres:postgres@pg:5432/tellurion?sslmode=disable
+      DATABASE_URL: postgres://postgres:postgres@pg:5432/${E2E_DB_NAME:-tellurion}?sslmode=disable
       # 本栈是 v2 之前的栈：pg 是 postgres:16-alpine，**没有** TimescaleDB。
       # data-service 的宽表启动门（ADR-047 D3）默认 required、扩展缺失即拒起，
       # 所以这里显式关掉，否则本栈一旦被 recreate 就起不来。
@@ -60,7 +66,7 @@ services:
       DATABASE_PORT: "5432"
       DATABASE_USER: postgres
       DATABASE_PASSWORD: postgres
-      DATABASE_DATABASE: tellurion
+      DATABASE_DATABASE: ${E2E_DB_NAME:-tellurion}
       # 限流**故意不在这里写死**：`TestCompose_DefaultRateLimitIs100AndOverridable`
       # 禁止部署面出现写死的 100000（那会让 env 覆盖变成安慰剂）。高额度由起栈
       # 命令行给：`RATE_LIMIT_PER_MINUTE=100000 docker compose ... up`，见
@@ -117,35 +123,35 @@ services:
       DATABASE_PORT: "5432"
       DATABASE_USER: postgres
       DATABASE_PASSWORD: postgres
-      DATABASE_DATABASE: tellurion
+      DATABASE_DATABASE: ${E2E_DB_NAME:-tellurion}
     depends_on:
       pg:
         condition: service_healthy
 
   risk:
     environment:
-      RISK_DATABASE_URL: postgres://postgres:postgres@pg:5432/tellurion?sslmode=disable
+      RISK_DATABASE_URL: postgres://postgres:postgres@pg:5432/${E2E_DB_NAME:-tellurion}?sslmode=disable
     depends_on:
       pg:
         condition: service_healthy
 
   strategy:
     environment:
-      STRATEGY_DATABASE_URL: postgres://postgres:postgres@pg:5432/tellurion?sslmode=disable
+      STRATEGY_DATABASE_URL: postgres://postgres:postgres@pg:5432/${E2E_DB_NAME:-tellurion}?sslmode=disable
     depends_on:
       pg:
         condition: service_healthy
 
   analytics:
     environment:
-      ANALYTICS_DATABASE_DSN: postgres://postgres:postgres@pg:5432/tellurion?sslmode=disable
+      ANALYTICS_DATABASE_DSN: postgres://postgres:postgres@pg:5432/${E2E_DB_NAME:-tellurion}?sslmode=disable
     depends_on:
       pg:
         condition: service_healthy
 
   orchestration:
     environment:
-      ORCHESTRATION_DSN: postgres://postgres:postgres@pg:5432/tellurion?sslmode=disable
+      ORCHESTRATION_DSN: postgres://postgres:postgres@pg:5432/${E2E_DB_NAME:-tellurion}?sslmode=disable
     depends_on:
       pg:
         condition: service_healthy
@@ -156,7 +162,7 @@ services:
     # 复用同一份 core 镜像（Dockerfile.service 已构建 /app/paperday）。
     image: ${CORE_IMAGE:-tellurion-core:head}
     environment:
-      DATABASE_URL: postgres://postgres:postgres@pg:5432/tellurion?sslmode=disable
+      DATABASE_URL: postgres://postgres:postgres@pg:5432/${E2E_DB_NAME:-tellurion}?sslmode=disable
       DATABASE_HOST: pg
       DATABASE_PORT: "5432"
     depends_on:
@@ -174,7 +180,7 @@ services:
       DATABASE_PORT: "5432"
       DATABASE_USER: postgres
       DATABASE_PASSWORD: postgres
-      DATABASE_DATABASE: tellurion
+      DATABASE_DATABASE: ${E2E_DB_NAME:-tellurion}
       # worker 与 core 用同一套 risk 快照口径：漏开 resolve 时日频 go 引擎 run 会以
       # risk_rules_unavailable 失败（空 risk_rules_hash 不再是合法结果；默认 k3_after
       # 走 event_kernel，身份记 quant.reference_runs，见 STACK-TEST-PREREQ §5.3）。

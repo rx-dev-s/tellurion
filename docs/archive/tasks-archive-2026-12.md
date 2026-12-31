@@ -3330,3 +3330,18 @@ worktree / `%TEMP%` 副本里做，共享工作树 `git status` 干净。
   - **Leg B（正向：开放态上游，6/6 PASS）**：不动池 A 现有容器，用同一镜像 `pool-a/tellurion-data:38a7ed8b` 在 `tellurion-next_default` 网络另起临时容器 `pool-a-ds-open-prb`（发布 `127.0.0.1:18081:8081`，env 剔除 `JWT_SECRET` 并显式 `JWT_SECRET=`），实测 `/healthz` 200 且无 token `GET http://127.0.0.1:18081/stocks` = **200**；`DATA_SERVICE_URL=http://127.0.0.1:18081` 跑同一脚本，3s 结束，脚本 rc=**0**：6 格全部 PASS（`second_state_read_stocks_count` 实测 `HTTP 200 count=0 keys=111`，印证空库 `count=0` 仍 200），`summary: passed=6 failed=0 blocked=0`、`overall_exit=0`。
   - 清理与卫生：测试结束临时容器 `pool-a-ds-open-prb` 已 `docker rm -f` 删除、0600 临时 env 文件与 `/tmp` scratch 目录已删除、端口 `18081` 与 `18085` 均已释放；池 A 仍为 10 个容器，业务库 `core_schema_migrations` `count=159`、`max(applied_at)=2026-12-30 18:40:24.431603+00` 未变；远端与本地拉回日志经 JWT 正则扫描均为 0 命中。
 - **⑥ 边界**：只改 `deploy/scripts/second-state-smoke.sh` 的前置探测与 `docs/STACK-TEST-PREREQ.md` §4.8/§4.8.4 说明及台账；不改 `data-service` 鉴权实现或仓内 compose 默认鉴权配置；池 A 的 `data-service` 开放态调整与 TE-X1-02 正式 G0 重验在池 A 镜像重建后的干净 G0 中执行（本单 QA 验证使用临时容器，不篡改池 A 运行态）。
+
+## 2026-12-31 台账归档搬入（TE-X5-03 oracle 等价化单收口）
+
+<a id="task-CORE-E2E-X503-ORACLE-01"></a>
+### CORE-E2E-X503-ORACLE-01 · TE-X5-03 oracle 第 3 子句改为可观测等价判据（EngineVersionStamp 与 BUILD_COMMIT 同源） ✅ 2026-12-31 收口（v1.3 计划修订 + QA 池 A 复跑 pass）
+
+> 档 V3.0 综合测试（测试计划 / 接口契约） · 来源：2026-12-31 Round A `TE-X5-03` `inconclusive` 复核（`quant.run_provenance` 在 `k3_after` 下恒 0 行，原 oracle 第 3 子句不可观测） · 建议顺序：与 `CORE-E2E-DBNAME-01` 同批 v1.3 计划修订（仅计划与文档）→ QA 重跑 · 跨仓依赖：无（探针 `tools/ci/versionstamp` 与 `pkg/backtest.EngineVersionStamp` 均在 core 本仓）
+
+- **① 目标**：把 `docs/test-plans/v3-e2e.yaml` 的 `TE-X5-03` oracle 第 3 子句从依赖 `quant.run_provenance.engine_version`（当前 `k3_after` 下日频 go 引擎被 `validateRunAuthority` 拒绝、event_kernel 只写 `quant.reference_runs`，该表恒 0 行）改为当前设计下可观测的等价判据：用与镜像同源 ldflags（`-X tellurion/pkg/backtest.versionOverride=$BUILD_COMMIT`）构建运行 `tools/ci/versionstamp`，断言 `EngineVersionStamp()==BUILD_COMMIT` 且 `source=versionOverride`；保留 `/healthz.commit == BUILD_COMMIT`、`TestModuleVersionReadsBuildInfo` 与 `docker inspect` 镜像 id 留档。
+- **② 上下文**：Round A（2026-12-31，QA 池 A）`TE-X5-03` runner 退出码 0、前两子句通过，但 oracle 第 3 子句查 `run_provenance` 0 行；`meta.current_facts` 2026-12-18 隔离栈实测已记「默认 k3_after 的 event_kernel 只写 quant.reference_runs，不写 quant.run_provenance」。`Dockerfile.service` 同时注入 `main.Commit` 与 `tellurion/pkg/backtest.versionOverride`，`cmd/analysis` 启动日志已按 `EngineVersionStamp()` 记录 `engine_version`/`engine_version_source`。
+- **③ 要求**：走正式计划修订（与 `CORE-E2E-DBNAME-01` 同批 v1.3，PR 内仅计划文件与文档，无业务实现改动）；`oracle` 第 3 子句与 `runner` 同步更新；`v3-e2e.md` 版本号/§14.9 记修订与逐句对照；不放宽其余判据。
+- **④ 约束与非目标**：不改 `docs/test-plans/v3.yaml`；不改业务代码；`negative_control` 仍为 `gap`（不顺手改状态）；不得把 `run_provenance` 0 行说成通过或删除该事实。
+- **⑤ 验收**：PR diff 仅含计划与文档；QA 池 A 用 v1.3 runner 重跑 `TE-X5-03`，`versionstamp.txt` 含 `engine_version=$BUILD_COMMIT` 与 `source=versionOverride`，`module-version.json` 目标测试 `pass` 无 skip/fail，`/healthz.commit == BUILD_COMMIT`，证据三件套与 sha256 齐全。
+- **⑥ 边界**：仅 core 计划/文档；探针与派生逻辑沿用既有 `tools/ci/versionstamp` 与 `pkg/backtest.EngineVersionStamp`，不新增第二套口径。
+- **施工记录（2026-12-31）**：v1.3 计划修订已落（与 `CORE-E2E-DBNAME-01` 同批，分支 `planfix/round-a-inconclusive-closure`，提交 `e60eab59b003039abbe3b43085429b23eb68b96d`，已推 `rx-dev-s/tellurion`）；QA 池 A 复跑（证据 `~/qa-e2e-poolA/evidence/inconclusive-fix-20261231T101403Z`，`BUILD_COMMIT=d5c33a0b47a181c3eea2491f850790fcf9724a20`，`sha256.txt` 44 项）**pass**：runner 退出码 0，`versionstamp.txt` 为 `engine_version=d5c33a0b47a181c3eea2491f850790fcf9724a20` + `source=versionOverride`，`/healthz.commit == BUILD_COMMIT`，`TestModuleVersionReadsBuildInfo` pass 无 skip/fail，`image-id.txt` 由 `docker inspect` 留档并与活容器一致（`/healthz` 无 image_digest/image_revision，不作对拍声明）；`negative_control` 仍为 `gap`；独立 verifier 裁决 pass、脱敏扫描 clean。

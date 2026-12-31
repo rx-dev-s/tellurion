@@ -449,7 +449,7 @@ verified-by: 2026-12-18 `CORE-STACK-SECOND-STATE-RECIPE` 交付 TE-X1-02 第二�
   3. 逐轮测试报告与独立 verifier 签发件：G0 preroll 报告、A1/A2/Round B/Full 各轮五态分项计数（`pass`/`fail`/`blocked`/`skipped`/`inconclusive`，`ci=gate` 与 `ci=diagnostic` 分列、`layer` 白/灰/黑与 `execution_form` 分列、三态与五态分列）、P0 负控逐条结果（8 bound 独立 worktree 红→绿证据，78 gap 清单）；所有 `fail` 按 §9.8/§12.3 给出预期 vs 实际、复现命令、commit 与回仓工单号，`blocked`/`skipped`/`inconclusive` 均带 reason 与重开条件/owner；池 B 部分若未完成须明确标「未就绪/未执行」，不得写成通过。
 - **⑥ 边界**：本单负责 QA 执行环境建设、用例执行、证据归档与缺陷/缺口回仓登记。被测业务代码缺陷修复在各归属仓（core 按 §9.8/§12.3 另立缺陷单）独立 commit；库名/容器名硬编码冲突与计划参数化修订归 `CORE-E2E-DBNAME-01`；devkit 工具代码改动归 tellurion-devkit 仓（遵守该仓「默认只本地提交、是否 push 由人决定」规则）；`qa-e2e` namespace 与 K3s 部署清单改动在 homelab-terraform / k8s-gitops 仓各自走 PR 与台账，本单只登记跨仓依赖指针。
 
-### CORE-E2E-DBNAME-01 · 解决 isolateddb 库名白名单与 TE-J1-03/TE-J8-01 硬编码 `tellurion` 冲突 [P1] ⬜ 2026-12-31 立单
+### CORE-E2E-DBNAME-01 · 解决 isolateddb 库名白名单与 TE-J1-03/TE-J8-01 硬编码 `tellurion` 冲突 [P1] 🔶 2026-12-31 v1.3 计划修订已落；TE-J1-03 QA 正控+负控 pass，TE-J8-01（full）待跑
 
 > 档 V3.0 综合测试（测试计划 / 接口契约） · 来源：2026-12-31 对 core/devkit `origin/main` 的只读核查（`docs/test-plans/v3-e2e.md` §14.3） · 建议顺序：独立计划修订 PR（仅计划与 compose override，不带业务实现）评审合入后，在 `CORE-E2E-QA-EXEC-01` 池 A 回归验证 · 跨仓依赖：tellurion-devkit（`internal/isolateddb/dsn.go` 守卫、`docs/v3-e2e-test-interfaces.md` 接口说明）
 
@@ -464,6 +464,10 @@ verified-by: 2026-12-18 `CORE-STACK-SECOND-STATE-RECIPE` 交付 TE-X1-02 第二�
   2. 池 A 真栈实证（QA）：在业务库名为 `tellurion_e2e_<runid>` 的隔离栈上，`fixture-loader`/`db-observer`（`TE-J2-01` 等）与 `TE-J1-03`、`TE-J8-01` 的 runner 都明确连接并操作**同一个业务库 `tellurion_e2e_<runid>`**（日志含实际库名证据，无其他 `tellurion` 充数库参与断言）；两条用例按各自 oracle 真实跑出 `pass` 或如实记录业务结果，三件套齐全；
   3. 负控验证：`TE-J1-03`（bound）在隔离临时窗口用参数化后的 `negative_control` 在独立副本/临时库改坏→目标断言变红→还原→变绿，证据含真实退出码；同时核对 `TE-J8-01` 若仍为 gap 则如实保留 `gap` 标签，不顺手改状态为 `bound`。
 - **⑥ 边界**：core 侧范围仅限 `docs/test-plans/v3-e2e.yaml` 对应两条 runner/负控与元数据版本同步、`deploy/compose/isolated-test.override.yml`（或新增并列 override）参数化、`docs/test-plans/v3-e2e.md` 对应章节更新，全部经 PR 评审，不与任何业务代码修复混在一个 commit。devkit `internal/isolateddb` 代码与测试归 tellurion-devkit 仓，本单不默认修改；其余 `http-flow`/`script-static` 用例不在本单改动范围。
+- **施工记录（2026-12-31）**：v1.3 计划修订已落（分支 `planfix/round-a-inconclusive-closure`，提交 `e60eab59b003039abbe3b43085429b23eb68b96d`，已推 `rx-dev-s/tellurion`）：`isolated-test.override.yml` 库名参数化为 `${E2E_DB_NAME:-tellurion}`；`TE-J1-03`/`TE-J8-01` runner 与 `TE-J1-03` `negative_control.apply` 参数化 `E2E_DB_NAME`/`E2E_PG_CONTAINER`/`E2E_COMPOSE_PROJECT`/`E2E_SERVICE_CONTAINER` 并前置校验服务库一致；`TE-J1-03` 补 `TEST_DATABASE_DSN` 前置与 `-run` 正则修正；`v3-e2e.md` 升 v1.3 并补 §14.9 对照表；oracle 数值/逻辑断言零变化。
+  - **QA 池 A 实证（2026-12-31，业务库 `tellurion_e2e_38a7ed8b`，`BUILD_COMMIT=d5c33a0b47a181c3eea2491f850790fcf9724a20`，证据 QA `~/qa-e2e-poolA/evidence/inconclusive-fix-20261231T101403Z`，`sha256.txt` 44 项）**：`TE-J1-03` **pass** —— runner 退出码 0，`db=tellurion_e2e_38a7ed8b`、`service_db=tellurion_e2e_38a7ed8b`、`migration_count=159`、`max_applied_unchanged=2026-12-30 18:40:24.431603+00`（与重启前一致），storage 7 条（6 条 `TestPlanMigrations*` + `TestNewestMigrationIsLast`）+ paperday 1 条测试全 pass 无 skip/fail，`run_actions=8`；bound 负控 **pass** —— 独立临时库 `tellurion_e2e_neg_j103`（克隆业务库 schema + `core_schema_migrations`）+ 临时容器 `tellurion-neg-analysis-service`（`DATABASE_DATABASE=<tmp>`）上逐字执行 `negative_control.apply` 后 count=160 → runner 退出码 1（停在 count 断言，未触发 restart）→ 删除该行还原 count=159 → runner 退出码 0（8 测试全 pass），业务库账本全程未变，临时库/临时容器/`tellurion_test_j103` 已清理。`TE-J8-01`（`phase: full`）未在本轮重跑，保留待办。
+
+> ✅ 2026-12-31 `CORE-E2E-X503-ORACLE-01` · TE-X5-03 oracle 第 3 子句等价化（v1.3）已落地并在 QA 池 A 复跑 pass（`engine_version=d5c33a0b…` / `source=versionOverride`）；原文与施工记录见 [归档 · TE-X5-03 oracle 等价化单收口](archive/tasks-archive-2026-12.md#task-CORE-E2E-X503-ORACLE-01)。
 
 ### CORE-STATICCHECK-BASELINE · 清理存量 staticcheck 48 条发现基线（单列观察项，不卡 v3.yaml G0 5 条门禁） [P2] ⬜
 
