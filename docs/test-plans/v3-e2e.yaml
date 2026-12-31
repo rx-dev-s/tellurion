@@ -1,7 +1,7 @@
 meta:
   plan_id: v3-e2e
   repo: tellurion
-  version: 1.3.0
+  version: "1.3.1"
   date: '2026-12-31'
   owner: 测试工程师（主笔）；产品与开发评审 52 条并入 v1.1
   baseline: tellurion-docs:docs/design/v3-0-target-design-whitepaper.md
@@ -219,27 +219,22 @@ meta:
       gray: 11
       black: 6
     round_a_count: 25
-  blocked_count: 16
+  blocked_count: 11
   blocked_summary:
-    repo-not-mounted:
-    - TE-J7-03
-    - TE-J7-04
-    - TE-J12-03
-    - TE-J12-04
-    - TE-X5-02
-    - TE-X5-04
-    - TE-J6-06
     test-interface-missing:
-    - TE-J4-03
-    - TE-J5-02
-    - TE-J5-04
-    - TE-J11-02
-    - TE-J11-05
-    - TE-J11-06
-    - TE-X4-03
-    - TE-J5-06
-    devkit-not-wired:
-    - TE-X3-04
+      - TE-J11-05
+      - TE-J11-06
+      - TE-J5-02
+      - TE-J5-06
+    oracle-coverage-gap:
+      - TE-J12-03
+      - TE-J12-04
+      - TE-J6-06
+      - TE-X5-04
+    devkit-phase2:
+      - TE-J5-04
+      - TE-X3-04
+      - TE-X4-03
   negative_control_gaps:
   - TE-J1-02
   - TE-J10-01
@@ -569,7 +564,7 @@ cases:
   owner_gate:
     required: true
     scope: 真栈未实跑前只记前置；不得把静态检查写成真栈通过
-  runner: |-
+  runner: |
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J2-01"; mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
@@ -628,6 +623,7 @@ cases:
     b=ident.get('binding'); assert isinstance(b,dict), ident
     assert b.get('status') in ('bound','unbound'), b
     if b['status']=='unbound': assert b.get('reason'), b
+    if b['status']=='bound': assert any(b[k]['status']=='bound' for k in ['definition_hash','protocol_hash','universe_ref','label_ref']), b
     for k in ['definition_hash','protocol_hash','universe_ref','label_ref']:
         e=b.get(k); assert isinstance(e,dict) and e.get('key')==k, (k,e)
         assert e.get('status') in ('bound','unbound'), (k,e)
@@ -637,10 +633,10 @@ cases:
     PY
     ( cd "$DEVKIT" && go run ./cmd/db-observer --template run_provenance --run-id "$RID" --dsn "$DB_OBSERVER_DSN" ) > "$E/run-provenance.json"
     jq -e '.ok == true and .row_count == 0' "$E/run-provenance.json"
-    pcode=$(curl -sS -o "$E/provenance-resp.json" -w '%{http_code}' "http://127.0.0.1:8085/api/backtest/$RID/provenance")
+    pcode=$(curl -sS -o "$E/provenance-resp.json" -w '%{http_code}' "http://127.0.0.1:8085/api/backtest/$RID/provenance" -H "Authorization: Bearer $E2E_USER_TOKEN")
     test "$pcode" = "404"
     jq -e '.code=="job_not_found"' "$E/provenance-resp.json"
-    curl -sf "http://127.0.0.1:8085/api/backtest/$RID/report" > "$E/report.json"
+    curl -sf "http://127.0.0.1:8085/api/backtest/$RID/report" -H "Authorization: Bearer $E2E_USER_TOKEN" > "$E/report.json"
     jq -S '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' "$E/resp.json" > "$E/post5.json"
     jq -S '{total_return,annual_return,sharpe_ratio,max_drawdown,total_trades}' "$E/report.json" > "$E/report5.json"
     diff -u "$E/post5.json" "$E/report5.json"
@@ -1174,7 +1170,9 @@ cases:
   priority: P1
   env: isolated-stack
   preconditions:
-  - core :8085 可写；/api/expression/validate 已挂载
+    - "core :8085 可写；/api/expression/validate 已挂载"
+    - "persona/token 工厂已交付（tellurion-devkit:cmd/persona-token），执行时注入有效 E2E_USER_TOKEN（runner 内含 ${E2E_USER_TOKEN:?} 硬必填）。"
+    - "known_defect 未修前本条（ci=diagnostic）预期 fail：池 A 实测 POST /api/expression/validate 对顶层 unknown_field 返回 HTTP 200（已登记 CORE-API-UNKNOWN-FIELD-01），不冒充 pass、不阻断 gate。"
   steps:
   - POST /api/expression/validate 带未知字段
   - POST /api/backtest 带格式错误 definition_hash 或未知枚举
@@ -1211,15 +1209,13 @@ cases:
     echo "http_code=$code" | tee "$E/summary.txt"
     test "$code" = "400"
     jq -e '(.error // .message // .code // "") | test("unknown_field")' "$E/resp.json" 2>&1 | tee "$E/assert.log"
-  availability: blocked
+  availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J4-03/
   known_defect: core API 顶层未知字段未过滤，返回 200；修复后转 gate
-  blocked_reason: 'test-interface-missing: persona/token 工厂未交付（E2E_USER_TOKEN 需人工注入）'
-  reopen_condition: 交付 persona/token 工厂后执行 400 断言；当前已登记为 known-defect diagnostic
 - id: TE-J4-04
   goal: 采纳/晋级审批不可自批：agent 身份被拒，人类 reviewer 与 approver 分离
   layer: gray
@@ -1340,7 +1336,8 @@ cases:
   priority: P1
   env: isolated-stack
   preconditions:
-  - 隔离栈 healthy；已认证 token
+    - "core analysis-service 在 127.0.0.1:8085 healthy，E2E_USER_TOKEN 可由 persona/token 工厂签发（devkit cmd/persona-token 已交付，不再是阻塞项）。"
+    - "保留 blocked 的真实原因见 blocked_reason / reopen_condition（runner 字段 schema 过时导致断言串不匹配 + oracle 合法请求 200 子句未覆盖）；walkforward 的 DisallowUnknownFields 本身已实测生效（400）。"
   steps:
   - POST /api/walkforward 带未知字段
   - POST /api/walkforward 带非法枚举/未知参数键
@@ -1383,8 +1380,8 @@ cases:
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J5-02/
-  blocked_reason: 'test-interface-missing: persona/token 工厂未交付（E2E_USER_TOKEN 需人工注入）'
-  reopen_condition: 交付 persona/token 工厂后执行 400 断言
+  blocked_reason: "test-interface-missing: runner 字段 schema 与 oracle 子句缺口（persona/token 工厂已交付，不再构成阻塞）。① runner 请求体带过时字段 windows，触发 walkforward DisallowUnknownFields 先报 json: unknown field \"windows\"（池 A 实测 HTTP 400、0 落库已生效），但 runner 的 jq 断言 test(\"unknown_field\")（下划线）匹配不到标准库错误串 \"unknown field\"（空格），故 HTTP=400 却 exit=1；② oracle 要求「未知字段返回 400 并点名具体字段；不产生任何后台任务或落库行；合法请求 200」，runner 未覆盖合法请求 200 子句，且未用独立对拍证明 0 新增落库行。"
+  reopen_condition: "走正式计划修订 PR（不改 oracle）：① runner 改用 walkForwardRequestPayload 合法字段集（strategy/stock_pool/start_date/end_date/initial_capital/walk_forward_params/purge_embargo 且 purge_embargo 非空合法）+ 一个明确顶层未知字段，断言 http_code=400 且响应含该未知字段名（使 test(\"unknown_field\") 或等价字段名断言成立），并用 db-observer/psql 独立核对请求前后业务表行数增量为 0；② 另发一条合法请求断言 HTTP 200 且返回有效报告（注意服务端测试窗锁对同一 identity 的幂等/冲突语义，写明窗口隔离方式）。经池 A 实证后重开。"
 - id: TE-J5-03
   goal: 异步批量/WFA 路径的幂等与冲突语义（handler 进程内，非真 worker）
   layer: gray
@@ -1662,20 +1659,163 @@ cases:
   owner_gate:
     required: true
     scope: '真栈复验未跑；黑名单 not_enabled 属预期（另有 tradability_check: not_configured），需 owner 确认后再判'
-  runner: |-
+  runner: |
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J6-03"; mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
     DEVKIT="${WORKSPACE:?}/tellurion-devkit"
-    FIXTURE="$PWD/docs/test-plans/fixtures/j6-03-manual-order.json"
+    ORIG_FIXTURE="$PWD/docs/test-plans/fixtures/j6-03-manual-order.json"
+    FIXTURE="${TMPDIR:-/tmp}/j603-shifted-${RUN_ID:-local}.json"
+    python3 - "$ORIG_FIXTURE" "$FIXTURE" "$E/time-shift.json" <<'PYSHIFT'
+    import json, sys, re, os, hashlib
+    from datetime import datetime, timedelta, timezone
+
+    src, dst, meta_path = sys.argv[1], sys.argv[2], sys.argv[3]
+    doc = json.load(open(src, encoding="utf-8"))
+
+    bars = doc.get("market", {}).get("daily_bars", [])
+    bar_dates = sorted({b["trade_date"] for b in bars})
+    anchor_str = bar_dates[-1]
+    anchor = datetime.strptime(anchor_str, "%Y-%m-%d").date()
+
+    cst = timezone(timedelta(hours=8))
+    now = datetime.now(cst)
+    if now.hour >= 15:
+        cand = now.date()
+    else:
+        cand = now.date() - timedelta(days=1)
+    while cand.weekday() >= 5:
+        cand -= timedelta(days=1)
+    target = cand
+
+    def find_dates(obj):
+        out = []
+        if isinstance(obj, dict):
+            for v in obj.values():
+                out.extend(find_dates(v))
+        elif isinstance(obj, list):
+            for v in obj:
+                out.extend(find_dates(v))
+        elif isinstance(obj, str):
+            m = re.match(r'^(\d{4}-\d{2}-\d{2})(.*)$', obj)
+            if m:
+                try:
+                    datetime.strptime(m.group(1), "%Y-%m-%d")
+                    out.append(m.group(1))
+                except ValueError:
+                    pass
+        return out
+
+    def map_date(dstr):
+        d = datetime.strptime(dstr, "%Y-%m-%d").date()
+        cur = anchor
+        n = 0
+        if d >= anchor:
+            while cur < d:
+                cur += timedelta(days=1)
+                if cur.weekday() < 5:
+                    n += 1
+        else:
+            while cur > d:
+                cur -= timedelta(days=1)
+                if cur.weekday() < 5:
+                    n -= 1
+        t = target
+        rem = abs(n)
+        s = 1 if n >= 0 else -1
+        while rem:
+            t += timedelta(days=s)
+            if t.weekday() < 5:
+                rem -= 1
+        return t.isoformat()
+
+    all_dates = sorted(set(find_dates(doc)))
+    mapping = {ds: map_date(ds) for ds in all_dates}
+    run_id = os.environ.get("RUN_ID", "local")
+    new_coid = "v3e2e_j603_" + hashlib.sha256(run_id.encode()).hexdigest()[:12]
+
+    def walk(o):
+        if isinstance(o, dict):
+            return {k: walk(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        if isinstance(o, str):
+            if o == "v3e2e_j603_order_001":
+                return new_coid
+            return re.sub(r'\d{4}-\d{2}-\d{2}', lambda m: mapping.get(m.group(0), m.group(0)), o)
+        return o
+
+    out = walk(doc)
+    with open(dst, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=2)
+    meta = {
+        "original_anchor_bar_date": anchor_str,
+        "target_bar_date": target.isoformat(),
+        "generated_at_cst": now.isoformat(),
+        "date_mapping_count": len(mapping),
+        "bar_dates_before_last5": bar_dates[-5:],
+        "bar_dates_after_last5": [b["trade_date"] for b in out["market"]["daily_bars"][-5:]],
+        "visible_at_last": out["market"]["daily_bars"][-1].get("visible_at"),
+        "client_order_id_sha256_12": hashlib.sha256(new_coid.encode()).hexdigest()[:16],
+    }
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=2)
+    PYSHIFT
+    cp "$FIXTURE" "$E/fixture-shifted-snapshot.json"
     : "${FIXTURE_DATABASE_DSN:?FIXTURE_DATABASE_DSN required}"
     : "${JWT_SECRET:?JWT_SECRET required for persona-token}"
     TOKDIR=$(mktemp -d "${TMPDIR:-/tmp}/v3tokens.XXXXXX")
+    PARAM_SET_DONE=0
     cleanup() {
+      local c_rc=0
+      ( cd "$DEVKIT" && go run ./cmd/fixture-loader cleanup --file "$FIXTURE" --dsn "$FIXTURE_DATABASE_DSN" --json ) > "$E/fixture-cleanup.json" 2> "$E/fixture-cleanup.err" || c_rc=1
+      rm -f "$FIXTURE"
+      if [ "$PARAM_SET_DONE" = "1" ]; then
+        PARAM_SET_DONE=0
+        if RESTORE_CUR=$(curl -sS http://127.0.0.1:8085/api/risk/manual-order-params -H "Authorization: Bearer $ADMIN_TOKEN"); then
+          if python3 -c 'import json,sys; s=json.loads(sys.argv[1]); v=next(p["stored_value"] for p in s["params"] if p["key"]=="risk.liquidity.participation_cap"); print(json.dumps({"changes":[{"key":"risk.liquidity.participation_cap","value":float(sys.argv[2]),**({"expected_value":v} if v is not None else {})}],"reason":"TE-J6-03 restore pre-run participation_cap","source":"rollback"}))' "$RESTORE_CUR" "$ORIG_EFFECTIVE_CAP" > "$E/risk-param-restore-req.json"; then
+            rc_put=$(curl -sS -o "$E/risk-param-restore-resp.json" -w '%{http_code}' -X PUT http://127.0.0.1:8085/api/risk/manual-order-params -H 'Content-Type: application/json' -H "Authorization: Bearer $ADMIN_TOKEN" -d @"$E/risk-param-restore-req.json" || echo "000")
+            if [ "$rc_put" = "200" ] && python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); v=next(p["effective_value"] for p in s["params"] if p["key"]=="risk.liquidity.participation_cap"); assert abs(v-float(sys.argv[2]))<1e-12, ("restore mismatch", v, sys.argv[2])' "$E/risk-param-restore-resp.json" "$ORIG_EFFECTIVE_CAP"; then
+              echo "restored" > "$E/risk-param-restored.txt"
+            else
+              echo "risk param restore failed http=$rc_put" >&2
+              c_rc=1
+            fi
+          else
+            c_rc=1
+          fi
+        else
+          c_rc=1
+        fi
+      fi
       rm -rf "$TOKDIR"
-      ( cd "$DEVKIT" && go run ./cmd/fixture-loader cleanup --file "$FIXTURE" --dsn "$FIXTURE_DATABASE_DSN" --json ) > "$E/fixture-cleanup.json" 2> "$E/fixture-cleanup.err" || true
+      return "$c_rc"
     }
-    trap cleanup EXIT
+    on_exit() {
+      local rc=$?
+      cleanup || { [ "$rc" -ne 0 ] || rc=1; }
+      exit "$rc"
+    }
+    trap on_exit EXIT
+    ( cd "$DEVKIT" && go run ./cmd/persona-token --realm core --role admin --subject e2e_j6_03_param_admin --out-dir "$TOKDIR" ) > "$TOKDIR/admin-meta.json"
+    ADMIN_TOKEN=$(cat "$(jq -r .token_file "$TOKDIR/admin-meta.json")")
+    rm -f "$TOKDIR/admin-meta.json"
+    curl -sf http://127.0.0.1:8085/api/risk/manual-order-params -H "Authorization: Bearer $ADMIN_TOKEN" > "$E/risk-params-before.json"
+    ORIG_EFFECTIVE_CAP=$(python3 -c 'import json; s=json.load(open("'"$E"'/risk-params-before.json")); print(next(p["effective_value"] for p in s["params"] if p["key"]=="risk.liquidity.participation_cap"))')
+    PARAM_SET_DONE=1
+    python3 - "$E/risk-params-before.json" "$E/risk-param-set-req.json" <<'EOFREQ'
+    import json, sys
+    s = json.load(open(sys.argv[1]))
+    stored = next(p["stored_value"] for p in s["params"] if p["key"] == "risk.liquidity.participation_cap")
+    ch = {"key": "risk.liquidity.participation_cap", "value": 0.005}
+    if stored is not None:
+        ch["expected_value"] = stored
+    json.dump({"changes": [ch], "reason": "TE-J6-03 precondition participation_cap=0.005", "source": "api"}, open(sys.argv[2], "w"))
+    EOFREQ
+    rc_set=$(curl -sS -o "$E/risk-param-set-resp.json" -w '%{http_code}' -X PUT http://127.0.0.1:8085/api/risk/manual-order-params -H 'Content-Type: application/json' -H "Authorization: Bearer $ADMIN_TOKEN" -d @"$E/risk-param-set-req.json")
+    if [ "$rc_set" != "200" ]; then echo "precondition PUT participation_cap=0.005 failed http=$rc_set" >&2; cat "$E/risk-param-set-resp.json" >&2; exit 1; fi
+    python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); v=next(p["effective_value"] for p in s["params"] if p["key"]=="risk.liquidity.participation_cap"); assert abs(v-0.005)<1e-12, ("precondition effective participation_cap != 0.005", v)' "$E/risk-param-set-resp.json"
+
     ( cd "$DEVKIT" && go run ./cmd/fixture-loader apply --file "$FIXTURE" --dsn "$FIXTURE_DATABASE_DSN" --json ) > "$E/fixture-apply.json"
     jq -e '.ok == true' "$E/fixture-apply.json"
     DECISION_ID=$(jq -r '.exports.DECISION_ID' "$E/fixture-apply.json"); test -n "$DECISION_ID"
@@ -1699,6 +1839,7 @@ cases:
     fi
     cleanup
     jq -e '.ok == true' "$E/fixture-cleanup.json"
+    test -f "$E/risk-param-restored.txt"
     trap - EXIT
   availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
@@ -1879,8 +2020,9 @@ cases:
   priority: P1
   env: hermetic
   preconditions:
-  - 'blocked (repo-not-mounted): ../tellurion-contracts 未挂载'
-  - 重开条件：挂载 tellurion-contracts 并按 core pin v0.34.0 checkout 后复跑本 runner；不得用 core 本地桩假装覆盖
+    - "重开条件：挂载 tellurion-contracts 并按 core pin v0.34.0 checkout 后复跑本 runner；不得用 core 本地桩假装覆盖"
+    - "${WORKSPACE}/tellurion-contracts 已挂载且工作树干净（QA 池 A 实测 HEAD ecfdc56，tag v0.34.0）；跨环境执行时须挂载 tellurion-contracts，未挂载属前置不满足。"
+    - "执行环境须提供 go 工具链（QA 池 A 宿主 PATH 无 go，实测经 Go 1.26.12 环境执行通过）。"
   steps:
   - cd ${WORKSPACE}/tellurion-contracts && go test ./promotion/... ./lifecycle/... -count=1
   - 反证：在边表放开一条跳级边或终态出边必须变红
@@ -1921,14 +2063,12 @@ cases:
     echo "run_actions=$n" | tee -a "$E/summary.txt"
     test "$n" -gt 0
     test "$ec" -eq 0
-  availability: blocked
+  availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
   inconclusive_when: repo 未挂载（blocked repo-not-mounted），本轮不出覆盖结论；重开条件见 reopen_condition
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J7-03/
-  blocked_reason: 'repo-not-mounted: tellurion-contracts 未挂载'
-  reopen_condition: 挂载 ${WORKSPACE}/tellurion-contracts 并 checkout core pin v0.34.0 后执行：cd "$WORKSPACE/tellurion-contracts" && go test ./promotion/... ./lifecycle/... -count=1
 - id: TE-J7-04
   goal: 策略资产登记与八态退役迁移留痕（reason/evidence/approver/rollback，append-only）
   layer: gray
@@ -1937,8 +2077,9 @@ cases:
   priority: P1
   env: hermetic
   preconditions:
-  - 'blocked (repo-not-mounted): ../tellurion-strategy 与 ../tellurion-contracts 均未挂载'
-  - 重开条件：挂载 strategy 与 contracts 并对齐版本后复跑；资产写入与生命周期校验不跨仓伪造
+    - "重开条件：挂载 strategy 与 contracts 并对齐版本后复跑；资产写入与生命周期校验不跨仓伪造"
+    - "${WORKSPACE}/tellurion-strategy 已挂载且工作树干净（QA 池 A 实测 HEAD 4529dfe；其自带 go.mod contracts pin 为 v0.32.0，如实记录不强行改写），${WORKSPACE}/tellurion-contracts 已挂载（HEAD ecfdc56，v0.34.0）。"
+    - "执行环境须提供 go 工具链（QA 池 A 实测经 Go 1.26.12 环境执行通过）。"
   steps:
   - cd ${WORKSPACE}/tellurion-strategy && go test ./internal/lifecycle/ -run 'TestAppendDerivesCurrentFromLatest|TestAppendRejectsHistoricalViolations|TestAppendRejectsAgentApprover|TestSnapshotEchoesFreezes' -count=1 -v
   - 对照 contracts lifecycle 迁移校验用例（TE-J7-03 复用）
@@ -1978,14 +2119,12 @@ cases:
     echo "run_actions=$n" | tee -a "$E/summary.txt"
     test "$n" -gt 0
     test "$ec" -eq 0
-  availability: blocked
+  availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
   inconclusive_when: repo 未挂载（blocked repo-not-mounted），本轮不出覆盖结论；重开条件见 reopen_condition
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J7-04/
-  blocked_reason: 'repo-not-mounted: tellurion-strategy / tellurion-contracts 未挂载'
-  reopen_condition: 挂载 strategy 与 contracts 并对齐 pin 后执行：cd "$WORKSPACE/tellurion-strategy" && go test ./internal/lifecycle/ -count=1
 - id: TE-J7-05
   goal: 晋级审批 HTTP 面：agent 不可自批，reviewer 与 approver 必须分离
   layer: black
@@ -2731,7 +2870,9 @@ cases:
   priority: P1
   env: hermetic
   preconditions:
-  - ../tellurion-orchestration 已挂载；不宣称 HTTP；身份语义见 md 角色表
+    - "../tellurion-orchestration 已挂载；不宣称 HTTP；身份语义见 md 角色表"
+    - "${WORKSPACE}/tellurion-orchestration 已挂载且工作树干净（QA 池 A 实测 HEAD 9d673ec，自带 contracts pin v0.33.0）；执行环境须提供 go 工具链。"
+    - "覆盖边界如实声明：本 runner 跑 orchestration 进程内服务层测试（internal/promotion），区分 reviewer/approver/agent 由测试内身份字符串构造，不宣称 HTTP 级 two-reviewer 端到端断言（与 preconditions 原声明一致）。"
   steps:
   - cd ${WORKSPACE}/tellurion-orchestration && go test ./internal/promotion/... -count=1
   oracle: 退出码 0；同人重复/agent 身份不计数；两位不同人类 reviewer 后才成立；执行数>0
@@ -2771,14 +2912,12 @@ cases:
     echo "run_actions=$n" | tee -a "$E/summary.txt"
     test "$n" -gt 0
     test "$ec" -eq 0
-  availability: blocked
+  availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
   inconclusive_when: 前置不满足（栈/接口/repo 未交付）、环境不可达、或白皮书 draft/歧义；必须登记 reason 与 owner，不得折成 pass
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J11-02/
-  blocked_reason: 'test-interface-missing: 需 persona/token 工厂签发两位不同人类 reviewer 与 approver'
-  reopen_condition: 交付 persona/token 工厂后执行 two-reviewer HTTP 断言
 - id: TE-J11-03
   goal: ForwardPaper 缺相符 spec 时 fail-closed（orchestration 服务层）
   layer: black
@@ -3114,8 +3253,9 @@ cases:
   priority: P1
   env: hermetic
   preconditions:
-  - 'blocked (repo-not-mounted): ../tellurion-strategy 与 ../tellurion-contracts 均未挂载'
-  - 重开条件：挂载两仓并按 pin 对齐后复跑；不得本仓伪造生命周期实现
+    - "${WORKSPACE}/tellurion-contracts 与 ${WORKSPACE}/tellurion-strategy 在 QA 池 A 均已挂载（HEAD ecfdc56 / 4529dfe）；跨环境执行时须挂载两仓并按 pin 对齐。"
+    - "执行环境须提供 go 工具链；若扩展跑 strategy 的 PG 账本测试，须用 isolateddb 合规的 tellurion_test_* 临时隔离库注入 STRATEGY_TEST_DSN 并在用后 drop（严禁指向业务库）。"
+    - "保留 blocked 的真实原因见 blocked_reason / reopen_condition：runner 只跑 contracts 纯形状测试、未跑 strategy 账本层测试，且 oracle「必填 rollback」与契约 rollback_to 可空语义存在歧义需 owner 确认。"
   steps:
   - cd ${WORKSPACE}/tellurion-contracts && go test ./lifecycle/ -run 'TestTransitionValidateRejects|TestTransitionGolden|TestTransitionHashIsSensitiveToEveryField' -count=1
   - cd ${WORKSPACE}/tellurion-strategy && go test ./internal/lifecycle/ -run 'TestAppendDerivesCurrentFromLatest|TestAppendRejectsHistoricalViolations|TestAppendRejectsAgentApprover|TestSnapshotEchoesFreezes' -count=1 -v
@@ -3162,8 +3302,8 @@ cases:
   inconclusive_when: repo 未挂载（blocked repo-not-mounted），本轮不出覆盖结论；重开条件见 reopen_condition
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J12-03/
-  blocked_reason: 'repo-not-mounted: tellurion-contracts / tellurion-strategy 未挂载'
-  reopen_condition: 挂载 contracts 与 strategy 后执行：cd "$WORKSPACE/tellurion-contracts" && go test ./lifecycle/... -count=1
+  blocked_reason: "oracle-coverage-gap: 两仓在 QA 池 A 已挂载（原 blocked_reason 的 repo-not-mounted 已过时），但存在两处未闭合缺口：① 当前 runner 只跑 contracts 包内 3 个 Transition 形状测试（TestTransitionValidateRejects / TestTransitionGolden / TestTransitionHashIsSensitiveToEveryField，池 A 实测 41 run 事件含子测试、0 skip、exit=0），未执行 oracle 账本层子句（历史迁移可读、重复 ID 拒、当前态由最新行派生、append-only）对应的 strategy internal/lifecycle 测试；② oracle 写「迁移必填 reason/actor/approver/evidence_refs/rollback」，而契约 contracts:lifecycle/transition.go L56 明写 RollbackTo「空 = 没有回退意图」（golden 向量 rollback_to 为空串合法通过），strategy lifecycle.go 也仅在 RollbackTo 非空时校验历史出现。按诚实原则不把 oracle 的「必填 rollback」擅自改释为可空。"
+  reopen_condition: "走正式计划修订 PR（不改 oracle 原文）：① 在保留原 contracts 测试段基础上，把 runner 扩展纳入 tellurion-strategy 的 ./internal/lifecycle/（注入 STRATEGY_TEST_DSN 指向 isolateddb 白名单的 tellurion_test_* 临时隔离库并设置 trap 用后 drop，断言 exit=0、run 事件>0 且 0 skip；池 A 已实测该包 13 个顶层测试含 3 个 PG append-only 测试全部 PASS、0 skip、exit=0，临时库用后 drop 残留 0，证据 /home/ruoxi/qa-e2e-poolA/evidence/admission-j1203-j606-20261231T164952Z/TE-J12-03-ext）；② 由 plan owner / 主任书面确认 oracle「迁移必填 rollback」指「rollback_to 字段始终序列化存在、发生回退时非空且必须在账本历史出现过」而非「所有迁移 rollback_to 均不得为空」，或先裁决该 oracle 歧义后重开。"
 - id: TE-J12-04
   goal: M3 分析面 TCA / 实际vs预期真栈读数（analytics 未挂载，blocked）
   layer: gray
@@ -3172,8 +3312,8 @@ cases:
   priority: P1
   env: hermetic
   preconditions:
-  - 'blocked (repo-not-mounted): ../tellurion-analytics 未挂载'
-  - 重开条件：挂载 analytics 并起 :8087 服务，按 V3A-11 真栈判据复跑；不得用进程内绿冒充真栈
+    - "${WORKSPACE}/tellurion-analytics 在 QA 池 A 已挂载（HEAD 1409f34），analytics 活栈在 127.0.0.1:8087 运行（/healthz=200）；跨环境执行时需起 analytics 服务。"
+    - "执行环境须提供 go 工具链；保留 blocked 的真实原因见 blocked_reason / reopen_condition（oracle 要求真栈 TCA 对照读数，不能以包级测试绿与 skip 冒充）。"
   steps:
   - curl -sf http://127.0.0.1:8087/healthz
   - cd ${WORKSPACE}/tellurion-analytics && go test ./... -count=1
@@ -3221,8 +3361,8 @@ cases:
   inconclusive_when: repo 未挂载（blocked repo-not-mounted），本轮不出覆盖结论；重开条件见 reopen_condition
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-J12-04/
-  blocked_reason: 'repo-not-mounted: tellurion-analytics 未挂载'
-  reopen_condition: 挂载 analytics 并起 :8087 后执行：cd "$WORKSPACE/tellurion-analytics" && go test ./... -count=1
+  blocked_reason: "oracle-coverage-gap: tellurion-analytics 在 QA 池 A 已挂载（原 blocked_reason 的 repo-not-mounted 已过时），但原 runner 仅执行 cd tellurion-analytics && go test -json -run '^Test' ./... -count=1：池 A 实测 exit=0、run 事件 651（含子测试）、14 个顶层测试 skip（15 条 skip 事件含包级）、637 个顶层测试 pass、0 fail。而 oracle 要求「真栈同窗口同成本对照的 TCA/实际vs预期读数可复核；未挂载不得宣称通过」，preconditions 明写「起 :8087 服务…按 V3A-11 真栈判据复跑；不得用进程内绿冒充真栈」。runner 既不请求 :8087 活栈接口、不做同窗口同成本 TCA 对照，还留有 14 个顶层测试 skip 未解释，按 C2/C3 保留 blocked。"
+  reopen_condition: "走正式计划修订 PR（不改 oracle）：扩展 runner 在保留既有 analytics 测试段（同时核实并消除/写明 14 个 skip 测试原因）之外，增加对活栈 analytics（如 127.0.0.1:8087，以实际已登记 API 路由与鉴权为准）发起同窗口同成本 TCA 报告请求、并与同一成交明细独立重算的 TCA 对照读数逐项比对一致性的断言脚本；在池 A 真栈原样执行新 runner 实证 exit=0 且全部 oracle 子句有断言支撑后，再申请 availability 改 ready。"
 - id: TE-J13-01
   goal: 推理不可用回确定性基线并留痕；同输入决策指纹逐字一致
   layer: white
@@ -4176,9 +4316,10 @@ cases:
   priority: P1
   env: hermetic
   preconditions:
-  - 'blocked (repo-not-mounted): ../tellurion-contracts 未挂载（kit 亦未挂载）'
-  - 现状：contracts pin 不一致（core v0.34.0 / agent v0.33.0 / orchestration v0.33.0 / data v0.25.1 / risk v0.22.0 / broker v0.17.0），跨服务形状靠 conformance 兜、不假设全对齐
-  - 重开条件：挂载 contracts（及 agent 侧 conformance 对端），按各仓 pin 跑通双侧一致性后复跑；出现任一 [skip] 判未通过
+    - "现状：contracts pin 不一致（core v0.34.0 / agent v0.33.0 / orchestration v0.33.0 / data v0.25.1 / risk v0.22.0 / broker v0.17.0），跨服务形状靠 conformance 兜、不假设全对齐"
+    - "重开条件：挂载 contracts（及 agent 侧 conformance 对端），按各仓 pin 跑通双侧一致性后复跑；出现任一 [skip] 判未通过"
+    - "${WORKSPACE}/tellurion-contracts（QA 池 A HEAD ecfdc56，v0.34.0）、${WORKSPACE}/tellurion（d5c33a0，contracts pin v0.34.0）、${WORKSPACE}/tellurion-agent（4aea546，自带 contracts pin v0.33.0）均已挂载且工作树干净，conformance/cases.json 语料可读。"
+    - "执行环境须提供 go 工具链；runner 在原 canonical/lifecycle 段之外已补跑三仓 conformance 测试并要求 exit=0、run_actions>0、skip_actions=0（池 A 完整 runner 原样实测 rc=0）。"
   steps:
   - cd ${WORKSPACE}/tellurion-contracts && go test ./canonical/... ./lifecycle/... -count=1
   - 按两侧一致性的实际入口执行 conformance，核对执行数>0 且零 skip
@@ -4207,7 +4348,7 @@ cases:
   owner_gate:
     required: true
     scope: contracts/kit 未挂载且 pin 未全对齐；重开条件满足后由 owner 复验，不得假设全对齐
-  runner: |-
+  runner: |
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-X5-02"
     mkdir -p "$E"
@@ -4221,14 +4362,39 @@ cases:
     echo "run_actions=$n" | tee -a "$E/summary.txt"
     test "$n" -gt 0
     test "$ec" -eq 0
-  availability: blocked
+
+    # Conformance legs required by oracle ("conformance 双侧 PASS 且执行数>0、无 [skip]"):
+    # contracts self-check plus both consumer sides (core and agent), all hermetic and 0 skip.
+    EA="${WORKSPACE:?}/tellurion/$E"
+    for leg in contracts core agent; do
+      case "$leg" in
+        contracts) dir="$WORKSPACE/tellurion-contracts"; pkg="./conformance/..." ;;
+        core)      dir="$WORKSPACE/tellurion";           pkg="./pkg/conformance/..." ;;
+        agent)     dir="$WORKSPACE/tellurion-agent";     pkg="./internal/conformance/..." ;;
+      esac
+      (
+        cd "$dir"
+        set +e
+        go test -json "$pkg" -count=1 > "$EA/$leg-conformance.log" 2>&1
+        ec=$?
+        set -e
+        echo "exit=$ec" > "$EA/$leg-conformance-summary.txt"
+        n=$(grep -c '"Action":"run"' "$EA/$leg-conformance.log" || true)
+        s=$(grep -c '"Action":"skip"' "$EA/$leg-conformance.log" || true)
+        echo "run_actions=$n" >> "$EA/$leg-conformance-summary.txt"
+        echo "skip_actions=$s" >> "$EA/$leg-conformance-summary.txt"
+        cat "$EA/$leg-conformance-summary.txt"
+        test "$ec" -eq 0
+        test "$n" -gt 0
+        test "$s" -eq 0
+      )
+    done
+  availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
   inconclusive_when: repo 未挂载（blocked repo-not-mounted），本轮不出覆盖结论；重开条件见 reopen_condition
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-X5-02/
-  blocked_reason: 'repo-not-mounted: tellurion-contracts / tellurion-kit 未挂载'
-  reopen_condition: 挂载 contracts 与 kit 并按 pin 对齐后执行 canonical/lifecycle 与双侧 conformance（零 skip）
 - id: TE-X5-03
   goal: 构建身份可自证（BUILD_COMMIT/模块版本）与 run 身份绑定一致
   layer: gray
@@ -4295,8 +4461,8 @@ cases:
   priority: P1
   env: hermetic
   preconditions:
-  - 'blocked (repo-not-mounted): ../tellurion-strategy 未挂载'
-  - 重开条件：挂载 tellurion-strategy 并对齐 contracts pin 后复跑本 runner；不得在 core 伪造定义哈希实现
+    - "${WORKSPACE}/tellurion-strategy 在 QA 池 A 已挂载（HEAD 4529dfe，其自带 contracts pin v0.32.0）；执行环境须提供 go 工具链。"
+    - "保留 blocked 的真实原因：strategy internal/definition 现有测试只覆盖 hash 确定性、golden 与空字段拒绝，无「更换 UniverseRef/LabelRef/CostModelRef 后 hash 改变」断言，不满足 oracle 对应子句（见 blocked_reason / reopen_condition）。"
   steps:
   - cd ${WORKSPACE}/tellurion-strategy && go test ./internal/definition/... -count=1
   oracle: 退出码 0；同输入 hash 稳定；换股票池/标签/成本后 hash 改变；任一组成变化必换 hash
@@ -4341,8 +4507,8 @@ cases:
   inconclusive_when: repo 未挂载（blocked repo-not-mounted），本轮不出覆盖结论；重开条件见 reopen_condition
   evidence_hash: sha256
   evidence_path: reports/test-plans/v3-e2e/<run-id>/TE-X5-04/
-  blocked_reason: 'repo-not-mounted: tellurion-strategy 未挂载'
-  reopen_condition: 挂载 strategy 并对齐 contracts pin 后执行：cd "$WORKSPACE/tellurion-strategy" && go test ./internal/definition/... -count=1
+  blocked_reason: "oracle-coverage-gap: tellurion-strategy 在 QA 池 A 已挂载（HEAD 4529dfe）且原测试 29 run / 0 skip / exit=0，但 strategy:internal/definition/definition_test.go 现有 Test* 只测 hash 确定性、golden 与空字段拒绝，没有「更换 UniverseRef/LabelRef/CostModelRef 后 definition_hash 改变」的断言，不能证明 oracle 对应子句。"
+  reopen_condition: "在 tellurion-strategy:internal/definition 增加（由 strategy 仓独立 PR 落地并记录 commit）针对 UniverseRef、LabelRef、CostModelRef 各自变化均导致 definition hash 改变的单元测试；再在 v3-e2e.yaml 正式修订 PR 中把对应测试名纳入 runner 并核对 exit=0、0 skip。"
 - id: TE-X6-01
   goal: 事件内核缺省「已注册未获权威」，变化即红
   layer: white
@@ -4960,7 +5126,8 @@ cases:
   env: hermetic
   availability: blocked
   preconditions:
-  - blocked repo-not-mounted analytics；不得用 core 进程内指标冒充 analytics 归因
+    - "${WORKSPACE}/tellurion-analytics 在 QA 池 A 已挂载（HEAD 1409f34），analytics 活栈在 127.0.0.1:8087 运行；跨环境执行时需起 analytics 服务。"
+    - "执行环境须提供 go 工具链；保留 blocked 的真实原因见 blocked_reason / reopen_condition（oracle 要求归因与 core 账本同源复核，不能以包级测试绿冒充）。"
   steps:
   - 挂载后执行 analytics 归因套件并核对对照 run 读数
   oracle: analytics 归因与 core 账本/成交明细同源可复核；未挂载不得宣称通过
@@ -5004,8 +5171,8 @@ cases:
     echo "run_actions=$n" | tee -a "$E/summary.txt"
     test "$n" -gt 0
     test "$ec" -eq 0
-  blocked_reason: 'repo-not-mounted: tellurion-analytics 未挂载（归因闭环）'
-  reopen_condition: 挂载 ${WORKSPACE}/tellurion-analytics 并提供同窗口同成本对照 run 后执行归因读数；缺一则 inconclusive
+  blocked_reason: "oracle-coverage-gap: tellurion-analytics 在 QA 池 A 已挂载（原 blocked_reason 的 repo-not-mounted 已过时），但原 runner（与 TE-J12-04 仅证据目录名不同，均为 cd tellurion-analytics && go test -json -run '^Test' ./... -count=1）池 A 实测 exit=0、run 事件 651（含子测试）、14 个顶层测试 skip、0 fail（证据目录 /home/ruoxi/qa-e2e-poolA/evidence/blocked-recheck-20261231T162102Z/TE-J12-04）。而 oracle 要求「analytics 归因与 core 账本/成交明细同源可复核」，runner 只跑 analytics 包内单测，未从 core 账本/成交记录与 analytics 归因结果两侧取数核对，且含 14 个顶层 skip，按 C2/C3 不以包内测试绿冒充跨服务同源核验，保留 blocked。"
+  reopen_condition: "走正式计划修订 PR（不改 oracle）：扩展 runner 在保留既有测试段之外，增加对同一批成交分别从 core 账本/成交明细与 analytics 归因结果（活栈 :8087 接口或其落库结果）独立取数并逐笔/逐字段核对同源一致的断言脚本（若新增 ${VAR:?} 硬必填变量须在修订 PR 中同步更新计划环境变量映射表并实证）；在池 A 原样执行新 runner 实测 exit=0 后申请改 ready。"
 - id: TE-J6-07
   goal: ST/冷静期/隔夜预算的显式夹具与门语义（不计入未配置为 pass）
   layer: white

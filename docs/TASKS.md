@@ -431,7 +431,7 @@ verified-by: 2026-12-18 `CORE-STACK-SECOND-STATE-RECIPE` 交付 TE-X1-02 第二�
 
 > ✅ 2026-12-15 `CORE-V2-P2A-B-MONITOR-BASELINE` · 原文与施工记录见 [归档 §三十二](archive/tasks-archive-2026-12.md#task-CORE-V2-P2A-B-MONITOR-BASELINE)。
 
-### CORE-E2E-QA-EXEC-01 · V3 E2E 迁移到 QA 环境落地执行（池 A Docker 隔离栈 + 池 B K3s qa-e2e） [P1] ⬜ 2026-12-31 立单
+### CORE-E2E-QA-EXEC-01 · V3 E2E 迁移到 QA 环境落地执行（池 A Docker 隔离栈 + 池 B K3s qa-e2e） [P1] 🔶 2026-12-31 立单；Round A 已执行，准入清理已落 v1.3.1 PR（待审），Round B/Full 待主任确认
 
 > 档 V3.0 综合测试（QA 执行） · 来源：用户 2026-12-31 裁决（所有 E2E 在 QA 执行）与 `docs/test-plans/v3-e2e.md` §14 · 建议顺序：第 1 步清理授权与池 A 建栈 → G0 preroll → Round A（A1/A2）→ Round B / Full；池 B 与 C-DBNAME 并行推进 · 跨仓依赖：tellurion-devkit（fixture-loader/db-observer/persona-token/e2e-runner/qa-ops）、tellurion（homelab-terraform 与 k8s-gitops 的 `qa-e2e` namespace 与镜像 PR）
 
@@ -449,23 +449,57 @@ verified-by: 2026-12-18 `CORE-STACK-SECOND-STATE-RECIPE` 交付 TE-X1-02 第二�
   3. 逐轮测试报告与独立 verifier 签发件：G0 preroll 报告、A1/A2/Round B/Full 各轮五态分项计数（`pass`/`fail`/`blocked`/`skipped`/`inconclusive`，`ci=gate` 与 `ci=diagnostic` 分列、`layer` 白/灰/黑与 `execution_form` 分列、三态与五态分列）、P0 负控逐条结果（8 bound 独立 worktree 红→绿证据，78 gap 清单）；所有 `fail` 按 §9.8/§12.3 给出预期 vs 实际、复现命令、commit 与回仓工单号，`blocked`/`skipped`/`inconclusive` 均带 reason 与重开条件/owner；池 B 部分若未完成须明确标「未就绪/未执行」，不得写成通过。
 - **⑥ 边界**：本单负责 QA 执行环境建设、用例执行、证据归档与缺陷/缺口回仓登记。被测业务代码缺陷修复在各归属仓（core 按 §9.8/§12.3 另立缺陷单）独立 commit；库名/容器名硬编码冲突与计划参数化修订归 `CORE-E2E-DBNAME-01`；devkit 工具代码改动归 tellurion-devkit 仓（遵守该仓「默认只本地提交、是否 push 由人决定」规则）；`qa-e2e` namespace 与 K3s 部署清单改动在 homelab-terraform / k8s-gitops 仓各自走 PR 与台账，本单只登记跨仓依赖指针。
 
-### CORE-E2E-DBNAME-01 · 解决 isolateddb 库名白名单与 TE-J1-03/TE-J8-01 硬编码 `tellurion` 冲突 [P1] 🔶 2026-12-31 v1.3 计划修订已落；TE-J1-03 QA 正控+负控 pass，TE-J8-01（full）待跑
+- **施工记录（2026-12-31，Round B 准入清理 / 计划 v1.3.1）**：
+    - **已完成**：① `TE-J8-01` 在池 A 正式补跑 pass，`CORE-E2E-DBNAME-01` 闭环归档；② `TE-J6-03` 测试侧 runner 修订（CST 已收盘工作日锚点 + 唯一 `client_order_id` + `participation_cap=0.005` 前置与 rollback）在池 A 连续 3 次 pass，副作用（审计表 `stored_value` null→`0.1`）已披露；③ `TE-J2-01` runner 补 `E2E_USER_TOKEN` 与 `binding.status=='bound'` 分支断言，池 A 实证干净坐标两连同值 exit=0、原坐标确定性 409；④ 逐条实测核查 16 条 `availability: blocked`，按统一 C1/C2/C3 标准解锁 5 条（`TE-J4-03`、`TE-J7-03`、`TE-J7-04`、`TE-J11-02`、`TE-X5-02`，均 `round-b`，其中 `TE-J11-02` 为本轮唯一新增 `ready` gate），保留 11 条并修正 5 条过时 `blocked_reason`；⑤ 计划升 v1.3.1（ready 75 / blocked 11；`round-b` ready 46 / blocked 4；oracle/pass/fail/inconclusive/negative_control 零改动），详见 `docs/test-plans/v3-e2e.md` §14.10。
+    - **新立缺陷单**：`CORE-REFRUN-INPUT-DRIFT-01`（P1，TE-J2-01 同五身份重算 metrics 漂移撞 409）、`CORE-API-UNKNOWN-FIELD-01`（P1，补登记 `TE-J2-04` 并关联解锁的 `TE-J4-03` 未知字段返回 200）。
+    - **待主任裁决（未裁决前不合并 v1.3.1 PR、不启动 Round B / Full）**：
+        1. 是否评审合并 v1.3.1 正式计划修订 PR；
+        2. `TE-J2-01` 因 `CORE-REFRUN-INPUT-DRIFT-01` 在池 A 当前业务库保留 09:26 参考行时必撞 409（gate 预期 `fail`）：是**先修 `CORE-REFRUN-INPUT-DRIFT-01` 再跑 Round B**，还是授权在干净隔离业务库执行 / 接受该预期 `fail` 开跑；
+        3. `TE-J11-02` 解锁依据是其 oracle 本身未要求 HTTP（服务层 19 个测试全 pass 覆盖全部 oracle 子句），若主任坚持要求 HTTP two-reviewer 覆盖才准入 gate，可在合并前将其退回 `blocked`。
+    - **环境诚实披露**：准入实测中清理 `tellurion-analytics/reports` 临时输出时误用 `rm -rf` 删到该仓 tracked 报告文件（80 个），已当场从 HEAD 逐路径全部恢复并复验 `ws/` 下 13 仓 `git status --porcelain` 全空（`dirty=0`）；后续脚本禁止对仓内目录做递归删除。
 
-> 档 V3.0 综合测试（测试计划 / 接口契约） · 来源：2026-12-31 对 core/devkit `origin/main` 的只读核查（`docs/test-plans/v3-e2e.md` §14.3） · 建议顺序：独立计划修订 PR（仅计划与 compose override，不带业务实现）评审合入后，在 `CORE-E2E-QA-EXEC-01` 池 A 回归验证 · 跨仓依赖：tellurion-devkit（`internal/isolateddb/dsn.go` 守卫、`docs/v3-e2e-test-interfaces.md` 接口说明）
+### CORE-REFRUN-INPUT-DRIFT-01 · reference_runs 五身份未覆盖全部计算输入导致同 run_id 重算撞 409 [P1] ⬜ 2026-12-31 立单
 
-- **① 目标**：消除「`fixture-loader`/`db-observer` 安全守卫只允许 `env_*`/`tellurion_test_*`/`tellurion_e2e_*` 库名，而 `TE-J1-03`/`TE-J8-01` runner 与 `deploy/compose/isolated-test.override.yml` 硬编码库名 `tellurion`」导致的同一物理库无法同时满足两侧约束，使池 A 全部相关业务库用例在合规隔离库名下可真实验证。
-- **② 上下文**：依据 `docs/test-plans/v3-e2e.md` §4（`temp-db`/`isolated-stack` 隔离栈定义）、§7（判据修改须先走计划修订与评审）、§9.7（oracle 与实现不得同 commit 修改）、§14.3，以及 `docs/STACK-TEST-PREREQ.md` §2，外部背景见 `tellurion-docs:docs/design/v3-0-target-design-whitepaper.md` 的可复现/隔离验证原则与 `tellurion-docs:docs/adr/adr-054-qa-cluster-gitops-and-agent-ops.md` 的隔离边界。已核实事实：(1) `deploy/compose/isolated-test.override.yml` 固定 `POSTGRES_DB: tellurion`、PG 发布 `127.0.0.1:15432`；(2) `docs/test-plans/v3-e2e.yaml` 中 `TE-J1-03` 与 `TE-J8-01` 的 `runner` 及 `negative_control` 硬编码 `tellurion-next-pg-1` 与 `-d tellurion`（`TE-J1-03` 另硬编码 `docker compose -p tellurion-next restart analysis-service`）；(3) devkit `internal/isolateddb/dsn.go` 的 `ValidateDSN` 强制库名正则 `^(env_[a-z0-9_]{2,40}|tellurion_test_[a-z0-9_]{2,40}|tellurion_e2e_[a-z0-9_]{2,40})$`，拒绝库名 `tellurion` 与 host/参数含 `tellurion-next`；(4) `TE-J1-03`/`TE-J8-01` 当前 `availability: ready`，在池 A 业务库名为 `tellurion_e2e_<runid>` 时只能判 `inconclusive`（`interface_env_conflict`）。
+> 档 ① · 来源：CORE-E2E-QA-EXEC-01 Round B 准入清理（TE-J2-01 实测） · 建议顺序：立即（Round B 启动前由主任裁决是否先修）
+
+- **① 目标**：消除「同一组声明输入派生出同一 `run_id` 与相同五身份（`dataset_snapshot_hash`/`params_hash`/`version_hash`/`risk_rules_hash`/`fill_timing`），但重算 `metrics_json` 不同，从而触发 E-V31-3 冲突闸返回 HTTP 409」的根因，保证参考运行身份真正钉死影响回测结果的全部输入。
+- **② 边界（为什么不是测试脚本问题）**：测试侧 runner 漏带 `/provenance` 与 `/report` 的 `Authorization: Bearer $E2E_USER_TOKEN`（导致 Round A 09:26 已 200 落库却在后续 401）已在本轮 v1.3.1 修订补齐，并在干净声明 `definition_hash` 坐标下连跑两次验证 runner 断言链全绿（两次 `total_return` 完全相同）；但原坐标重算稳定得到 `total_return=0.008266861660000286`，与 09:26 已落库行的 `0.008278861780000268` 相差 `0.000012`，撞 `pkg/storage/reference_runs.go` E-V31-3 `ON CONFLICT ... WHERE metrics_json = EXCLUDED.metrics_json AND identity_json = EXCLUDED.identity_json` 闸返回 **HTTP 409**（`reference run e9e939193db969e4fd94bb6c95116a24d4636cfcc942d7646bee0dd778ff2d97 already recorded with a different execution identity or metrics`）。E-V31-3 拒绝同 `run_id` 写入不同 metrics 是按设计 fail-closed，**不应放宽该闸**；缺陷在于身份未覆盖真实影响结果的输入。
 - **③ 要求**：
-  - 走单独正式计划修订 PR（遵守 `docs/test-plans/v3-e2e.md` §7 与 §9.7，PR 内**只有计划文件、compose override 与文档，无业务实现改动**，`docs/test-plans/v3.yaml` 不动）：把 `TE-J1-03` 与 `TE-J8-01` 的 `runner` 和 `negative_control.apply`/`expect` 中硬编码的库名与 PG 容器名参数化为显式环境变量（例如 `E2E_DB_NAME` 默认指向隔离库名、`E2E_PG_CONTAINER` 默认 `tellurion-next-pg-1` 并在运行前断言非空且容器存在），使 runner 检查的库与活栈服务实际连接的库**强制一致**（若 `${E2E_DB_NAME}` 与服务库不一致须直接前置失败而非静默查另一库）。
-  - 同步修订 `deploy/compose/isolated-test.override.yml`（或新增并列的隔离库参数化 override 并在 §14.3 指明首选），允许通过外部环境变量注入 `POSTGRES_DB` 与服务 `DB_DSN` 的库名（目标默认或 QA 推荐值为 `tellurion_e2e_<runid>`），并同步更新 `docs/test-plans/v3-e2e.md` 版本号/修订记录与 §14.3（说明 `CORE-E2E-DBNAME-01` 已解决范围）；若 `tellurion-devkit` 侧文档 `docs/v3-e2e-test-interfaces.md` 或 `e2e-runner` 计划入口需联动说明，按 devkit 仓规则在 devkit 独立本地 commit / PR 处理。
-- **④ 约束与非目标**：**oracle 的数值与逻辑判据一字不改**——`count=159`（按语句计，非 91）、`max(applied_at)` 重启前后不变、`TestPaperDayDBMigrationReplayZero` 与迁移计划用例通过且 `run` 事件数 > 0、备份前后各表行 hash 完全一致等断言保持原义（负控 `apply` 插 999999 伪造行使 `count!=159` 只许在隔离负控环境触发，不进正向 runner），禁止为了让测试好跑而放宽计数或 hash 断言；不改 `v3.yaml`；不改业务代码。默认**不修改** devkit `isolateddb` 守卫白名单本身（不把 `tellurion` 加进白名单），若未来提议改守卫必须另立 devkit 单评审。严禁 PgBouncer 别名转发/DSN 解析欺骗绕过 `ValidateDSN`。负控改坏仍只允许在独立临时库/独立 worktree 上执行，禁止污染池 A 其他并行用例数据（注意 `TE-J1-03` 与 `TE-J8-01` 的负控/备份恢复会写库/重启 `analysis-service`，须串行窗口执行）。
+  - owner 主归 **core**：核查 `pkg/storage/reference_runs.go`（E-V31-3 闸）与 `cmd/analysis/wiring/reference_runs.go`（`run_id` 与 `identity_json` 五身份派生）；
+  - 查明 2026-12-31 09:26（`run_id=e9e93919…`）至 16:06/16:18 之间，在 `dataset_snapshot_hash=79828bda52b73b21f8b92b21442115ee3fcfe0d11add8b0eb1a97bde2e82287a`、`params_hash`、声明 `definition_hash` 均相同的情况下，是什么实际输入（如 fixture apply `ON CONFLICT DO UPDATE` / cleanup 按场景键 DELETE 改写了共享业务库 `market.stocks`、`trading_calendar`、`market.ohlcv_daily_qfq` 的行集合/字段、或公司行为/复权/成本基线缓存、或请求 `locked_params` 未入 `params_hash` 的字段）导致 `metrics_json` 改变；须给出**实证复现**，不得仅凭推测指认某张表；
+  - 将遗漏的实际输入纳入快照哈希/`identity_json`/`run_id` 派生（或明确契约口径并把参考运行强制绑定到不可变数据快照），保证同身份 ⇒ 同计算结果，异输入 ⇒ 异 `run_id`；
+  - **顺带排查线索（如实记录，不要求在本单偷改 oracle）**：`TE-J2-01` 请求 `locked_params.fill_timing="next_open"`，但落库 `metrics_json.fill_timing` 与 `identity_json.identities.fill_timing.value` 均为 `same_close`；请一并核实 `locked_params.fill_timing` 是否被引擎正确消费或应在请求校验层显式拒绝/告警，结论写进施工记录。
+- **④ 依赖与影响**：阻塞 `TE-J2-01`（`phase: round-a`、`ci: gate`）在当前池 A 业务库通过；`TE-J2-01` 在 v1.3.1 保持 `ready` / `gate`，在池 A 当前库保留 `e9e93919…` 行且未修根因时预期 409 `fail (gate)`。
 - **⑤ 验收**：
-  1. PR diff 审查证明：未触碰业务实现与 `docs/test-plans/v3.yaml`，`v3-e2e.yaml` 中 `TE-J1-03`/`TE-J8-01` 的 `oracle` 判据语义零变化（在 PR 描述附「参数化前后 oracle 逐句对照表」），`v3-e2e.md` 版本与 §14.3 同步更新，`python tools/check_doc_links.py --include-archive` 与 `go test ./internal/repoguard/... -count=1` 绿；
-  2. 池 A 真栈实证（QA）：在业务库名为 `tellurion_e2e_<runid>` 的隔离栈上，`fixture-loader`/`db-observer`（`TE-J2-01` 等）与 `TE-J1-03`、`TE-J8-01` 的 runner 都明确连接并操作**同一个业务库 `tellurion_e2e_<runid>`**（日志含实际库名证据，无其他 `tellurion` 充数库参与断言）；两条用例按各自 oracle 真实跑出 `pass` 或如实记录业务结果，三件套齐全；
-  3. 负控验证：`TE-J1-03`（bound）在隔离临时窗口用参数化后的 `negative_control` 在独立副本/临时库改坏→目标断言变红→还原→变绿，证据含真实退出码；同时核对 `TE-J8-01` 若仍为 gap 则如实保留 `gap` 标签，不顺手改状态为 `bound`。
-- **⑥ 边界**：core 侧范围仅限 `docs/test-plans/v3-e2e.yaml` 对应两条 runner/负控与元数据版本同步、`deploy/compose/isolated-test.override.yml`（或新增并列 override）参数化、`docs/test-plans/v3-e2e.md` 对应章节更新，全部经 PR 评审，不与任何业务代码修复混在一个 commit。devkit `internal/isolateddb` 代码与测试归 tellurion-devkit 仓，本单不默认修改；其余 `http-flow`/`script-static` 用例不在本单改动范围。
-- **施工记录（2026-12-31）**：v1.3 计划修订已落（分支 `planfix/round-a-inconclusive-closure`，提交 `e60eab59b003039abbe3b43085429b23eb68b96d`，已推 `rx-dev-s/tellurion`）：`isolated-test.override.yml` 库名参数化为 `${E2E_DB_NAME:-tellurion}`；`TE-J1-03`/`TE-J8-01` runner 与 `TE-J1-03` `negative_control.apply` 参数化 `E2E_DB_NAME`/`E2E_PG_CONTAINER`/`E2E_COMPOSE_PROJECT`/`E2E_SERVICE_CONTAINER` 并前置校验服务库一致；`TE-J1-03` 补 `TEST_DATABASE_DSN` 前置与 `-run` 正则修正；`v3-e2e.md` 升 v1.3 并补 §14.9 对照表；oracle 数值/逻辑断言零变化。
-  - **QA 池 A 实证（2026-12-31，业务库 `tellurion_e2e_38a7ed8b`，`BUILD_COMMIT=d5c33a0b47a181c3eea2491f850790fcf9724a20`，证据 QA `~/qa-e2e-poolA/evidence/inconclusive-fix-20261231T101403Z`，`sha256.txt` 44 项）**：`TE-J1-03` **pass** —— runner 退出码 0，`db=tellurion_e2e_38a7ed8b`、`service_db=tellurion_e2e_38a7ed8b`、`migration_count=159`、`max_applied_unchanged=2026-12-30 18:40:24.431603+00`（与重启前一致），storage 7 条（6 条 `TestPlanMigrations*` + `TestNewestMigrationIsLast`）+ paperday 1 条测试全 pass 无 skip/fail，`run_actions=8`；bound 负控 **pass** —— 独立临时库 `tellurion_e2e_neg_j103`（克隆业务库 schema + `core_schema_migrations`）+ 临时容器 `tellurion-neg-analysis-service`（`DATABASE_DATABASE=<tmp>`）上逐字执行 `negative_control.apply` 后 count=160 → runner 退出码 1（停在 count 断言，未触发 restart）→ 删除该行还原 count=159 → runner 退出码 0（8 测试全 pass），业务库账本全程未变，临时库/临时容器/`tellurion_test_j103` 已清理。`TE-J8-01`（`phase: full`）未在本轮重跑，保留待办。
+  1. 根因定位有实验对照证据（控制变量复现：固定五身份改变嫌疑输入 → metrics 变；固定全部真实输入 → metrics 逐字节稳定）；
+  2. 身份派生修复后，针对同一参考行 `run_id` 在相同真实输入下连续重算两次均命中幂等回放或 identical metrics 成功路径（不触发误报 409），而改变未入旧身份的真实输入会产生新 `run_id` 或显式身份变化；
+  3. 在 QA 池 A **不手删 `reference_runs` 历史行、不修改声明 `definition_hash` 绕坐标**的前提下，使用 v1.3.1 正式 `TE-J2-01` runner 连续 2 次 `exit=0`（HTTP 200 + 全部 python/jq 断言 + provenance 404 + report 五项指标 diff 一致 + fixture cleanup `.ok==true`），证据目录归档。
+- **⑥ 边界**：不放宽 E-V31-3 冲突闸、不改 `TE-J2-01` oracle/pass_when/fail_when；不得靠测试前 DELETE `reference_runs` 掩盖身份漂移；跨服务数据夹具共享污染问题若在 devkit `fixture-loader` 侧也有责任，须同步在 `tellurion-devkit` 立关联子项说明。
+
+- **施工记录（2026-12-31）**：立单（准入清理实测发现，未改业务代码）。证据锚点：`QA:/home/ruoxi/qa-e2e-poolA/evidence/admission-clean-20261231T160628Z/TE-J2-01-runnerfix`（原坐标 409）与 `QA:/home/ruoxi/qa-e2e-poolA/evidence/admission-j201-dh-20261231T161819Z`（`J201-dh-A-run1-sameDH`、`J201-dh-A-run2-sameDH` 两次 exit=0 且 `total_return` 同为 `0.008266861660000286`，`run_id=06a13375e7695b294a7cb04d270c72575001b3ab0593346bbea2b4541d69d821`）；`v3-e2e.md` §14.10 A.3 有完整时间线与对比表。
+
+### CORE-API-UNKNOWN-FIELD-01 · core 部分 HTTP API 顶层未知字段未严格拒绝返回 200 [P1] ⬜ 2026-12-31 立单
+
+> 档 ① · 来源：CORE-E2E-QA-EXEC-01（TE-J2-04 既有 known_defect 补立独立单 + TE-J4-03 解锁实测） · 建议顺序：立即（独立修复，不阻塞 Round B diagnostic）
+
+- **① 目标**：使 core 对外声明拒绝未知顶层字段的 HTTP 接口按各自契约严格拒绝（非 2xx，如 400）并给出可定位的错误信息，消除客户端拼错参数被静默忽略后拿到 `200` 的假成功。
+- **② 现状实测（QA 池 A `127.0.0.1:8085`）**：
+  - `TE-J2-04`（`phase: round-b`、`ci: diagnostic`、`availability: ready`、`known_defect` 已登记）：原 runner 在 Round A 实测 HTTP **200**（预期 400 类拒绝），`known_defect` 至今保留；此前 `TASKS.md` 仅在 `CORE-E2E-QA-EXEC-01` 正文顺带提及，**无独立缺陷单**，本单补齐登记；
+  - `TE-J4-03`（`POST /api/expression/validate`，原 `blocked` 经 v1.3.1 核实前置已具备后解锁为 `ready` / `ci: diagnostic`）：池 A 注入 `E2E_USER_TOKEN` 实测 HTTP **200**、body `valid=false`，但错误原因是表达式里的 `ma` 不在引擎算子清单（报 `root.right: unknown operator "ma"`，可用算子如 `ts_ewma` 等），而请求中的 `unknown_field` 被静默忽略；runner 因 `test "$code" = "400"` 失败以 exit=1 退出（证据 `QA:/home/ruoxi/qa-e2e-poolA/evidence/blocked-recheck-20261231T162102Z/TE-J4-03`）。
+- **③ 要求**：
+  - owner 主归 **core**（HTTP handler / 请求解码层）：逐接口核对契约文档 `docs/api-schema.md` 是否承诺拒绝未知字段；凡承诺严格解码的接口统一启用严格字段校验（如 `DisallowUnknownFields` 或等价校验）并对非法未知键返回契约规定的 4xx 与明确错误码/错误文本；
+  - 修复时对齐两处现有测试断言的字符串格式（不在本单改测试 oracle）：`TE-J2-04` runner 检查其 `jq`/错误匹配模式（`test("unknown_field")` 下划线 vs 标准库 `unknown field "x"` 空格格式），`TE-J4-03` runner `jq` 断言 `.error` / 错误信息含 `unknown_field`（下划线）——若接口返回标准库空格格式导致测试断言不匹配，应在接口错误体中给出稳定的结构化字段（如 `code:"unknown_field"` 或 `field:"unknown_field"`）或经独立测试修订对齐匹配式，**不得为迁就字符串匹配而放宽「未知字段必须被拒」语义**；
+  - 对 `TE-J4-03` 表达式中的 `ma`：确认它是测试夹具选错算子名还是应支持的别名；若是夹具选错算子名，core 修复字段拒绝后该请求仍会因 `ma` 报 `valid=false` 但 HTTP 码与 `unknown_field` 错误呈现须满足接口契约——如接口对校验失败统一返回 400 则直接满足 `code=400`；若接口对业务表达式不合法返回 200 + `valid=false` 而对请求 schema 未知字段返回 400，则两条子句可同时满足（`unknown_field` 属请求体字段还是表达式内标识符须先核实请求 JSON 结构！见施工提示）。
+- **④ 依赖与影响**：不阻塞 Round B 执行（两条均为 `ci: diagnostic`）。修复前 `TE-J2-04` 与 `TE-J4-03` 预期均为 `fail (diagnostic)`，不得从报告中删除或改成 `pass`。
+- **⑤ 验收**：
+  1. 对 `TE-J2-04` 与 `TE-J4-03` 涉及接口分别提供「含未知字段请求被拒（契约规定 4xx 且错误点名该字段）」与「完全合法请求正常成功（200/契约成功码）」两组正反测试；
+  2. 在 QA 池 A 用 `v3-e2e.yaml` 当时的原 runner 原样运行 `TE-J2-04` 与 `TE-J4-03` 均 `exit=0`（若 `TE-J4-03` 的 `ma` 属请求体内表达式字符串而非顶层 JSON 字段、或测试表达式本身需换合法算子，须另走正式计划修订 PR 说明并同步核对 oracle「含未知字段」语义不被削弱）；
+  3. 实测转 pass 后再走正式计划修订移除对应 `known_defect` 标注，并同步 `docs/api-schema.md`。
+- **⑥ 边界**：不把「未识别参数静默忽略」当作设计特性保留在已承诺严格校验的接口上；不通过修改 `TE-J2-04`/`TE-J4-03` oracle 把 200 洗成合法。
+
+- **施工记录（2026-12-31）**：立单（补登记 `TE-J2-04` 既有 `known_defect` + 登记 `TE-J4-03` 解锁实测 200）。施工提示：开工前先打印 `docs/test-plans/v3-e2e.yaml` 中 `TE-J2-04` 与 `TE-J4-03` 的 `runner` 请求体，确认 `unknown_field` 究竟位于顶层 JSON 还是嵌套对象/表达式内，再决定解码层修法与测试对齐方式（本轮准入清理未改这两条 runner）。
+
+> ✅ 2026-12-31 `CORE-E2E-DBNAME-01` · isolateddb 库名/容器名参数化已随 PR #77 合入 main，`TE-J1-03` 正控+负控与 `TE-J8-01` 均在 QA 池 A 实测 pass；原文与收口记录见 [归档 · 解决 isolateddb 库名白名单冲突](archive/tasks-archive-2026-12.md#task-CORE-E2E-DBNAME-01)。
 
 > ✅ 2026-12-31 `CORE-E2E-X503-ORACLE-01` · TE-X5-03 oracle 第 3 子句等价化（v1.3）已落地并在 QA 池 A 复跑 pass（`engine_version=d5c33a0b…` / `source=versionOverride`）；原文与施工记录见 [归档 · TE-X5-03 oracle 等价化单收口](archive/tasks-archive-2026-12.md#task-CORE-E2E-X503-ORACLE-01)。
 

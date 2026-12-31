@@ -1,7 +1,7 @@
-# V3.0 全面测试计划 v1.3（产品旅程 + 治理门）
+# V3.0 全面测试计划 v1.3.1（产品旅程 + 治理门）
 
 - **文件**：[v3-e2e.md](v3-e2e.md)（本文件，叙述版）/ [v3-e2e.yaml](v3-e2e.yaml)（机器可读用例表，86 条，ID 一一对应）
-- **日期**：2026-12-31；**版本**：v1.3（`CORE-E2E-DBNAME-01` 参数化 `TE-J1-03`/`TE-J8-01` 与 override 库名注入；`TE-X5-03` oracle 第 3 子句改为可观测等价判据；oracle 数值/逻辑语义零变化，见 §14.9）
+- **日期**：2026-12-31；**版本**：v1.3.1（Round B 准入清理：解锁 `TE-J4-03`/`TE-J7-03`/`TE-J7-04`/`TE-J11-02`/`TE-X5-02` 5 条 `blocked` 为 `ready`，`ready` 75 / `blocked` 11；修订 `TE-J6-03`/`TE-J2-01`/`TE-X5-02` runner；`oracle`/`pass_when`/`fail_when`/`inconclusive_when`/`negative_control` 数值与逻辑语义零变化，见 §14.10。前序 v1.3 见 §14.9）
 - **最高产品基准**：`tellurion-docs:docs/design/v3-0-target-design-whitepaper.md`；黑盒判定以白皮书为准
 - **硬约束**：**不得修改 `docs/test-plans/v3.yaml`** —— 被 `tellurion-devkit/plans/v3/manifest.yaml` 以 sha256 `6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471` 钉住。新用例只写本文件与 `v3-e2e.yaml`；复用旧用例按 ID 引用（§12）。
 
@@ -134,7 +134,7 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 ### 6.2 Round B（3.5–4h）
 
 - 补齐全量 UI **32 spec**（含 `--list` 断言）、数据质量（J3）、orchestration 研究面（J7/J9/J10/J11）、AI 红线（X2）、失败语义（X3）、三态（X4）与新增 B 缺口用例。
-- 覆盖 `phase: round-b` 的 50 条（其中 blocked 单独计数）；入口：Round A P0 无未登记 fail。
+- 覆盖 `phase: round-b` 的 50 条（v1.3.1 实算：其中 **ready 46 条**、`blocked` **4 条**单独计数；原 v1.3 为 ready 41 / blocked 9）；入口：Round A P0 无未登记 fail。
 
 ### 6.3 Full（1–2 天）
 
@@ -231,30 +231,30 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 | J1 环境/身份就绪 | 3 | 3/0 | TE-J1-01, TE-J1-02, TE-J1-03 |
 | J2 手工回测 | 6 | 4/2 | TE-J2-01, TE-J2-02, TE-J2-03, TE-J2-04, TE-J2-05, TE-J2-06 |
 | J3 数据准备 | 3 | 3/0 | TE-J3-01, TE-J3-02, TE-J3-03 |
-| J4 AI 探索与采纳 | 7 | 6/1 | TE-J4-01, TE-J4-02, TE-J4-03, TE-J4-04, TE-J4-05, TE-J4-06, TE-J4-07（blocked：J4-03） |
+| J4 AI 探索与采纳 | 7 | 6/1 | TE-J4-01, TE-J4-02, TE-J4-03, TE-J4-04, TE-J4-05, TE-J4-06, TE-J4-07 |
 | J5 WFA/批量 | 6 | 3/3 | TE-J5-01, TE-J5-02, TE-J5-03, TE-J5-04, TE-J5-05, TE-J5-06（blocked：J5-02, J5-04, J5-06） |
 | J6 纸面与手工单风控 | 7 | 5/2 | TE-J6-01, TE-J6-02, TE-J6-03, TE-J6-04, TE-J6-05, TE-J6-06, TE-J6-07（blocked：J6-06） |
-| J7 协议→证据→八级→策略资产 | 5 | 2/3 | TE-J7-01, TE-J7-02, TE-J7-03, TE-J7-04, TE-J7-05（blocked：J7-03, J7-04） |
+| J7 协议→证据→八级→策略资产 | 5 | 2/3 | TE-J7-01, TE-J7-02, TE-J7-03, TE-J7-04, TE-J7-05 |
 | J8 备份/恢复/升级 | 2 | 0/2 | TE-J8-01, TE-J8-02 |
 | J9 V3 M0 协议主线 | 5 | 5/0 | TE-J9-01, TE-J9-02, TE-J9-03, TE-J9-04, TE-J9-05 |
 | J10 V3 M1 组合主线 | 6 | 5/1 | TE-J10-01, TE-J10-02, TE-J10-03, TE-J10-04, TE-J10-05, TE-J10-06 |
-| J11 V3 M2 证据/晋级/FP | 7 | 4/3 | TE-J11-01, TE-J11-02, TE-J11-03, TE-J11-04, TE-J11-05, TE-J11-06, TE-J11-07（blocked：J11-02, J11-05, J11-06） |
+| J11 V3 M2 证据/晋级/FP | 7 | 4/3 | TE-J11-01, TE-J11-02, TE-J11-03, TE-J11-04, TE-J11-05, TE-J11-06, TE-J11-07（blocked：J11-05, J11-06） |
 | J12 V3 M3 双跑/监控/退役 | 4 | 0/4 | TE-J12-01, TE-J12-02, TE-J12-03, TE-J12-04（blocked：J12-03, J12-04） |
 | J13 V3 M4 模型宿主 | 3 | 2/1 | TE-J13-01, TE-J13-02, TE-J13-03 |
 | X1 鉴权写面 | 4 | 3/1 | TE-X1-01, TE-X1-02, TE-X1-03, TE-X1-04 |
 | X2 AI 红线 | 3 | 3/0 | TE-X2-01, TE-X2-02, TE-X2-03 |
 | X3 失败语义 | 4 | 3/1 | TE-X3-01, TE-X3-02, TE-X3-03, TE-X3-04（blocked：X3-04） |
 | X4 三态不互借 | 3 | 2/1 | TE-X4-01, TE-X4-02, TE-X4-03（blocked：X4-03） |
-| X5 身份与版本 | 4 | 2/2 | TE-X5-01, TE-X5-02, TE-X5-03, TE-X5-04（blocked：X5-02, X5-04） |
+| X5 身份与版本 | 4 | 2/2 | TE-X5-01, TE-X5-02, TE-X5-03, TE-X5-04（blocked：X5-04） |
 | X6 未触发守卫 | 4 | 3/1 | TE-X6-01, TE-X6-02, TE-X6-03, TE-X6-04 |
 
-**总计 86 条：P0 58 / P1 28；白 39 / 灰 30 / 黑 17；blocked 16。**
+**总计 86 条：P0 58 / P1 28；白 39 / 灰 30 / 黑 17；blocked 11（ready 75）。**
 
 ### 12.2 未覆盖 / 未验证项
 
-1. **blocked repo-not-mounted（7 条，P1）**：TE-J7-03、TE-J7-04、TE-J12-03、TE-J12-04、TE-X5-02、TE-X5-04、TE-J6-06；重开条件（可复制命令）已逐条写在 YAML `reopen_condition`。
-2. **blocked test-interface-missing（8 条，P1）**：TE-J4-03、TE-J5-02、TE-J5-04、TE-J5-06、TE-J11-02、TE-J11-05、TE-J11-06、TE-X4-03；其中 J5-04/X4-03 的数据侧夹具已交付，仍缺 UI route inventory 与 e2e-runner 接线，重开条件为 devkit 二期。
-3. **blocked devkit-not-wired（1 条）**：TE-X3-04（devkit 二期交付 `cmd/e2e-runner --expect-commit --case` 入口与真栈接线后重开）。
+1. **blocked test-interface-missing（4 条，v1.3.1 实算 `meta.blocked_summary`）**：TE-J5-02、TE-J5-06、TE-J11-05、TE-J11-06。其中 `J5-06/J11-05/J11-06` 缺场景 fixture 变量（`FIXTURE_WFA_REQUEST` / `FP_RUN_DAY_BODY`）与对应 UI/e2e 接线；`TE-J5-02` 的 persona/token 工厂已交付，保留原因是 runner schema 断言（`windows` 字段 + `test("unknown_field")` 匹配不到空格的 `unknown field`）与 oracle「合法请求 200」子句未覆盖（重开条件见 YAML `reopen_condition`）。
+2. **blocked oracle-coverage-gap（4 条，v1.3.1 新增分组，原 `repo-not-mounted` 组仓已全部在池 A 挂载）**：TE-J12-03、TE-J12-04、TE-X5-04、TE-J6-06。仓挂载已不再阻塞，保留 `blocked` 是因现有 runner 不能自足证明 oracle 全部子句（账本测试未跑 + `rollback` 语义歧义、`UniverseRef/LabelRef/CostModelRef` 换值改 hash 断言缺失、真栈 TCA/归因与 core 账本同源对照未执行且包测试有 14 个 skip）。逐条实测依据与重开条件见 YAML 与 §14.10。原 `repo-not-mounted` 组中 `TE-J7-03`、`TE-J7-04`、`TE-X5-02` 已在本版解锁为 `ready`（diagnostic）。
+3. **blocked devkit-phase2 / devkit-not-wired 接线缺口（`devkit-phase2` 组 3 条）**：`TE-J5-04`、`TE-X3-04`、`TE-X4-03`（在 `meta.blocked_summary` 中实算键名为 `devkit-phase2`；其中 `TE-J5-04`/`TE-X4-03` 缺 devkit 二期 UI route inventory 与 `e2e-runner --plan/--case` 接线，`TE-X3-04` 按 §14.5 既有裁决保留 `blocked` 不变，历史称 `devkit-not-wired`）。三组相加 4 + 4 + 3 = **11** 条，与 `meta.blocked_count` 一致。
 4. **真栈/真库未实跑**：PR #64 真栈复验、PR #65 真库重跑、PR #66 起栈 smoke、devkit 接活栈；在跑出证据前不得写通过。
 5. **C 类未触发项**：Tier 2、知识截止、Event 权威、`batch_event_diff`、组合 `authoritative`、自动再验证、M4 生产接线只守卫（TE-X6-01/02/04、TE-J10-03、TE-J13-03，均不混 P0 主链）。
 6. **D 类 excluded**：真钱/XTP、实盘回报、`CORE-BROKER-RUNTIME-RECHECK`、DOC-14。
@@ -335,7 +335,7 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 
 §3 已有黑/灰/白盒 `layer`（white 39 / gray 30 / black 17），§4 已有 `env` 四项（hermetic 66 / isolated-stack 14 / temp-db 3 / ui-stack 3）。`execution_form` 描述的是 **`runner` 脚本实际用什么方式取证**，三者正交，报告中每行并列展示 `layer`、`env`、`execution_form`，**`execution_form` 不回写 YAML、不改 §3 配比、不改 oracle**。
 
-按以下**互斥优先级**（自上而下首条命中即定）对 `origin/main`（`3eb7f5b`）86 条 `runner` 静态归类，结果经脚本断言总和为 86：
+按以下**互斥优先级**（自上而下首条命中即定）对 86 条 `runner` 静态归类（归类规则不变，下表 ready/blocked 分布已按 v1.3.1 现行 YAML 实算刷新，总和断言为 86；归类总数列不变）：
 
 | `execution_form` | 判定规则（按优先级） | 条数 | 说明 / 代表 |
 |---|---|---|---|
@@ -343,37 +343,37 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 | `db-admin` | 非 UI，`runner` 含 `pg_dump`/`pg_restore`/`createdb`/`dropdb` | 1 | `TE-J8-01`（`docker exec "$PG" pg_dump/createdb/dropdb`） |
 | `script-static` | 非以上，`TE-X1-02` / `TE-X5-01` / `TE-X6-03` | 3 | `TE-X1-02` 跑 `second-state-smoke.sh`（Linux 原生 bash 即可，无需 §8 L168 针对 Windows 所写的 WSL）；`TE-X5-01` 跑 `check_contract_pin.py --self-test`/`--offline`；`TE-X6-03` 跑跨仓路径检查与禁用词 `grep`（命中为 0 才通过） |
 | `go-test-http` | 非以上，同时含 `go test` 与 `curl` | 2 | `TE-J1-03`（另含 `docker exec` psql 与 `docker compose ... restart`）、`TE-X5-03` |
-| `http-flow` | 非以上，含 `curl`（主判据为 HTTP 状态码与响应字段；前置可 `go run` fixture-loader/persona-token） | 8 | `TE-J1-01, TE-J2-01, TE-J2-04, TE-J4-03, TE-J5-02, TE-J6-03, TE-J7-05, TE-J11-06` |
+| `http-flow` | 非以上，含 `curl`（主判据为 HTTP 状态码与响应字段；前置可 `go run` fixture-loader/persona-token） | 8 | 含 `TE-J1-01, TE-J2-01, TE-J2-04, TE-J4-03, TE-J5-02, TE-J6-03, TE-J7-05, TE-J11-06`（成员以规则实算为准） |
 | `go-test` | 其余以 `go test` 为判据的 runner（前置可含 `go run` 工具或 `cd`） | 68 | 完整成员由上方规则直接对 `v3-e2e.yaml` 计算生成，不在文档手抄第二份清单防漂移 |
 
 `execution_form` 与 YAML `availability` 的交叉分布（脚本从 `v3-e2e.yaml` 实算）：
 
 | `execution_form` | `availability: ready` | `availability: blocked` | 成员明细（`go-test` 的 ready 成员由规则导出） |
 |---|---|---|---|
-| `go-test` | 59 | 9 | ready 代表：`TE-J1-02`, `TE-J2-02`, `TE-J2-03`, `TE-J2-05`, `TE-J3-01` 等；blocked：`TE-J7-03`, `TE-J7-04`, `TE-J11-02`, `TE-J12-03`, `TE-J12-04`, `TE-X3-04`, `TE-X5-02`, `TE-X5-04`, `TE-J6-06` |
-| `http-flow` | 5 | 3 | ready 代表：`TE-J1-01`, `TE-J2-01`, `TE-J2-04`, `TE-J6-03`, `TE-J7-05`；blocked：`TE-J4-03`, `TE-J5-02`, `TE-J11-06` |
+| `go-test` | 63 | 5 | ready 代表：`TE-J1-02`, `TE-J2-02`, `TE-J2-03`, `TE-J2-05`, `TE-J3-01` 等；blocked（全部 5 条）：`TE-J12-03`, `TE-J12-04`, `TE-X3-04`, `TE-X5-04`, `TE-J6-06` |
+| `http-flow` | 6 | 2 | ready 代表：`TE-J1-01`, `TE-J2-01`, `TE-J2-04`, `TE-J4-03`（v1.3.1 解锁）, `TE-J6-03`, `TE-J7-05`；blocked（全部 2 条）：`TE-J5-02`, `TE-J11-06` |
 | `go-test-http` | 2 | 0 | ready 代表：`TE-J1-03`, `TE-X5-03` |
 | `script-static` | 3 | 0 | ready 代表：`TE-X1-02`, `TE-X5-01`, `TE-X6-03` |
 | `ui-playwright` | 0 | 4 | ready 代表：无；blocked：`TE-J5-04`, `TE-J11-05`, `TE-X4-03`, `TE-J5-06` |
 | `db-admin` | 1 | 0 | ready 代表：`TE-J8-01` |
-| **合计** | **70** | **16** | **86** |
+| **合计** | **75** | **11** | **86** |
 
 从交叉表可见两个必须明说的事实：
 
 1. **`ui-playwright` 4 条当前全部是 `availability: blocked`（`ready=0`）**——按本 YAML 现行状态，**没有任何一条 ready 的 Playwright UI 用例**。因此 UI 真实链路在 `availability` 正式解锁前只能作为重开证据出现，**不得用 `go-test` 里的内存/桩测试冒充「UI 浏览器 E2E 已覆盖」**。
-2. `ready` 的 70 条中，`TE-J1-03` 与 `TE-J8-01` 受 §14.3 库名硬冲突影响，在计划修订前运行时只能判 `inconclusive`；`TE-J2-04`（`ci=diagnostic` + `known_defect`）在缺陷未修前预期按 `fail` 记（见 §14.7）；`TE-X5-01` 要求 `${WORKSPACE}` 下挂载 `tellurion-contracts` 与 `tellurion-kit`（否则按其专属 `inconclusive_when` 判 `inconclusive`，禁止在线 clone）；`TE-X1-02` 硬必填 `E2E_FULL_AUTH_URL` 与 `E2E_VIEWER_TOKEN`（第二态鉴权栈前置）。因此 **`ready` 70 不等于「70 条开箱即绿」**。
+2. `ready` 的 **75** 条（v1.3.1）不等于「开箱即绿」，已知注意项如下（与 §14.7 裁决规则一致）：① `TE-J1-03` 与 `TE-J8-01` 的库名/容器名参数化已在 v1.3 落地并池 A 实测 pass（`CORE-E2E-DBNAME-01` 已闭环归档），但要求显式注入合规 `E2E_DB_NAME`（`TE-J8-01`）/ 满足其库名一致性前置；② `TE-J2-04`（`ci=diagnostic` + `known_defect`）与新解锁的 `TE-J4-03`（同为 `ci=diagnostic` + `known_defect`）在 `CORE-API-UNKNOWN-FIELD-01` 未修前预期 **`fail (diagnostic)`**，不进 gate 计数但如实计入 `fail`；③ `TE-J2-01`（`round-a` `ci=gate`）虽已补齐 token 与 `bound` 分支断言，但因 `CORE-REFRUN-INPUT-DRIFT-01` 未闭环、当前池 A 业务库已有 09:26 UTC 落库的 `reference_runs` 行 `e9e93919…`，当前库原样重跑预期撞 E-V31-3 冲突闸返回 HTTP 409 → **`fail (gate)`**（见 §14.10.A.3）；④ 新解锁的 `TE-J7-03`（contracts）、`TE-J7-04`（strategy）、`TE-J11-02`（orchestration）、`TE-X5-02`（contracts/core/agent 三侧 conformance）与既有 `TE-X5-01` 等跨仓用例要求 `${WORKSPACE}` 下挂载对应兄弟仓且执行环境提供 `go`（QA 池 A 宿主 `PATH` 无 `go`，本轮经 `golang:1.26.12` 容器执行；兄弟仓缺失按前置不足判 `inconclusive`）；⑤ `TE-J11-02` 覆盖的是 orchestration 进程内服务层（`internal/pipeline` / `internal/promotion` 等，实测 `./internal/promotion/...`），不宣称 HTTP 级 two-reviewer；⑥ `TE-X1-02` 需 `E2E_FULL_AUTH_URL`/`E2E_VIEWER_TOKEN`，`TE-X5-01` 需 `${WORKSPACE}` 下 `contracts` 与 `kit`（缺失按其专属 `inconclusive_when` 判 `inconclusive`）。
 
 ### 14.5 三套「状态 / 就绪」概念分离（防旧结论与字段混同）
 
-1. **YAML `availability`（`ready` 70 / `blocked` 16）——静态契约声明**：
+1. **YAML `availability`（v1.3.1 现行 `ready` 75 / `blocked` 11；历史 v1.2–v1.3 为 `ready` 70 / `blocked` 16）——静态契约声明**：
    - 每条 `pass_when` 都含「且不在 blocked/inconclusive 状态」，§6.1 亦明写「按 availability 计 blocked」。
-   - 因此，**16 条 `availability: blocked`（7 条 `repo-not-mounted`、8 条 `test-interface-missing`、1 条 `devkit-not-wired`）在正式计划修订把 YAML `availability` 改为 `ready` 之前，用例 `status` 一律保持 `blocked`**（填 YAML 的 `blocked_reason` 与 `reopen_condition`）。
-   - 若在 QA 已挂载兄弟仓、工具已部分交付，为收集解锁证据手动运行了某条 `blocked` 的 `runner` 且退出码为 0，**只允许把该事实记入非状态附注字段 `reopen_evidence`**（执行命令、退出码、产物 sha256、观测时间、满足的 `reopen_condition` 子项），作为后续申请计划修订解锁的依据；**严禁据此把 `status` 写成 `pass`，严禁据此宣称 `blocked` 覆盖已达成**。同理，`TE-J4-03` 虽同时带 `known_defect`，只要 `availability: blocked` 未改，仍先记 `blocked`。
+   - 因此，**v1.3.1 现行 11 条 `availability: blocked`（按 `meta.blocked_summary` 实算分组：`test-interface-missing` 4 条、`oracle-coverage-gap` 4 条、`devkit-phase2` 3 条；历史 v1.3 为 16 条：`repo-not-mounted` 7、`test-interface-missing` 8、`devkit-not-wired` 1）在正式计划修订把 YAML `availability` 改为 `ready` 之前，用例 `status` 一律保持 `blocked`**（填 YAML 的 `blocked_reason` 与 `reopen_condition`）。
+   - 若在 QA 已挂载兄弟仓、工具已部分交付，为收集解锁证据手动运行了某条 `blocked` 的 `runner` 且退出码为 0，**只允许把该事实记入非状态附注字段 `reopen_evidence`**（执行命令、退出码、产物 sha256、观测时间、满足的 `reopen_condition` 子项），作为后续申请计划修订解锁的依据；**严禁据此把 `status` 写成 `pass`，严禁据此宣称 `blocked` 覆盖已达成**。`known_defect` 本身不改变 `availability`：例如 `TE-J2-04` 与 v1.3.1 新解锁的 `TE-J4-03` 均为 `availability: ready` + `ci: diagnostic` + `known_defect`，因此按正常 `ready` 流程执行并按实测裁决（未修前 `status=fail`、附 `known_defect`、不计入 gate）；仍处 `blocked` 的用例在解锁前无论手动跑出什么结果都只记 `reopen_evidence`。
 2. **历史轮次结果（如 2026-12-18 A1/A2）——只代表当时快照**：
    - A1（`core@abd43ab`）为 10 pass / 0 fail / 1 blocked（`TE-X1-02`）；A2 为 7 pass / 0 fail / 7 blocked。这些数字属于历史证据，**不得沿用到新轮次**。
    - A2 的 7 条 `blocked` 理由部分已过时（当时早于 devkit PR #7 与 core PR #73 落地/生效）：
      - 「fixture-loader / persona-token 未交付」已不适用于 `origin/main`：devkit `origin/main`（`d573003`）已有 `cmd/fixture-loader`、`cmd/db-observer`、`cmd/persona-token`，§10 已标为 delivered；`TE-J2-04`、`TE-J6-03` 等 runner 已在脚本内调用它们。当前真实前置是**活栈 `JWT_SECRET` 与 runner 注入的 `JWT_SECRET` 一致、夹具可 apply/cleanup、DSN 过 `isolateddb`**。
-     - 「`e2e-runner` 尚无 `--expect-commit`」已过时：devkit `origin/main` 的 `cmd/e2e-runner` 已有 `-expect-commit`（`cmd/e2e-runner/main.go` L43）。但 `-plan` 与 `-case` **仍不存在**（详见 §14.6），`TE-X3-04` 的 `availability: blocked`（`devkit-not-wired`）与 §12.2.3 重开条件不变。
+     - 「`e2e-runner` 尚无 `--expect-commit`」已过时：devkit `origin/main` 的 `cmd/e2e-runner` 已有 `-expect-commit`（`cmd/e2e-runner/main.go` L43）。但 `-plan` 与 `-case` **仍不存在**（详见 §14.6），`TE-X3-04` 的 `availability: blocked`（YAML `blocked_reason` 前缀为 `devkit-phase2`，历史称 `devkit-not-wired`）与 §12.2 第 3 条重开条件不变。
 3. **当前轮次结果 `status`（§9.4 五值 `pass`/`fail`/`blocked`/`skipped`/`inconclusive`）——唯一计入本轮结论的状态列**：
    - 报告与 `manifest.json` 中，每条 `status` 只能取这五个字符串之一；`execution_form`、`layer`、`env`、`ci`、`yaml_availability`、`reopen_evidence` 等一律放在独立字段，**禁止拼成第六种状态字符串**（如 `pass-diagnostic`）。
    - 执行者只产出原始证据（命令、真实退出码、`stdout.log`、`go test -json` 流、HTTP 响应体、SQL 查询结果、`docker inspect` 留档等）；**独立 verifier** 依 `oracle` + `pass_when`/`fail_when`/`inconclusive_when` + 本节裁决规则判读并写 `summary.json` 与 `sha256.txt`，执行者不得自签 `pass`（§5、§7）。
@@ -399,7 +399,7 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 **`WORKSPACE` 与兄弟仓挂载（86 条 runner 全部引用 `${WORKSPACE:?}`）**：
 
 - `WORKSPACE` 必须指向一个同级父目录，使 `${WORKSPACE}/tellurion` **恰好是本论被测的 core checkout**（`WORKSPACE=/path/to/ws`，`cd $WORKSPACE/tellurion` 后执行各条 `runner`）；这样 runner 中的相对路径 `../tellurion-*`（如 `TE-X6-03` 检查 `../tellurion-ui/src`、`../tellurion-agent/pkg`）与 `${WORKSPACE}/tellurion-<repo>` 同时成立。
-- YAML `meta.mounted_repos` / `unmounted_repos` 是制定计划时 Windows 沙箱的挂载快照，**不是 QA 挂载白名单**：例如 `TE-X5-01`（`ready`）需要 `${WORKSPACE}` 下有 `contracts` 与 `kit`，而它们在 `meta.unmounted_repos` 中。因此 **QA 的 `${WORKSPACE}` 下应挂载/检出 runner 所需全部兄弟仓**（`tellurion`、`tellurion-devkit`、`tellurion-contracts`、`tellurion-kit`、`tellurion-ui`、`tellurion-agent`，以及 7 条 `repo-not-mounted` 解锁证据所需的 `strategy`/`analytics` 等），版本按 core `go.mod` 的 `require` pin 对齐（`replace` 禁用；禁止在工作区落 `go.work*` 文件——`TE-X5-01` 会显式断言 `git ls-files 'go.work*'` 为空）。
+- YAML `meta.mounted_repos` / `unmounted_repos` 是制定计划时 Windows 沙箱的挂载快照，**不是 QA 挂载白名单**：例如 `TE-X5-01`（`ready`）需要 `${WORKSPACE}` 下有 `contracts` 与 `kit`，而它们在 `meta.unmounted_repos` 中。因此 **QA 的 `${WORKSPACE}` 下应挂载/检出 runner 所需全部兄弟仓**（`tellurion`、`tellurion-devkit`、`tellurion-contracts`、`tellurion-kit`、`tellurion-ui`、`tellurion-agent`，以及跨仓测试实际需要的 `tellurion-strategy` / `tellurion-contracts` / `tellurion-orchestration` / `tellurion-agent` 等（以各条 `preconditions` 与 runner 中 `cd` 的目录为准）。
 - runner 的 `${VAR:?}` **硬必填环境变量**（未设置即 bash 立即非零退出、在业务断言前失败；具体用例清单由 `v3-e2e.yaml` 实时检索生成并随轮次前置核验表留档，重点包括 `BUILD_COMMIT`、`FIXTURE_DATABASE_DSN`、`DB_OBSERVER_DSN`、`E2E_USER_TOKEN`、`JWT_SECRET`、`TEST_DATABASE_DSN`、`E2E_SERVICE_TOKEN`、`FP_RUN_DAY_BODY`、`E2E_FULL_AUTH_URL`、`E2E_VIEWER_TOKEN`、`FIXTURE_WFA_REQUEST`）：
   - `JWT_SECRET` 必须与池 A 活栈 core 的 `JWT_SECRET` **逐字节相同**（供 `persona-token` 签发 trader/reviewer 等角色 token）；token 落临时目录后权限 0600，用后清理。
   - `FIXTURE_DATABASE_DSN` / `DB_OBSERVER_DSN` 指向 `tellurion_e2e_<runid>` 业务库（host 用 `127.0.0.1:15432`），**必须过 `isolateddb` 白名单**。
@@ -421,7 +421,7 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 | `FIXTURE_WFA_REQUEST` | 1 | `TE-J5-06` |
 | `FP_RUN_DAY_BODY` | 1 | `TE-J11-06` |
 | `JWT_SECRET` | 3 | `TE-J2-04`, `TE-J6-03`, `TE-J7-05` |
-| `TEST_DATABASE_DSN` | 1 | `TE-J8-02` |
+| `TEST_DATABASE_DSN` | 2 | `TE-J1-03`, `TE-J8-02` |
 
 **运行时状态裁决顺序（仅用于 `availability: ready` 且入口闸已通过的用例；与 `pass_when/fail_when/inconclusive_when` 不冲突）**：
 
@@ -435,7 +435,7 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
    - runner 非零退出但不满足第 2 条严格前置举证（即**默认非零退出 = `fail`**）。
 4. **`skipped`**：`go test -json` 中目标测试 `Action:"run"` 事件数 > 0，但 `pass+fail=0`（测试被 `t.Skip` 跳过、进程退出码为 0）→ 按 §9.1 记 `skipped`（单独计数，写明 skip 原因与重开条件；若该条 `oracle`/`pass_when` 明确要求 skip 即不成立，则按该 oracle 判 `fail`）。**严禁因 `go test` 退出码 0 就把 skip 写成 `pass`**。
 5. **`pass`**：仅当 `availability: ready`、runner 退出码为 0、`oracle` 全部断言经 verifier 复核成立、证据三件套齐全且 sha256 校验一致、无 skip/零用例、且不满足任何 `inconclusive` 条件。`ci=diagnostic` 的用例（如 `TE-J8-01`）若符合上述条件可得 `pass`，但只计入 `ci=diagnostic` 分项，**不混入 `ci=gate` 门禁通过计数**。
-6. **关于 `TE-J2-04` 的 `ci=diagnostic` + `known_defect`（专门消歧）**：`ci=diagnostic` 的含义是「**不作 CI gate 阻断项**」，**不是**「失败改记非 fail」或「可签 pass」。`TE-J2-04` runner 断言 `http_code == "400"`；缺陷未修返回 `200` 时按第 3 条判 **`fail`**，附注 `known_defect` 与归属（core API owner），因 `ci=diagnostic` 不计入 CI gate 阻断，但如实计入五态 `fail` 计数；缺陷修复后由正式计划修订把 `ci` 改为 `gate` 并移除 `known_defect`。
+6. **关于 `TE-J2-04` 与 `TE-J4-03`（v1.3.1 解锁）的 `ci=diagnostic` + `known_defect`（专门消歧）**：`ci=diagnostic` 的含义是「**不作 CI gate 阻断项**」，**不是**「失败改记非 fail」或「可签 pass」。`TE-J2-04` 与 `TE-J4-03` runner 均断言 `http_code == "400"`；缺陷未修返回 `200` 时按第 3 条判 **`fail`**，附注 `known_defect` 与归属（core API owner，`CORE-API-UNKNOWN-FIELD-01`），因 `ci=diagnostic` 不计入 CI gate 阻断，但如实计入五态 `fail` 计数；缺陷修复后由正式计划修订把 `ci` 改为 `gate` 并移除 `known_defect`。
 7. **入口闸优先于一切用例状态（§8）**：若 §8 入口条件未满足（G0/F 未全绿、`v3.yaml` sha256 不符、`/healthz.commit != BUILD_COMMIT`、容器非 healthy 等），**整轮 E2E 不启动**，不产出假装执行过的 86 条 `manifest.json`；轮次报告只记录 G0/入口失败详情与「本轮未启动用例数」，绝不把未运行条目标为任何非阻断通过态。此外，P0 中 78 条 `negative_control.status=gap` 在出口报告必须单列「P0 负控未完成 N 条」（§9.2、§12.2.8），8 条 `bound`（`TE-J1-01, TE-J1-03, TE-J3-03, TE-J4-02, TE-X2-01, TE-X5-01, TE-X6-02, TE-X6-03`）须在**独立 `git worktree`**（严禁在共享 checkout）完成「改坏→红→逐路径还原并 `git hash-object` 核对→绿」，还原纪律遵守 core `AGENTS.md` §8.5；`TE-J1-03` 的负控已随 v1.3 参数化（`E2E_DB_NAME`/`E2E_PG_CONTAINER` 可指向独立临时库），须在独立临时库/独立 `git worktree` 上完成「改坏→红→还原→绿」并留存证据，不得污染业务库或伪造负控证据。
 
 ### 14.8 QA 执行安全与脱敏清单
@@ -469,6 +469,96 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 - `TE-X5-03`：**pass** —— `versionstamp.txt` 为 `engine_version=d5c33a0b47a181c3eea2491f850790fcf9724a20` + `source=versionOverride`，`/healthz.commit == BUILD_COMMIT`，`TestModuleVersionReadsBuildInfo` pass 无 skip/fail，镜像 ID 以 `docker inspect` 留档并与活容器一致（`/healthz` 无 image_digest/image_revision，不作对拍声明）。
 - 运行影响披露：`analysis-service` 重启两次（正控一次 + 负控还原后绿路径一次）；`TestPaperDayDBMigrationReplayZero` 按设计 drop/create `tellurion_paperday_test`（账本 159 行重建，`max(applied_at)` 更新为 `2026-12-31 10:14:42.94441+00`）。
 
+
+### 14.10 v1.3.1 修订记录（2026-12-31 UTC，Round B 准入清理）
+
+**性质与边界**：PATCH 修订，承接 `CORE-E2E-QA-EXEC-01` Round A（QA 池 A）结果与主任选定的「路线 A：先准入清理，确认后再跑 Round B」。本版**不改任何业务 Go 代码**，PR 内只改 `docs/test-plans/v3-e2e.yaml`、`docs/test-plans/v3-e2e.md`、`docs/TASKS.md`、`docs/archive/tasks-archive-2026-12.md` 四个文件。86 条用例的 `oracle`、`pass_when`、`fail_when`、`inconclusive_when`、`negative_control` 以及 `id`/`phase`/`priority`/`layer`/`env`/`ci` 相对 `origin/main` **逐字节未变**（已用脚本对 `yaml.safe_load` 后的结构与原文逐字段断言相等）；`v3.yaml` 未动（`meta.pinned_plan_sha256` 保持 `6a20dbd7…`）；所有保留或新增 runner 的 `${VAR:?}` 硬必填变量集合与 `origin/main` **逐条一致**（脚本断言）。附带修正 §14.7 中 v1.3 参数化后漏更的 `${VAR:?}` 映射表一行：`TEST_DATABASE_DSN` 实际引用为 **2 条**（`TE-J1-03`、`TE-J8-02`），原表误写 `1 | TE-J8-02`。
+
+**实测环境快照（QA 池 A，`/home/ruoxi/qa-e2e-poolA`，2026-12-31 16:2x–16:5x UTC 实读）**：`ws/` 下 13 仓全部挂载且 `git status --porcelain` 为 0（实测中一次临时 `reports/` 目录清理误删 `tellurion-analytics` tracked 报告文件，当场全部从 HEAD 逐路径还原并复验 `dirty=0`，其余目录未受影响）。HEAD 实读：core `d5c33a0`（contracts pin `v0.34.0`）、contracts `ecfdc56`（`v0.34.0`）、strategy `4529dfe`（自带 contracts pin `v0.32.0`，如实记录不改写其 `go.mod`）、orchestration `9d673ec`（自带 pin `v0.33.0`）、agent `4aea546`（自带 pin `v0.33.0`）、analytics `1409f34`（自带 pin `v0.32.0`）、kit `c67d75b`（`v0.9.1`）、devkit `d573003`。13 个后端容器在跑：core `analysis-service :8085`、analytics `:8087`（`/healthz`=200）、paperday `:8092`（200）等；PG 容器 `tellurion-next-pg-1`，业务库 `tellurion_e2e_38a7ed8b`（宿主映射 `127.0.0.1:15432`）。宿主 `PATH` 无 `go` 二进制，本轮 `go test` 均在 Docker `golang:1.26.12` 环境执行；devkit 的 `cmd/e2e-runner` 有 `-expect-commit` 但 `-plan` 与 `-case` 仍不存在，UI route inventory、`FIXTURE_WFA_REQUEST`、`FP_RUN_DAY_BODY` 在 devkit 代码检索中未交付。`meta.mounted_repos` / `meta.unmounted_repos` 保留计划编制期基线声明不改，跨环境执行以各条 `preconditions` 为准。
+
+#### A. 准入清理收口事项
+
+**1. `TE-J8-01` 池 A 补跑正式 PASS，`CORE-E2E-DBNAME-01` 闭环归档**
+
+- `TE-J1-03` 正控与负控此前已在池 A pass（`evidence/inconclusive-fix-20261231T101403Z`）；本轮补跑最后一项 `TE-J8-01`：v1.3 runner 原样、`E2E_DB_NAME=tellurion_e2e_38a7ed8b`、`E2E_PG_CONTAINER=tellurion-next-pg-1`，`run_id=admission-clean-20261231T160628Z-j8a`，**exit=0，耗时 11s**。
+- 证据目录 `QA:/home/ruoxi/qa-e2e-poolA/evidence/admission-clean-20261231T160628Z/TE-J8-01-official`：三张核对表行数与聚合哈希一致（`artifacts/table-*.txt`）、`backup.sql` sha256 `4f1a76d8e38f805ff8d187c87ddba90a10b55f597abe5fd386db84f3f06db356`、临时恢复库残留 0、git dirty=0。
+- `TE-J8-01` 的 `negative_control` 按 v1.3 单 `⑤-3` 约定保留 `gap` 未改 `bound`；`TASKS.md` 活卷移除 `CORE-E2E-DBNAME-01`、留归档指针，原文与收口记录搬入 `docs/archive/tasks-archive-2026-12.md#task-CORE-E2E-DBNAME-01`。
+
+**2. `TE-J6-03`（`phase: round-b` / `ci: gate` / `availability: ready` 均不变）测试侧 runner 修订**
+
+- **根因（纯测试侧，非 core 实现缺陷）**：① 原 runner 未落实 `preconditions` 声明的 `participation_cap=0.005` 风控参数前置；② 行情日期锚点写死，跨时段后不在有效窗口；③ 固定 `client_order_id` 触发幂等回放。
+- **runner 改动（判据零改动）**：日期平移到 CST 15:00 前最近已收盘工作日；`client_order_id` 改为 `v3e2e_j603_` + sha256(`RUN_ID`) 前 12 位；用 `JWT_SECRET` 签发 admin token PUT `risk.liquidity.participation_cap=0.005` 前置；`cleanup()` 以 `source:"rollback"` 恢复原 `effective_value` 并写 `$E/risk-param-restored.txt`，保留原非零退出码与 `trap` 清理。`${VAR:?}` 集合不变。
+- **池 A 复验**：`admission-v2-20261231T161055Z/TE-J6-03-v2-run1`、`run2`、`run3` 连续三次 **exit=0**，均 HTTP 201、`branch=201_board_lot_328700`、`clipped_quantity=328718`、`submitted_quantity=328700`，精确命中 `floor(0.005 × 65,743,697) = 328718`，三次生成不同裁决/委托号（非幂等回放），行情 cleanup 后 count=0。
+- **审计表如实披露**：`quant.risk_param_changes` 为 append-only 且 API 拒绝回写 0，rollback 后 `participation_cap` 的 `effective_value` 已恢复为 `0.1`，但 `stored_value` 从 `null` 变为 `0.1`（审计新增行保留，不删审计）。Round B 的 `round-b` gate 判定等正式轮次按本版 runner 原样运行验收。
+
+**3. `TE-J2-01`（`phase: round-a` / `ci: gate` / `availability: ready` 均不变）runner 补漏 + 409 根因实证 + 新立单 `CORE-REFRUN-INPUT-DRIFT-01`**
+
+- **runner 修订（仅补严、零放宽）**：原 runner 调 `/provenance` 和 `/report` 漏带 `Authorization: Bearer $E2E_USER_TOKEN`（Round A 报 401 的直接原因），现补齐两个请求头；同时 oracle 已写「`binding.status` 为 `bound` 时 `definition_hash`/`protocol_hash`/`universe_ref`/`label_ref` 至少一项为 `bound`」，原 runner 只断言了 `unbound` 分支，现补上 `if b['status']=='bound'` 分支断言。其余断言、DSN 校验与 `trap cleanup EXIT` 生命周期原样保留。
+- **时间线与一锤定音证据**：
+  - **09:26:03 UTC（Round A）**：POST `/api/backtest` 实际已 200 写入 `quant.reference_runs` 行 `run_id=e9e939193db969e4fd94bb6c95116a24d4636cfcc942d7646bee0dd778ff2d97`（`definition_hash=f9a2116c…`、`total_return=0.008278861780000268`、38 笔交易、`fill_timing=same_close`），随后因 runner 漏 token 在 `provenance` 处失败；
+  - **16:06 UTC（补 token 原 runner 重跑，`admission-clean-20261231T160628Z/TE-J2-01-runnerfix`）**：POST 返回 **HTTP 409** `reference run e9e93919... already recorded with a different execution identity or metrics`（`pkg/storage/reference_runs.go` E-V31-3 冲突闸：`ON CONFLICT (run_id) DO UPDATE ... WHERE metrics_json = EXCLUDED.metrics_json AND identity_json = EXCLUDED.identity_json` 不满足即 fail-closed）。当前重算 `total_return` 为 `0.008266861660000286`（差 `0.000012`），且 `run_id` 同为 `e9e93919…` 直接撞冲突闸；
+  - **16:18 UTC（指定声明 `definition_hash` 的新坐标连跑两次完全相同请求，`evidence/admission-j201-dh-20261231T161819Z`）**：`J201-dh-A-run1-sameDH` 与 `J201-dh-A-run2-sameDH` 在补 token 下**均 exit=0**，`run_id` 同为 `06a13375e7695b294a7cb04d270c72575001b3ab0593346bbea2b4541d69d821`（与 `e9e93919…` 不同仅因声明 `definition_hash` 改变了 `binding` 参与 `run_id` 派生），两次 `total_return` 完全相同（均 `0.008266861660000286`），`provenance` 按预期 404、`report` 对拍与库表校验全部通过。这证明：**① 补 token + 补 `bound` 断言后的 runner 断言链完整有效；② 当前环境同输入重算结果是确定的（不是引擎随机非确定）**；
+  - **根因定位**：对比 09:26 行（`e9e93919…`）与 16:18 行（`06a13375…`）的 `identity_json`：**`identities` 五身份全部相同（含 `dataset_snapshot_hash=79828bda52b73b21f8b92b21442115ee3fcfe0d11add8b0eb1a97bde2e82287a`）**，`params_hash`（`f8e00041…`）与 `definition_hash` 也相同，但 `metrics_json.total_return` 相差 `0.000012`。说明**存在未纳入五身份 / `dataset_snapshot_hash` / `run_id` 的输入或环境漂移**（09:26 至 16:18 之间多轮 fixture apply/cleanup 对共享业务库 `market.stocks` / `trading_calendar` / `market.ohlcv_daily_qfq` 做了覆盖或按场景键清理，改变了未完整进入快照身份的基线输入）。E-V31-3 冲突闸拒绝同 `run_id` 落不同 metrics 属**按设计正确拦截**，缺陷在于参考身份未钉死所有实际影响计算结果的输入。
+- **处置与对 Round B 的直接影响**：新立 `CORE-REFRUN-INPUT-DRIFT-01`（P1，owner core）跟踪根因。`TE-J2-01` 保持 `ready` / `ci: gate` 并使用补 token 后的 runner（不按 oracle 未授权改判据，也不靠手删参考行或改 `definition_hash` 绕坐标）。**如实预警**：在当前池 A 业务库保留 09:26 行 `e9e93919…` 且未修复根因的情况下，重跑 `TE-J2-01` 将确定性撞 409，按 §14.7 判 **`fail (gate)`**（`round-a` 的 P0 gate 用例）。是否在启动 3.5–4h Round B 前先闭环此缺陷（或重置到未写入该参考行的干净隔离业务库），**列入提请主任在 Round B 确认时裁决的事项**。
+
+**4. `TE-J2-04` 台账核查与 `CORE-API-UNKNOWN-FIELD-01` 新立单**
+
+- 核查 `TASKS.md`：`TE-J2-04` 的 `known_defect`（core API 顶层未知字段返回 200）此前仅在 `CORE-E2E-QA-EXEC-01` 正文被顺带提及，**没有独立缺陷单**。本轮新立 `CORE-API-UNKNOWN-FIELD-01`（P1，owner core），同时关联 `TE-J2-04` 与 `TE-J4-03`。
+- 附带记录两条供 core 修复时对齐的事实（oracle 不改）：① `TE-J4-03` 原 runner 池 A 实测 `POST /api/expression/validate` 返回 **HTTP 200**（`known_defect` 证实），响应体 `valid=false` 的直接错误文本是 `root.right: unknown operator "ma"`——因为测试表达式里的 `ma` 本身不在可用算子清单（清单含 `ts_ewma` 等）中，且 `unknown_field` 被静默忽略；runner 的 `jq` 断言用 `test("unknown_field")`（下划线）匹配，修复字段过滤后若返回 `unknown_field`（下划线）错误文本可满足该断言；② `walkforward` 的 `DisallowUnknownFields` 返回的错误文本是标准库空格格式 `unknown field "..."`（见 `TE-J5-02` 说明），修复时须区分两处的断言文本差异（如需对齐 runner 侧字符串，走独立测试修订，不在本版偷改未解锁用例）。
+
+#### B. 16 条 `availability: blocked` 重开条件实测核对
+
+**统一裁决三标准（同一轮同一口径，无双重标准）**：
+
+- **C1（真实前置已具备）**：仓挂载、工具/工厂、栈端口等前置实测成立；若 `blocked_reason`/`reopen_condition` 写的是已不成立的理由（如「仓未挂载」「persona 未交付」），即使保留 blocked 也同步改为实测真实原因（保持用例诚实）。
+- **C2（runner 自足证明 oracle 子句）**：`pass_when` 均要求「runner 退出码 0 且 oracle 全部子句成立」。若 oracle 要求的**仓内已有测试**被 runner 漏跑（如 conformance 对拍），允许通过正式计划修订补全 runner 执行链（不改 oracle、不改被测仓代码）后按实测裁决；若仓内**缺少**对应断言（oracle 子句无测试承载）或 oracle 要求**真栈对照读数**而 runner 只跑包内单测（尤其带 skip），则不以包级绿冒充，保留 `blocked`。
+- **C3（不冒充）**：`known_defect` 保留并如实写预期 `fail (diagnostic)`；`TE-X3-04` 按 §14.5 明令保留 `blocked`；纯进程内测试绿不冒充 HTTP 或真栈闭环，覆盖边界写进 `preconditions`。
+
+**B.1 解锁 5 条（`blocked` → `ready`，全部在 `phase: round-b`）**
+
+| 用例 | ci | runner | 池 A 一手实测结果与证据目录（`QA:/home/ruoxi/qa-e2e-poolA/evidence/` 下） | 解锁理由与预期结果 / 口径边界 |
+|---|---|---|---|---|
+| `TE-J4-03` | `diagnostic` | 原样未改 | `blocked-recheck-20261231T162102Z/TE-J4-03`：注入 `E2E_USER_TOKEN` 后 HTTP **200**，runner 按 `test "$code" = "400"` 以 exit=1 退出（响应 `valid=false`、错误为 `unknown operator "ma"`，`unknown_field` 被忽略） | C1：`persona-token` 已交付、栈 `:8085` 在线，原「接口/persona 未交付」前置已具备；C3：保留 `known_defect` 与 `ci: diagnostic`，解锁后进入执行面，在 `CORE-API-UNKNOWN-FIELD-01` 修复前预期 **`fail (diagnostic)`**，不进 gate。`preconditions` 已写明此预期。 |
+| `TE-J7-03` | `diagnostic` | 原样未改 | `blocked-recheck-20261231T162102Z/TE-J7-03`：contracts `./promotion/... ./lifecycle/...` 实测 `exit=0`、`run` 事件 **161**、`skip` **0** | C1：contracts `ecfdc56`（`v0.34.0`）已挂载，原 `repo-not-mounted` 不再成立；C2：原 runner 已覆盖 oracle 要求的晋级阶梯形状与生命周期状态机纯形状子句（contracts `./promotion/... ./lifecycle/...` 实测 161 run、0 skip、exit=0），`inconclusive_when` 残留 `repo-not-mounted` 文案按下方统一说明处理。 |
+| `TE-J7-04` | `diagnostic` | 原样未改 | `blocked-recheck-20261231T162102Z/TE-J7-04`：strategy `./internal/lifecycle/` 精确 `-run` 4 个测试（`TestAppendDerivesCurrentFromLatest` 等），`exit=0`、`run` 事件 **13**（含子测试）、`skip` **0** | C1：strategy `4529dfe`（自带 contracts pin `v0.32.0`）与 contracts 已挂载，原 `repo-not-mounted` 不再成立；C2：4 个点名测试覆盖账本 append 派生当前态、重复 ID/越界迁移拒绝等 oracle 子句，实测全 pass 0 skip。 |
+| `TE-J11-02` | **`gate`** | 原样未改 | `blocked-recheck-20261231T162102Z/TE-J11-02`：orchestration `go test -json -run '^Test' ./internal/promotion/... -count=1`，`exit=0`、顶层测试 `run=19`、`pass=19`、`skip=0`（19 个测试函数全 pass，含 `TestAgentCannotApprove`、`TestChallengedRequiresDistinctReviewers`、`TestChampionCandidateRejectsApproverSameAsReviewer`） | C1：orchestration `9d673ec` 已挂载，身份语义由服务层测试内构造，`preconditions` 原声明「不宣称 HTTP」。C2/C3：**oracle 原文**为「退出码 0；同人重复/agent 身份不计数；两位不同人类 reviewer 后才成立；执行数>0」，未含「HTTP」二字（「HTTP」出现在旧 `reopen_condition` 描述中），上述 19 个服务层测试覆盖 oracle 全部子句。故解锁为本轮**唯一新增 `ready` gate**。**请主任在合并前特别把关**：若主任要求 `TE-J11-02` 必须有 HTTP two-reviewer 断言才准入 gate，可在合并前要求本条退回 `blocked`（则 gate ready 为 59、blocked 为 7，总 ready 74 / blocked 12，本 PR 说明随之微调）。 |
+| `TE-X5-02` | `diagnostic` | **扩展**（原 contracts 段原样保留，追加三侧 conformance 断言） | 原 runner 在 `162102Z/TE-X5-02` 实测 `exit=0`、`run` 事件 **146**、`skip` 0；完整新 runner 原样在 `blocked-x502-final-20261231T162607Z` 实测 **`exit_code=0`**（`162537Z` 为中间一次失败运行，不作为通过证据，已通过运行以 `162607Z` 为准） | C1：contracts `ecfdc56`（`v0.34.0`）、core `d5c33a0`（pin `v0.34.0`）、agent `4aea546`（自带 pin `v0.33.0`）三仓均已挂载、工作树干净；C2：原 runner 只跑 `./canonical/... ./lifecycle/...`，漏了 oracle 明写的「conformance 双侧 PASS 且执行数>0、无 `[skip]`」；扩展 runner 保留原段不动并补跑 contracts `./conformance/...`、core `./pkg/conformance/...`、agent `./internal/conformance/...`，断言各自 exit=0、`run>0`、`skip=0`，实测三侧 `run` 事件分别 **75 / 8 / 5**、`skip` 均 **0**。属「补全已有测试链」，oracle 一字未改。 |
+
+**解锁用例 `inconclusive_when` 残留「repo 未挂载（`blocked repo-not-mounted`）」文案统一说明**：按「oracle 与 `inconclusive_when` 零改动」纪律，上述解锁条的 `inconclusive_when` 原文保留。统一裁决解释为：这些用例 `availability` 已为 `ready`，**严禁再以「YAML 是 repo-not-mounted blocked」为由不执行或判 `blocked`**；但若在另一套 `WORKSPACE` 下执行时对应兄弟仓**确实未挂载/缺失**（如 `${WORKSPACE}/tellurion-contracts` 不存在），仍按该 `inconclusive_when` 的前置不满足语义与 §14.7 举证规则判 `inconclusive`（附缺失路径证据），不得判 `pass` 或因未挂载折成 `fail`。若后续需清理文案本身，走下一版文本修订。
+
+**B.2 保留 `blocked` 11 条（逐条一手实测依据与修订说明）**
+
+其中 **6 条**保持原 YAML 字段不动（`TE-J5-04`、`TE-J5-06`、`TE-J11-05`、`TE-J11-06`、`TE-X3-04`、`TE-X4-03`），另外 **5 条**（`TE-J5-02`、`TE-J12-03`、`TE-J12-04`、`TE-X5-04`、`TE-J6-06`）因原 `blocked_reason` 写「persona 未交付」或「repo 未挂载」与池 A 实测不符，**只更新 `blocked_reason`/`reopen_condition`/`preconditions` 为真实原因（并归入真实分组），`availability` 保持 `blocked`，`runner` 与全部判据字段一字未动**。`meta.blocked_summary` 按各条 `blocked_reason` 冒号前前缀自动分组并与 `blocked_count=11` 对齐。
+
+| 用例 | phase / ci | `blocked_summary` 分组（`blocked_reason` 前缀） | 保留原因（池 A 实测一手数据）与 `reopen_condition` 摘要 |
+|---|---|---|---|
+| `TE-J5-02` | round-b / `gate` | `test-interface-missing`（文案已修正） | `persona` 已交付可签发 token。原 runner 向 `/api/walkforward` 发送含非法字段 `windows`（过时 schema）与 `unknown_field` 的请求，`bindStrictWalkForwardJSON`（`DisallowUnknownFields`）已正确拒绝返回 HTTP **400** 且 0 落库，但报的是第一个未知字段 `json: unknown field "windows"`（空格分隔），而 runner `jq` 断言 `test("unknown_field")`（下划线）匹配不到 → HTTP 400 却 runner exit=1；此外 oracle 的「合法请求 200」子句与独立核对「0 后台任务/落库行」未被 runner 完整覆盖。重开：走计划修订改 runner 的未知字段断言匹配 `unknown field`（或单独只注入 `unknown_field`）、补合法请求 200 与库表前后行数差=0 断言，池 A 实证后解锁（不改 oracle）。 |
+| `TE-J5-06` | round-b / `gate` | `test-interface-missing`（原文未动） | `FIXTURE_WFA_REQUEST` 场景变量未交付（devkit 代码零命中）+ UI `e2e-runner` 接线未交付。原样保留。 |
+| `TE-J11-05` | round-b / `gate` | `test-interface-missing`（原文未动） | UI route inventory 与场景 fixture loader 未交付，不能用非 UI 测试冒充页面 `missing_evidence` 断言。原样保留。 |
+| `TE-J11-06` | full / `diagnostic` | `test-interface-missing`（原文未动） | runner 硬必填 `${FP_RUN_DAY_BODY:?}`（forward paper run-day 请求体夹具），devkit 中未交付该 fixture 生成器，按纪律不编造请求体。原样保留。 |
+| `TE-J5-04` | round-a / `gate` | `devkit-phase2`（原文未动） | 需 devkit 二期 UI route inventory 与 `e2e-runner`（`-plan` / `-case` 尚不存在）执行 Playwright 断言；UI `ready` 保持 0。原样保留。 |
+| `TE-X3-04` | round-a / `diagnostic` | `devkit-phase2`（原文未动） | 按 §14.5 / L376 明令保留 `blocked` 不变（历史 `devkit-not-wired` 口径），不因 `-expect-commit` 已存在擅自改判。原样保留。 |
+| `TE-X4-03` | round-a / `gate` | `devkit-phase2`（原文未动） | 同 `TE-J5-04`：devkit 二期 UI route inventory 与 `e2e-runner` 未交付。原样保留。 |
+| `TE-J12-03` | full / `diagnostic` | `oracle-coverage-gap`（文案已修正） | 两仓已挂载。① 原 runner 只跑 contracts 3 个 `Transition` 形状测试（实测 `41` 个 run 事件含子测试、0 skip、exit=0），未跑 oracle 账本层子句（历史可读、重复 ID 拒、当前态派生、append-only）对应的 strategy `internal/lifecycle` 测试；② oracle「必填 `rollback`」与契约 `transition.go` L56 `RollbackTo`「空 = 没有回退意图」（golden `rollback_to` 为空串合法）存在字面歧义，不擅自改释 oracle。已实测补跑 strategy `./internal/lifecycle/` 整包（含 3 个 PG append-only 测试，临时 `tellurion_test_j1203_*` 隔离库设 `STRATEGY_TEST_DSN`，用后 drop 残留 0）：**13 个顶层测试全 PASS、0 skip、exit=0**（证据 `admission-j1203-j606-20261231T164952Z/TE-J12-03-ext`）。重开：在正式计划修订 PR 中扩展 runner 纳入该包（带临时库 `trap` drop）并由 owner 确认 `rollback` 语义对齐后解锁。 |
+| `TE-J12-04` | full / `diagnostic` | `oracle-coverage-gap`（文案已修正） | `tellurion-analytics` 已挂载（`1409f34`），但原 runner 实际跑的是 `cd tellurion-analytics && go test -json -run '^Test' ./... -count=1`（实测 `exit=0`、`run` 事件 **651** 含子测试、**14 个顶层测试 skip**、637 个顶层 pass、0 fail）。而 `oracle` 要求「**真栈同窗口同成本对照的 TCA/实际vs预期读数可复核**；未挂载不得宣称通过」，`preconditions` 明写「起 `:8087` 服务…按 V3A-11 真栈判据复跑；**不得用进程内绿冒充真栈**」。runner 不打 `:8087` 也不做 TCA 对照读数，且 14 个 skip 未解释，故保留 `blocked`。重开：正式修订扩展 runner 对 `:8087` 真栈发起同窗口同成本请求并与独立重算 TCA 对照（同时处理 skip），实证后解锁。 |
+| `TE-X5-04` | round-b / `diagnostic` | `oracle-coverage-gap`（文案已修正） | strategy `4529dfe` 已挂载，原 runner 跑 `./internal/definition/...` 实测 13 个测试函数、29 run（含子测试）、0 skip、exit=0。逐一阅读 `definition_test.go` 核实：现有对 `UniverseRef`/`LabelRef`/`CostModelRef` 的 mutate 全部是**缺字段拒绝断言**（`ErrDefinitionRefMissing`），而 hash 改变断言只测了 `RiskPolicyRef`（nil→有值），**没有** oracle 要求的「换合法股票池/标签/成本 ref 后 definition hash 改变；任一组成变化必换 hash」断言。被测仓缺该测试，按纪律不向被测仓临时写测试伪造覆盖，保留 `blocked`。重开：strategy 仓独立 PR 补测试后，计划修订纳入 runner。 |
+| `TE-J6-06` | full / `gate` | `oracle-coverage-gap`（文案已修正） | `oracle` 要求「analytics 归因与 core 账本/成交明细同源可复核」。原 runner 与 `TE-J12-04` 除 `E` 子目录名外逐字节相同（跑 analytics `./...`），池 A 对该 runner 原样实测证据见 `blocked-recheck-20261231T162102Z/TE-J12-04`（`exit=0`、651 run、14 顶层 skip、0 fail；本轮为 `J6-06` 单独取证的补充尝试中清理临时目录时误删 analytics tracked `reports/` 文件已当场全部恢复，故不冒称另有 `J6-06` 独立成功归档目录）。包内测试绿未执行「analytics 归因 vs core 账本/成交明细」同源对拍，保留 `blocked`。重开：正式修订 runner 增加两侧独立取数同源核对断言（如需新增 `${VAR:?}` 同步更新映射表）并在池 A 实证。 |
+
+#### C. v1.3.1 计数实算表（脚本 `yaml.safe_load` 核对）
+
+| 维度 | `origin/main`（v1.3） | v1.3.1 | 说明 |
+|---|---|---|---|
+| 总数 | 86（ready 70 / blocked 16） | **86（ready 75 / blocked 11）** | 解锁 5 条均在 `round-b` |
+| `phase: round-a` | ready 22 / blocked 3（25） | **ready 22 / blocked 3（25）** | 未变 |
+| `phase: round-b` | ready 41 / blocked 9（50） | **ready 46 / blocked 4（50）** | 解锁 `J4-03, J7-03, J7-04, J11-02, X5-02` |
+| `phase: full` | ready 7 / blocked 4（11） | **ready 7 / blocked 4（11）** | 未变 |
+| `ci: gate`（总 66） | ready 59 / blocked 7 | **ready 60 / blocked 6** | 唯一 gate 变动为 `TE-J11-02` |
+| `ci: diagnostic`（总 20） | ready 11 / blocked 9 | **ready 15 / blocked 5** | 解锁 4 条 diagnostic |
+| `blocked_summary` | `repo-not-mounted` 7 / `test-interface-missing` 8 / `devkit-not-wired` 1 | `test-interface-missing` 4 / `oracle-coverage-gap` 4 / `devkit-phase2` 3 | 键名与各条 `blocked_reason` 冒号前前缀严格一致 |
+| `negative_control` | `bound` 8 / `gap` 78 | `bound` 8 / `gap` 78 | 零改动 |
+
+**Round B 可执行性结论（提请主任决策）**：本版 PR 合并后，Round B `phase: round-b` 范围内 `ready` 为 **46** 条（gate 与 diagnostic 明细以 YAML `ci` 过滤为准）、`blocked` 4 条。但 **Round B 之前的回归与 Round A 收尾中，`TE-J2-01`（`round-a` gate）在池 A 当前业务库确定性预期 409 `fail`**；且新解锁的 `TE-J4-03`（Round B diagnostic）预期 `fail (diagnostic)` 属已知设计内预期。是否合并本 PR、以及是否在启动 Round B 前先修复 `CORE-REFRUN-INPUT-DRIFT-01`（或经授权在干净隔离业务库重跑），均留待主任裁决，本 PR 不合并即不触发 Round B。
+
 ---
 
-*Last updated: 2026-12-31（v1.3：`CORE-E2E-DBNAME-01` 参数化 `TE-J1-03`/`TE-J8-01` 与 override 库名注入；`TE-X5-03` oracle 第 3 子句改为可观测等价判据；oracle 数值/逻辑语义零变化；`v3.yaml` 未改。上一版：2026-12-31 追加 §14 QA 环境执行补充口径（v1.2）；2026-12-19 v1.2）*
+*Last updated: 2026-12-31（v1.3.1：解锁 `TE-J4-03`/`TE-J7-03`/`TE-J7-04`/`TE-J11-02`/`TE-X5-02` 5 条 `blocked`（`ready` 75 / `blocked` 11，`gate` ready 60/blocked 6），修订 `TE-J6-03`/`TE-J2-01`/`TE-X5-02` runner 并修正 5 条保留 blocked 的过时 `blocked_reason`（新增 `oracle-coverage-gap` 分组），全部 `oracle`/`pass_when`/`fail_when`/`inconclusive_when`/`negative_control` 零改动；新立 `CORE-REFRUN-INPUT-DRIFT-01` 与 `CORE-API-UNKNOWN-FIELD-01`；`CORE-E2E-DBNAME-01` 闭环归档；详见 §14.10。上一版：v1.3：`CORE-E2E-DBNAME-01` 参数化 `TE-J1-03`/`TE-J8-01` 与 override 库名注入；`TE-X5-03` oracle 第 3 子句改为可观测等价判据；oracle 数值/逻辑语义零变化；`v3.yaml` 未改。上一版：2026-12-31 追加 §14 QA 环境执行补充口径（v1.2）；2026-12-19 v1.2）*
