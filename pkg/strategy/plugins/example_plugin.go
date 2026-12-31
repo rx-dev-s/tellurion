@@ -169,8 +169,12 @@ func (s *exampleStrategy) GenerateSignals(ctx context.Context, bars map[string][
 	}
 
 	// Sort by crossover strength descending
+	// Deterministic order: score desc, ties broken by symbol asc.
 	sort.Slice(results, func(i, j int) bool {
-		return results[i].score > results[j].score
+		if results[i].score != results[j].score {
+			return results[i].score > results[j].score
+		}
+		return results[i].symbol < results[j].symbol
 	})
 
 	var signals []strategy.Signal

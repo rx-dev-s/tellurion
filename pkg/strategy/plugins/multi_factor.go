@@ -342,9 +342,12 @@ func (s *multiFactorStrategy) GenerateSignals(
 		valueAbsent = true
 	}
 
-	// Sort by composite score descending
+	// Sort by composite score descending; ties broken by symbol asc for deterministic top-N selection.
 	sort.Slice(ranked, func(i, j int) bool {
-		return ranked[i].compositeScore > ranked[j].compositeScore
+		if ranked[i].compositeScore != ranked[j].compositeScore {
+			return ranked[i].compositeScore > ranked[j].compositeScore
+		}
+		return ranked[i].symbol < ranked[j].symbol
 	})
 
 	// Generate buy signals for top N
@@ -469,9 +472,12 @@ func (s *multiFactorStrategy) generateSignalsFromFactorCache(
 		})
 	}
 
-	// Sort by composite score descending
+	// Sort by composite score descending; ties broken by symbol asc for deterministic top-N selection.
 	sort.Slice(ranked, func(i, j int) bool {
-		return ranked[i].compositeScore > ranked[j].compositeScore
+		if ranked[i].compositeScore != ranked[j].compositeScore {
+			return ranked[i].compositeScore > ranked[j].compositeScore
+		}
+		return ranked[i].symbol < ranked[j].symbol
 	})
 
 	return ranked

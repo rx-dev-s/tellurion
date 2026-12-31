@@ -578,6 +578,14 @@ top-N 截断按 `(weight desc, symbol asc)` 裁决、缩放求和按 symbol 升�
 `TestCheck_CashBuffer_SumOrderStable`，以及整链
 `cmd/analysis/p1a_replay_bitwise_test.go:TestP1A_ReplayBitwiseIdentical_DefaultSeed`。
 
+`pkg/strategy/plugins` 的内置打分排名策略（`momentum` / `value` / `quality` /
+`value_screening` / `multi_factor`（`GenerateSignals` 汇总排序与因子缓存内层排序）/
+`volume_price_trend` / `volatility_breakout` / 示例插件）同属「遍历 map 后做 top-N 取舍」
+路径：排名比较器统一为 `(score desc, symbol asc)` 全序（分数不等比分数降序，分数精确相等
+按 `symbol` 字典序升序），top-N 切片与后续选择不受 Go map range 顺序与 `sort.Slice`
+非稳定性影响，对非并列输入行为零变化（`CORE-REFRUN-INPUT-DRIFT-01`）。执法测试：
+`pkg/strategy/plugins/topn_tie_break_test.go` 的 `TestTopNRankingTieBreakBySymbolAsc`。
+
 ### 复权口径（前复权 + 除权不双重计算）
 
 1d 唯一进回测的口径是 **Tushare 前复权**（`ohlcv_daily_qfq`，qfq = raw ×
@@ -4108,7 +4116,10 @@ When an execution port is attached, the engine can run in "paper trading" mode w
   2026-12-18）：同一 `run_id` 只能对应同一输入身份**与同一组 metrics**；派生坐标含身份
   视图（五身份 + binding），但不含名单公告时间 / 引擎二进制版本等环境因素，这些环境身份
   回灌后重发同一请求会得到同一坐标但不同 metrics，写入即 `ErrReferenceRunConflict`
-  （HTTP 409/CONFLICT），不保留旧 metrics 冒充新结论；③ `nautilus`——NT 侧车，受 `$NT_SIDECAR_ENABLED` 控制，
+  （HTTP 409/CONFLICT），不保留旧 metrics 冒充新结论；因此打分排名型策略的并列裁决必须按
+  `(score desc, symbol asc)` 全序确定——否则同一真实输入会因 map range 序产生不同 top-N 标的与
+  不同 metrics，误撞本 409 闸（`CORE-REFRUN-INPUT-DRIFT-01` 根因，`momentum` 动量并列日）；
+  ③ `nautilus`——NT 侧车，受 `$NT_SIDECAR_ENABLED` 控制，
   默认不注册。
 - **fail-closed（零静默回退）**：未注册/空名内核 → `Resolve` 返回
   `ErrKernelNotRegistered`，message 点名被拒内核与已注册集合。同步路径映射 400；异步 job

@@ -140,8 +140,12 @@ func (s *valueStrategy) GenerateSignals(ctx context.Context, bars map[string][]d
 	}
 
 	// Sort by value score descending
+	// Deterministic order: value desc, ties broken by symbol asc.
 	sort.Slice(results, func(i, j int) bool {
-		return results[i].value > results[j].value
+		if results[i].value != results[j].value {
+			return results[i].value > results[j].value
+		}
+		return results[i].symbol < results[j].symbol
 	})
 
 	// Build signals for top N stocks

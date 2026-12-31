@@ -109,9 +109,12 @@ func (s *momentumStrategy) GenerateSignals(ctx context.Context, bars map[string]
 		})
 	}
 
-	// Sort by momentum descending
+	// Sort by momentum descending; ties broken by symbol asc for deterministic top-N selection.
 	sort.Slice(results, func(i, j int) bool {
-		return results[i].momentum > results[j].momentum
+		if results[i].momentum != results[j].momentum {
+			return results[i].momentum > results[j].momentum
+		}
+		return results[i].symbol < results[j].symbol
 	})
 
 	// Build signals for top N stocks

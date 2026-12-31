@@ -153,8 +153,12 @@ func (s *qualityStrategy) GenerateSignals(ctx context.Context, bars map[string][
 	}
 
 	// Sort by quality score descending
+	// Deterministic order: quality desc, ties broken by symbol asc.
 	sort.Slice(results, func(i, j int) bool {
-		return results[i].quality > results[j].quality
+		if results[i].quality != results[j].quality {
+			return results[i].quality > results[j].quality
+		}
+		return results[i].symbol < results[j].symbol
 	})
 
 	// Build signals for top N stocks

@@ -421,7 +421,12 @@ func (s *vptStrategy) GenerateSignals(ctx context.Context, bars map[string][]dom
 		}
 	}
 
-	sort.Slice(results, func(i, j int) bool { return results[i].vptSlope > results[j].vptSlope })
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].vptSlope != results[j].vptSlope {
+			return results[i].vptSlope > results[j].vptSlope
+		}
+		return results[i].symbol < results[j].symbol
+	})
 
 	var signals []strategy.Signal
 	for i, r := range results {
@@ -642,7 +647,12 @@ func (s *volBreakoutStrategy) GenerateSignals(ctx context.Context, bars map[stri
 		}
 	}
 
-	sort.Slice(results, func(i, j int) bool { return results[i].strength > results[j].strength })
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].strength != results[j].strength {
+			return results[i].strength > results[j].strength
+		}
+		return results[i].symbol < results[j].symbol
+	})
 
 	var signals []strategy.Signal
 	buyCount := 0
