@@ -309,9 +309,12 @@ func (s *valueScreeningStrategy) GenerateSignals(
 		candidates = append(candidates, m)
 	}
 
-	// Sort by momentum descending (highest return = rank 1)
+	// Sort by momentum descending (highest return = rank 1); ties broken by symbol asc.
 	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].momentum > candidates[j].momentum
+		if candidates[i].momentum != candidates[j].momentum {
+			return candidates[i].momentum > candidates[j].momentum
+		}
+		return candidates[i].symbol < candidates[j].symbol
 	})
 
 	// Generate buy signals for top N with positive momentum
