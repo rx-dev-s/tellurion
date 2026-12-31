@@ -462,6 +462,13 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 
 - 备注：`TE-J1-03` runner 保留 `set -euo pipefail`，`go test ... | tee` 管道失败会使脚本非零退出；verifier 仍按 §14.7 检查 `*-test.json` 事件流（目标测试 `Action:"pass"`、无 `fail`/`skip`、零用例判 fail），不只看 runner 退出码。
 
+**v1.3 QA 复跑实测（2026-12-31，池 A 业务库 `tellurion_e2e_38a7ed8b`，`BUILD_COMMIT=d5c33a0b…`，证据 `~/qa-e2e-poolA/evidence/inconclusive-fix-20261231T101403Z`）**：
+
+- `TE-J1-03`：**pass** —— runner 退出码 0，`migration_count=159`、`max_applied_unchanged=2026-12-30 18:40:24.431603+00` 重启前后一致，storage 7 条 + paperday 1 条测试全 pass 无 skip/fail，`run_actions=8`。
+- `TE-J1-03` bound 负控：**pass** —— 在独立临时库 `tellurion_e2e_neg_j103`（从业务库克隆 schema + 迁移账本）上逐字执行 `negative_control.apply`（插入 999999）后 count=160 → runner 退出码 1（停在 count 断言，未触发 restart）→ 删除该行还原 count=159 → runner 退出码 0（8 测试全 pass）；临时容器 `tellurion-neg-analysis-service` 携带 `DATABASE_DATABASE=<tmp>` 以满足 runner 服务库一致性前置；业务库账本全程未变（count=159、`max(applied_at)` 未变）；临时库与临时容器事后已删除。该变异对象是数据库行而非代码，故未使用 git worktree（`isolated_worktree` 在数据面按隔离临时库执行）。
+- `TE-X5-03`：**pass** —— `versionstamp.txt` 为 `engine_version=d5c33a0b47a181c3eea2491f850790fcf9724a20` + `source=versionOverride`，`/healthz.commit == BUILD_COMMIT`，`TestModuleVersionReadsBuildInfo` pass 无 skip/fail，镜像 ID 以 `docker inspect` 留档并与活容器一致（`/healthz` 无 image_digest/image_revision，不作对拍声明）。
+- 运行影响披露：`analysis-service` 重启两次（正控一次 + 负控还原后绿路径一次）；`TestPaperDayDBMigrationReplayZero` 按设计 drop/create `tellurion_paperday_test`（账本 159 行重建，`max(applied_at)` 更新为 `2026-12-31 10:14:42.94441+00`）。
+
 ---
 
 *Last updated: 2026-12-31（v1.3：`CORE-E2E-DBNAME-01` 参数化 `TE-J1-03`/`TE-J8-01` 与 override 库名注入；`TE-X5-03` oracle 第 3 子句改为可观测等价判据；oracle 数值/逻辑语义零变化；`v3.yaml` 未改。上一版：2026-12-31 追加 §14 QA 环境执行补充口径（v1.2）；2026-12-19 v1.2）*
