@@ -1,7 +1,7 @@
 meta:
   plan_id: v3-e2e
   repo: tellurion
-  version: "1.3.1"
+  version: "1.3.2"
   date: '2026-12-31'
   owner: 测试工程师（主笔）；产品与开发评审 52 条并入 v1.1
   baseline: tellurion-docs:docs/design/v3-0-target-design-whitepaper.md
@@ -3006,18 +3006,50 @@ cases:
     scope: none
   runner: |-
     set -euo pipefail
-    E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J11-04"
-    mkdir -p "$E"
-    cd "${WORKSPACE:?}/tellurion"
-    {
-    cd "${WORKSPACE:?}/tellurion-orchestration" && go test -json ./internal/evidencebundle/... ./internal/httpapi/ -run '^(TestBundle|TestEvidenceBundle)$' -count=1 -v
-    } 2>&1 | tee "$E/stdout.log"
-    ec=${PIPESTATUS[0]}
-    echo "exit=$ec" | tee "$E/summary.txt"
+    E="${WORKSPACE:?}/tellurion/reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J11-04"; mkdir -p "$E"
+    PAT='^(TestBundleAbsentVsUnavailable|TestBundleContentHashMatchesManualCanonical|TestBundleDefinitionReaderUnwired|TestBundleEmptyRunIDWithoutChildrenIsUnavailable|TestBundleNonProtocolRunIsUnavailable|TestBundleProtocolNotFoundAndInvalidInput|TestBundleResolvesEvidenceFromParentChildren|TestBundleSevenClassesComplete|TestEvidenceBundleEndpoint|TestEvidenceBundleUnwiredDefinitionReader)$'
+    set +e
+    ( cd "${WORKSPACE:?}/tellurion-orchestration" && go test -list "$PAT" ./internal/evidencebundle/... ./internal/httpapi/ ) 2>&1 | tee "$E/list.log"
+    lrc=${PIPESTATUS[0]}
+    set -e
+    grep -E '^Test[A-Za-z0-9_]+$' "$E/list.log" | sort -u > "$E/listed_names.txt" || true
+    printf '%s\n' TestBundleAbsentVsUnavailable TestBundleContentHashMatchesManualCanonical TestBundleDefinitionReaderUnwired TestBundleEmptyRunIDWithoutChildrenIsUnavailable TestBundleNonProtocolRunIsUnavailable TestBundleProtocolNotFoundAndInvalidInput TestBundleResolvesEvidenceFromParentChildren TestBundleSevenClassesComplete TestEvidenceBundleEndpoint TestEvidenceBundleUnwiredDefinitionReader | sort > "$E/expected_names.txt"
+    if [ "$lrc" -ne 0 ] || ! diff -u "$E/expected_names.txt" "$E/listed_names.txt"; then
+      echo "exit=3" > "$E/summary.txt"
+      echo "anchor precheck failed: expected exact 10 bundle tests" >&2
+      exit 3
+    fi
+    set +e
+    ( cd "${WORKSPACE:?}/tellurion-orchestration" && go test -json ./internal/evidencebundle/... ./internal/httpapi/ -run '^(TestBundleAbsentVsUnavailable|TestBundleContentHashMatchesManualCanonical|TestBundleDefinitionReaderUnwired|TestBundleEmptyRunIDWithoutChildrenIsUnavailable|TestBundleNonProtocolRunIsUnavailable|TestBundleProtocolNotFoundAndInvalidInput|TestBundleResolvesEvidenceFromParentChildren|TestBundleSevenClassesComplete|TestEvidenceBundleEndpoint|TestEvidenceBundleUnwiredDefinitionReader)$' -count=1 -v ) 2>&1 | tee "$E/stdout.log"
+    rc=${PIPESTATUS[0]}
+    python3 -c 'import json,sys
+    path, rc = sys.argv[1], int(sys.argv[2])
+    exp = set(["TestBundleAbsentVsUnavailable", "TestBundleContentHashMatchesManualCanonical", "TestBundleDefinitionReaderUnwired", "TestBundleEmptyRunIDWithoutChildrenIsUnavailable", "TestBundleNonProtocolRunIsUnavailable", "TestBundleProtocolNotFoundAndInvalidInput", "TestBundleResolvesEvidenceFromParentChildren", "TestBundleSevenClassesComplete", "TestEvidenceBundleEndpoint", "TestEvidenceBundleUnwiredDefinitionReader"])
+    run, passed, failed, skipped = set(), set(), set(), set()
+    for line in open(path, encoding="utf-8", errors="replace"):
+        s = line.strip()
+        if not s.startswith("{"): continue
+        try: ev = json.loads(s)
+        except Exception: continue
+        t = ev.get("Test")
+        if not t: continue
+        a = ev.get("Action")
+        if a == "skip": skipped.add(t); continue
+        if "/" in t: continue
+        if a == "run": run.add(t)
+        elif a == "pass": passed.add(t)
+        elif a == "fail": failed.add(t)
+    ok = (rc == 0 and run == exp and passed == exp and not failed and not skipped)
+    print("assert_ok=%s rc=%s run_top=%d pass_top=%d fail=%s skip=%s" % (ok, rc, len(run), len(passed), sorted(failed), sorted(skipped)))
+    sys.exit(0 if ok else 1)' "$E/stdout.log" "$rc" 2>&1 | tee "$E/assert.log"
+    arc=${PIPESTATUS[0]}
+    set -e
+    final=$rc
+    if [ "$final" -eq 0 ] && [ "$arc" -ne 0 ]; then final=1; fi
     n=$(grep -c '"Action":"run"' "$E/stdout.log" || true)
-    echo "run_actions=$n" | tee -a "$E/summary.txt"
-    test "$n" -gt 0
-    test "$ec" -eq 0
+    printf 'exit=%s\ngo_test_exit=%s\nrun_actions=%s\n' "$final" "$rc" "$n" > "$E/summary.txt"
+    cat "$E/summary.txt"
+    exit "$final"
   availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
@@ -4178,18 +4210,63 @@ cases:
     scope: none
   runner: |-
     set -euo pipefail
-    E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-X4-02"
-    mkdir -p "$E"
+    E="${WORKSPACE:?}/tellurion/reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-X4-02"; mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
-    {
-    go test -json ./pkg/risk/ -run '^(TestOrderChainApplicableButUnconfigured|TestManualOrderPresetNotEvaluatedReasonOverride|TestGatePresetValidateRejectsIncompleteDeclaration|TestExecution_FreshnessGateUndecidableIsNotPass)$' -count=1 -v && cd "${WORKSPACE:?}/tellurion-orchestration" && go test -json -run '^Test' ./internal/monitor/... -count=1
-    } 2>&1 | tee "$E/stdout.log"
-    ec=${PIPESTATUS[0]}
-    echo "exit=$ec" | tee "$E/summary.txt"
+    PAT_RISK='^(TestOrderChainApplicableButUnconfigured|TestManualOrderPresetNotEvaluatedReasonOverride|TestGatePresetValidateRejectsIncompleteDeclaration)$'
+    PAT_CMD='^TestExecution_FreshnessGateUndecidableIsNotPass$'
+    set +e
+    ( cd "${WORKSPACE:?}/tellurion" && go test -list "$PAT_RISK" ./pkg/risk/ ) > "$E/list_risk.txt" 2>&1
+    lrc1=$?
+    ( cd "${WORKSPACE:?}/tellurion" && go test -list "$PAT_CMD" ./cmd/analysis ) > "$E/list_cmd.txt" 2>&1
+    lrc2=$?
+    set -e
+    { grep -E '^Test[A-Za-z0-9_]+$' "$E/list_risk.txt" || true; grep -E '^Test[A-Za-z0-9_]+$' "$E/list_cmd.txt" || true; } | sort -u > "$E/listed_names.txt"
+    printf '%s\n' TestExecution_FreshnessGateUndecidableIsNotPass TestGatePresetValidateRejectsIncompleteDeclaration TestManualOrderPresetNotEvaluatedReasonOverride TestOrderChainApplicableButUnconfigured | sort > "$E/expected_names.txt"
+    if [ "$lrc1" -ne 0 ] || [ "$lrc2" -ne 0 ] || ! diff -u "$E/expected_names.txt" "$E/listed_names.txt"; then
+      cat "$E/list_risk.txt" "$E/list_cmd.txt"
+      echo "exit=3" > "$E/summary.txt"
+      echo "anchor precheck failed: expected exact 4 literal tests" >&2
+      exit 3
+    fi
+    set +e
+    ( cd "${WORKSPACE:?}/tellurion" && go test -json ./pkg/risk/ -run '^(TestOrderChainApplicableButUnconfigured|TestManualOrderPresetNotEvaluatedReasonOverride|TestGatePresetValidateRejectsIncompleteDeclaration)$' -count=1 -v ) 2>&1 | tee "$E/leg1.jsonl"
+    rc1=${PIPESTATUS[0]}
+    ( cd "${WORKSPACE:?}/tellurion" && go test -json -run '^TestExecution_FreshnessGateUndecidableIsNotPass$' ./cmd/analysis -count=1 ) 2>&1 | tee "$E/leg2.jsonl"
+    rc2=${PIPESTATUS[0]}
+    ( cd "${WORKSPACE:?}/tellurion-orchestration" && go test -json ./internal/monitor/... -count=1 ) 2>&1 | tee "$E/leg3.jsonl"
+    rc3=${PIPESTATUS[0]}
+    cat "$E/leg1.jsonl" "$E/leg2.jsonl" "$E/leg3.jsonl" > "$E/stdout.log"
+    python3 -c 'import json,sys
+    paths = sys.argv[1:4]
+    rcs = [int(x) for x in sys.argv[4:7]]
+    exp = {"TestOrderChainApplicableButUnconfigured","TestManualOrderPresetNotEvaluatedReasonOverride","TestGatePresetValidateRejectsIncompleteDeclaration","TestExecution_FreshnessGateUndecidableIsNotPass"}
+    run, passed, failed, skipped = set(), set(), set(), set()
+    for p in paths:
+        for line in open(p, encoding="utf-8", errors="replace"):
+            s = line.strip()
+            if not s.startswith("{"): continue
+            try: ev = json.loads(s)
+            except Exception: continue
+            t = ev.get("Test")
+            if not t: continue
+            a = ev.get("Action")
+            if a == "skip": skipped.add(t); continue
+            if "/" in t: continue
+            if a == "run": run.add(t)
+            elif a == "pass": passed.add(t)
+            elif a == "fail": failed.add(t)
+    ok = (all(r == 0 for r in rcs) and exp.issubset(passed) and exp.issubset(run) and run.issubset(passed) and not failed and not skipped)
+    print("assert_ok=%s leg_rcs=%s run_top=%d pass_top=%d exp_hit=%s fail=%s skip=%s" % (ok, rcs, len(run), len(passed), sorted(exp.intersection(passed)), sorted(failed), sorted(skipped)))
+    sys.exit(0 if ok else 1)' "$E/leg1.jsonl" "$E/leg2.jsonl" "$E/leg3.jsonl" "$rc1" "$rc2" "$rc3" 2>&1 | tee "$E/assert.log"
+    arc=${PIPESTATUS[0]}
+    set -e
+    final=0
+    for r in $rc1 $rc2 $rc3; do if [ "$r" -ne 0 ] && [ "$final" -eq 0 ]; then final=$r; fi; done
+    if [ "$final" -eq 0 ] && [ "$arc" -ne 0 ]; then final=1; fi
     n=$(grep -c '"Action":"run"' "$E/stdout.log" || true)
-    echo "run_actions=$n" | tee -a "$E/summary.txt"
-    test "$n" -gt 0
-    test "$ec" -eq 0
+    printf 'exit=%s\nleg_exits=%s,%s,%s\nrun_actions=%s\n' "$final" "$rc1" "$rc2" "$rc3" "$n" > "$E/summary.txt"
+    cat "$E/summary.txt"
+    exit "$final"
   availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
@@ -4546,18 +4623,50 @@ cases:
     scope: none
   runner: |-
     set -euo pipefail
-    E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-X6-01"
-    mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
-    {
-    go test -json ./e2e/v3m1/ ./e2e/v3m3/ ./e2e/v3m4/ -run '^(EventKernelRegisteredButNotAuthoritative)$' -count=1 -v
-    } 2>&1 | tee "$E/stdout.log"
-    ec=${PIPESTATUS[0]}
-    echo "exit=$ec" | tee "$E/summary.txt"
+    E="${WORKSPACE:?}/tellurion/reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-X6-01"; mkdir -p "$E"
+    PAT='^(TestV3M1EventKernelRegisteredButNotAuthoritative|TestV3M3EventKernelRegisteredButNotAuthoritative|TestV3M4EventKernelRegisteredButNotAuthoritative)$'
+    set +e
+    go test -list "$PAT" ./e2e/v3m1/ ./e2e/v3m3/ ./e2e/v3m4/ 2>&1 | tee "$E/list.log"
+    lrc=${PIPESTATUS[0]}
+    grep -E '^Test[A-Za-z0-9_]+$' "$E/list.log" | sort -u > "$E/listed_names.txt" || true
+    printf '%s\n' TestV3M1EventKernelRegisteredButNotAuthoritative TestV3M3EventKernelRegisteredButNotAuthoritative TestV3M4EventKernelRegisteredButNotAuthoritative | sort > "$E/expected_names.txt"
+    if [ "$lrc" -ne 0 ] || ! diff -u "$E/expected_names.txt" "$E/listed_names.txt"; then
+      echo "exit=3" > "$E/summary.txt"
+      echo "anchor precheck failed: expected exact 3 EventKernelRegisteredButNotAuthoritative tests" >&2
+      exit 3
+    fi
+    set +e
+    go test -json ./e2e/v3m1/ ./e2e/v3m3/ ./e2e/v3m4/ -run '^(TestV3M1EventKernelRegisteredButNotAuthoritative|TestV3M3EventKernelRegisteredButNotAuthoritative|TestV3M4EventKernelRegisteredButNotAuthoritative)$' -count=1 -v 2>&1 | tee "$E/stdout.log"
+    rc=${PIPESTATUS[0]}
+    python3 -c 'import json,sys
+    path, rc = sys.argv[1], int(sys.argv[2])
+    exp = {"TestV3M1EventKernelRegisteredButNotAuthoritative","TestV3M3EventKernelRegisteredButNotAuthoritative","TestV3M4EventKernelRegisteredButNotAuthoritative"}
+    run, passed, failed, skipped = set(), set(), set(), set()
+    for line in open(path, encoding="utf-8", errors="replace"):
+        s = line.strip()
+        if not s.startswith("{"): continue
+        try: ev = json.loads(s)
+        except Exception: continue
+        t = ev.get("Test")
+        if not t: continue
+        a = ev.get("Action")
+        if a == "skip": skipped.add(t); continue
+        if "/" in t: continue
+        if a == "run": run.add(t)
+        elif a == "pass": passed.add(t)
+        elif a == "fail": failed.add(t)
+    ok = (rc == 0 and run == exp and passed == exp and not failed and not skipped)
+    print("assert_ok=%s rc=%s run_top=%d pass_top=%d fail=%s skip=%s" % (ok, rc, len(run), len(passed), sorted(failed), sorted(skipped)))
+    sys.exit(0 if ok else 1)' "$E/stdout.log" "$rc" 2>&1 | tee "$E/assert.log"
+    arc=${PIPESTATUS[0]}
+    set -e
+    final=$rc
+    if [ "$final" -eq 0 ] && [ "$arc" -ne 0 ]; then final=1; fi
     n=$(grep -c '"Action":"run"' "$E/stdout.log" || true)
-    echo "run_actions=$n" | tee -a "$E/summary.txt"
-    test "$n" -gt 0
-    test "$ec" -eq 0
+    printf 'exit=%s\ngo_test_exit=%s\nrun_actions=%s\n' "$final" "$rc" "$n" > "$E/summary.txt"
+    cat "$E/summary.txt"
+    exit "$final"
   availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
