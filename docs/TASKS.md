@@ -449,7 +449,7 @@ verified-by: 2026-12-18 `CORE-STACK-SECOND-STATE-RECIPE` 交付 TE-X1-02 第二�
   3. 逐轮测试报告与独立 verifier 签发件：G0 preroll 报告、A1/A2/Round B/Full 各轮五态分项计数（`pass`/`fail`/`blocked`/`skipped`/`inconclusive`，`ci=gate` 与 `ci=diagnostic` 分列、`layer` 白/灰/黑与 `execution_form` 分列、三态与五态分列）、P0 负控逐条结果（8 bound 独立 worktree 红→绿证据，78 gap 清单）；所有 `fail` 按 §9.8/§12.3 给出预期 vs 实际、复现命令、commit 与回仓工单号，`blocked`/`skipped`/`inconclusive` 均带 reason 与重开条件/owner；池 B 部分若未完成须明确标「未就绪/未执行」，不得写成通过。
 - **⑥ 边界**：本单负责 QA 执行环境建设、用例执行、证据归档与缺陷/缺口回仓登记。被测业务代码缺陷修复在各归属仓（core 按 §9.8/§12.3 另立缺陷单）独立 commit；库名/容器名硬编码冲突与计划参数化修订归 `CORE-E2E-DBNAME-01`；devkit 工具代码改动归 tellurion-devkit 仓（遵守该仓「默认只本地提交、是否 push 由人决定」规则）；`qa-e2e` namespace 与 K3s 部署清单改动在 homelab-terraform / k8s-gitops 仓各自走 PR 与台账，本单只登记跨仓依赖指针。
 
-### CORE-E2E-DBNAME-01 · 解决 isolateddb 库名白名单与 TE-J1-03/TE-J8-01 硬编码 `tellurion` 冲突 [P1] ⬜ 2026-12-31 立单
+### CORE-E2E-DBNAME-01 · 解决 isolateddb 库名白名单与 TE-J1-03/TE-J8-01 硬编码 `tellurion` 冲突 [P1] 🔶 2026-12-31 计划修订（v1.3）已落，待 QA 实证
 
 > 档 V3.0 综合测试（测试计划 / 接口契约） · 来源：2026-12-31 对 core/devkit `origin/main` 的只读核查（`docs/test-plans/v3-e2e.md` §14.3） · 建议顺序：独立计划修订 PR（仅计划与 compose override，不带业务实现）评审合入后，在 `CORE-E2E-QA-EXEC-01` 池 A 回归验证 · 跨仓依赖：tellurion-devkit（`internal/isolateddb/dsn.go` 守卫、`docs/v3-e2e-test-interfaces.md` 接口说明）
 
@@ -464,6 +464,19 @@ verified-by: 2026-12-18 `CORE-STACK-SECOND-STATE-RECIPE` 交付 TE-X1-02 第二�
   2. 池 A 真栈实证（QA）：在业务库名为 `tellurion_e2e_<runid>` 的隔离栈上，`fixture-loader`/`db-observer`（`TE-J2-01` 等）与 `TE-J1-03`、`TE-J8-01` 的 runner 都明确连接并操作**同一个业务库 `tellurion_e2e_<runid>`**（日志含实际库名证据，无其他 `tellurion` 充数库参与断言）；两条用例按各自 oracle 真实跑出 `pass` 或如实记录业务结果，三件套齐全；
   3. 负控验证：`TE-J1-03`（bound）在隔离临时窗口用参数化后的 `negative_control` 在独立副本/临时库改坏→目标断言变红→还原→变绿，证据含真实退出码；同时核对 `TE-J8-01` 若仍为 gap 则如实保留 `gap` 标签，不顺手改状态为 `bound`。
 - **⑥ 边界**：core 侧范围仅限 `docs/test-plans/v3-e2e.yaml` 对应两条 runner/负控与元数据版本同步、`deploy/compose/isolated-test.override.yml`（或新增并列 override）参数化、`docs/test-plans/v3-e2e.md` 对应章节更新，全部经 PR 评审，不与任何业务代码修复混在一个 commit。devkit `internal/isolateddb` 代码与测试归 tellurion-devkit 仓，本单不默认修改；其余 `http-flow`/`script-static` 用例不在本单改动范围。
+- **施工记录（2026-12-31）**：v1.3 计划修订已落（分支 `planfix/round-a-inconclusive-closure`）：`isolated-test.override.yml` 库名参数化为 `${E2E_DB_NAME:-tellurion}`；`TE-J1-03`/`TE-J8-01` runner 与 `TE-J1-03` `negative_control.apply` 参数化 `E2E_DB_NAME`/`E2E_PG_CONTAINER`/`E2E_COMPOSE_PROJECT`/`E2E_SERVICE_CONTAINER` 并前置校验服务库一致；`TE-J1-03` 补 `TEST_DATABASE_DSN` 前置与 `-run` 正则修正；`v3-e2e.md` 升 v1.3 并补 §14.9 对照表；oracle 数值/逻辑断言零变化。QA 真栈实证与负控验证待执行。
+
+### CORE-E2E-X503-ORACLE-01 · TE-X5-03 oracle 第 3 子句改为可观测等价判据（EngineVersionStamp 与 BUILD_COMMIT 同源） [P1] 🔶 2026-12-31 立单，计划修订（v1.3）已落，待 QA 重跑
+
+> 档 V3.0 综合测试（测试计划 / 接口契约） · 来源：2026-12-31 Round A `TE-X5-03` `inconclusive` 复核（`quant.run_provenance` 在 `k3_after` 下恒 0 行，原 oracle 第 3 子句不可观测） · 建议顺序：与 `CORE-E2E-DBNAME-01` 同批 v1.3 计划修订（仅计划与文档）→ QA 重跑 · 跨仓依赖：无（探针 `tools/ci/versionstamp` 与 `pkg/backtest.EngineVersionStamp` 均在 core 本仓）
+
+- **① 目标**：把 `docs/test-plans/v3-e2e.yaml` 的 `TE-X5-03` oracle 第 3 子句从依赖 `quant.run_provenance.engine_version`（当前 `k3_after` 下日频 go 引擎被 `validateRunAuthority` 拒绝、event_kernel 只写 `quant.reference_runs`，该表恒 0 行）改为当前设计下可观测的等价判据：用与镜像同源 ldflags（`-X tellurion/pkg/backtest.versionOverride=$BUILD_COMMIT`）构建运行 `tools/ci/versionstamp`，断言 `EngineVersionStamp()==BUILD_COMMIT` 且 `source=versionOverride`；保留 `/healthz.commit == BUILD_COMMIT`、`TestModuleVersionReadsBuildInfo` 与 `docker inspect` 镜像 id 留档。
+- **② 上下文**：Round A（2026-12-31，QA 池 A）`TE-X5-03` runner 退出码 0、前两子句通过，但 oracle 第 3 子句查 `run_provenance` 0 行；`meta.current_facts` 2026-12-18 隔离栈实测已记「默认 k3_after 的 event_kernel 只写 quant.reference_runs，不写 quant.run_provenance」。`Dockerfile.service` 同时注入 `main.Commit` 与 `tellurion/pkg/backtest.versionOverride`，`cmd/analysis` 启动日志已按 `EngineVersionStamp()` 记录 `engine_version`/`engine_version_source`。
+- **③ 要求**：走正式计划修订（与 `CORE-E2E-DBNAME-01` 同批 v1.3，PR 内仅计划文件与文档，无业务实现改动）；`oracle` 第 3 子句与 `runner` 同步更新；`v3-e2e.md` 版本号/§14.9 记修订与逐句对照；不放宽其余判据。
+- **④ 约束与非目标**：不改 `docs/test-plans/v3.yaml`；不改业务代码；`negative_control` 仍为 `gap`（不顺手改状态）；不得把 `run_provenance` 0 行说成通过或删除该事实。
+- **⑤ 验收**：PR diff 仅含计划与文档；QA 池 A 用 v1.3 runner 重跑 `TE-X5-03`，`versionstamp.txt` 含 `engine_version=$BUILD_COMMIT` 与 `source=versionOverride`，`module-version.json` 目标测试 `pass` 无 skip/fail，`/healthz.commit == BUILD_COMMIT`，证据三件套与 sha256 齐全。
+- **⑥ 边界**：仅 core 计划/文档；探针与派生逻辑沿用既有 `tools/ci/versionstamp` 与 `pkg/backtest.EngineVersionStamp`，不新增第二套口径。
+- **施工记录（2026-12-31）**：v1.3 计划修订已落（与 `CORE-E2E-DBNAME-01` 同批，分支 `planfix/round-a-inconclusive-closure`）；QA 重跑待执行。
 
 ### CORE-STATICCHECK-BASELINE · 清理存量 staticcheck 48 条发现基线（单列观察项，不卡 v3.yaml G0 5 条门禁） [P2] ⬜
 

@@ -1,8 +1,8 @@
 meta:
   plan_id: v3-e2e
   repo: tellurion
-  version: 1.2.0
-  date: '2026-12-19'
+  version: 1.3.0
+  date: '2026-12-31'
   owner: 测试工程师（主笔）；产品与开发评审 52 条并入 v1.1
   baseline: tellurion-docs:docs/design/v3-0-target-design-whitepaper.md
   pinned_plan: docs/test-plans/v3.yaml
@@ -95,6 +95,10 @@ meta:
       E2E_TRADER_TOKEN: trader/admin 角色 token（下单/撤单面）
       RUN_ID: 证据目录命名；缺省 local
       WORKSPACE: 包含 tellurion* 仓的父目录绝对路径；runner 以 ${WORKSPACE:?} 推导
+      E2E_DB_NAME: 隔离业务库名（须匹配 isolateddb 白名单 tellurion_e2e_* / tellurion_test_* / env_*）；override 与 TE-J1-03/TE-J8-01 共用；默认 tellurion_e2e_isolated；须等于 analysis-service 容器 DATABASE_DATABASE（不一致前置失败）
+      E2E_PG_CONTAINER: 隔离 PG 容器名；默认 tellurion-next-pg-1；运行前断言非空且容器存在
+      E2E_COMPOSE_PROJECT: 池 A Compose 项目名；默认 tellurion-next
+      E2E_SERVICE_CONTAINER: 库名一致性校验所用的 analysis-service 容器名；默认 ${E2E_COMPOSE_PROJECT}-analysis-service-1
     healthz_identity: core /healthz 只有 commit 等字段，没有 image_digest/image_revision；不得声称已对拍。镜像身份用 docker inspect 留档，或标未接线。
   runner_protocol:
     evidence_root: reports/test-plans/v3-e2e/<run-id>/<case-id>/
@@ -453,19 +457,20 @@ cases:
   priority: P0
   env: isolated-stack
   preconditions:
-  - 隔离 PG 容器 tellurion-next-pg-1 可连；空库首启已迁移
+  - 隔离 PG 容器由 E2E_PG_CONTAINER 指定（默认 tellurion-next-pg-1）且存在可连；库名由 E2E_DB_NAME 指定（默认 tellurion_e2e_isolated，须匹配 isolateddb 白名单），且须等于 analysis-service 容器（E2E_SERVICE_CONTAINER，默认 ${E2E_COMPOSE_PROJECT}-analysis-service-1）环境 DATABASE_DATABASE，不一致直接前置失败
   - deploy/seed/isolated-smoke.sql 存在（anchor 可覆盖）
+  - TEST_DATABASE_DSN 指向同实例 tellurion_test_* 临时库（cmd/paperday 测试自行建/删 tellurion_paperday_test）；缺 DSN 直接前置失败，不得 skip 成通过
   - README 之外的场景夹具（停牌/涨跌停/ST/退市/指数/分钟线/账户/持仓/账本/listing）待 fixture loader 补
   steps:
-  - 灌 isolated-smoke.sql
+  - 灌 isolated-smoke.sql 到 $E2E_DB_NAME
   - psql 断言 count(core_schema_migrations)=159
-  - 记录 max(applied_at)，重启 analysis-service 后重读必须不变
-  - go test paperday 迁移重放零 + storage 迁移计划用例
+  - 记录 max(applied_at)，重启 analysis-service（E2E_COMPOSE_PROJECT 默认 tellurion-next）后重读必须不变
+  - TEST_DATABASE_DSN 指向 tellurion_test_* 临时库，go test paperday 迁移重放零 + storage 迁移计划用例
   oracle: 夹具退出码 0；count=159（按语句计，非 91）；重启后 max(applied_at) 不变；TestPaperDayDBMigrationReplayZero 与迁移计划用例通过；执行数>0
   negative_control:
     summary: 插入伪造迁移行使 count!=159 → 本条红
     file: pkg/storage/postgres.go
-    apply: docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -c "insert into core_schema_migrations(version, checksum, applied_at) values (999999,'deadbeef',now())"
+    apply: docker exec "${E2E_PG_CONTAINER:-tellurion-next-pg-1}" psql -U postgres -d "${E2E_DB_NAME:-tellurion_e2e_isolated}" -c "insert into core_schema_migrations(version, checksum, applied_at) values (999999,'deadbeef',now())"
     runner: 本条 runner
     expected_exit: nonzero
     isolated_worktree: true
@@ -489,16 +494,26 @@ cases:
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J1-03"; mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
-    docker exec -i tellurion-next-pg-1 psql -U postgres -d tellurion -v ON_ERROR_STOP=1 -v anchor=2026-12-17 < deploy/seed/isolated-smoke.sql | tee "$E/seed.log"
-    c=$(docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc "select count(*) from core_schema_migrations"); test "$c" = "159"
-    a1=$(docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc "select max(applied_at) from core_schema_migrations")
-    docker compose -p tellurion-next restart analysis-service >/dev/null
+    DB="${E2E_DB_NAME:-tellurion_e2e_isolated}"; PG="${E2E_PG_CONTAINER:-tellurion-next-pg-1}"
+    PROJ="${E2E_COMPOSE_PROJECT:-tellurion-next}"; SVC="${E2E_SERVICE_CONTAINER:-${PROJ}-analysis-service-1}"
+    test -n "$DB"; test -n "$PG"; test -n "$PROJ"; test -n "$SVC"
+    docker inspect "$PG" >/dev/null
+    docker inspect "$SVC" >/dev/null
+    svc_db=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$SVC" | sed -n 's/^DATABASE_DATABASE=//p')
+    test -n "$svc_db"; test "$DB" = "$svc_db"
+    case "$DB" in tellurion_e2e_*|tellurion_test_*|env_*) ;; *) echo "E2E_DB_NAME must match isolateddb whitelist (tellurion_e2e_* / tellurion_test_* / env_*)" >&2; exit 1;; esac
+    DSN="${TEST_DATABASE_DSN:?TEST_DATABASE_DSN required（指向同实例 tellurion_test_* 临时库，供 cmd/paperday 管理 tellurion_paperday_test）}"
+    case "$DSN" in *"/tellurion_test_"*) ;; *) echo "TEST_DATABASE_DSN must point to tellurion_test_* temporary database" >&2; exit 1;; esac
+    docker exec -i "$PG" psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -v anchor=2026-12-17 < deploy/seed/isolated-smoke.sql | tee "$E/seed.log"
+    c=$(docker exec "$PG" psql -U postgres -d "$DB" -tAc "select count(*) from core_schema_migrations"); test "$c" = "159"
+    a1=$(docker exec "$PG" psql -U postgres -d "$DB" -tAc "select max(applied_at) from core_schema_migrations")
+    docker compose -p "$PROJ" restart analysis-service >/dev/null
     for i in $(seq 1 30); do curl -sf http://127.0.0.1:8085/readyz >/dev/null 2>&1 && break; sleep 1; done
-    a2=$(docker exec tellurion-next-pg-1 psql -U postgres -d tellurion -tAc "select max(applied_at) from core_schema_migrations"); test "$a1" = "$a2"
-    go test -json ./pkg/storage/ -run '^(TestPlanMigrations|TestNewestMigrationIsLast)$' -count=1 -v | tee "$E/storage-test.json"
-    go test -json ./cmd/paperday/ -run '^TestPaperDayDBMigrationReplayZero$' -count=1 -v | tee "$E/paperday-test.json"
+    a2=$(docker exec "$PG" psql -U postgres -d "$DB" -tAc "select max(applied_at) from core_schema_migrations"); test "$a1" = "$a2"
+    go test -json ./pkg/storage/ -run '^(TestPlanMigrations.*|TestNewestMigrationIsLast)$' -count=1 -v | tee "$E/storage-test.json"
+    TEST_DATABASE_DSN="$DSN" go test -json ./cmd/paperday/ -run '^TestPaperDayDBMigrationReplayZero$' -count=1 -v | tee "$E/paperday-test.json"
     n=$(grep -c '"Action":"run"' "$E/storage-test.json" "$E/paperday-test.json" | awk -F: '{s+=$2} END{print s}'); test "$n" -gt 0
-    echo "migration_count=$c max_applied_unchanged=$a1 run_actions=$n" | tee "$E/summary.txt"
+    echo "db=$DB pg=$PG service_db=$svc_db migration_count=$c max_applied_unchanged=$a1 run_actions=$n" | tee "$E/summary.txt"
   availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符
@@ -2092,7 +2107,7 @@ cases:
   priority: P1
   env: isolated-stack
   preconditions:
-  - 隔离 PG tellurion-next-pg-1 已有夹具与至少一条 run 结果；严禁触碰宿主 5432 与项目 tellurion
+  - 隔离 PG 容器由 E2E_PG_CONTAINER 指定（默认 tellurion-next-pg-1），业务库由 E2E_DB_NAME 指定（默认 tellurion_e2e_isolated，须匹配 isolateddb 白名单）且须等于 analysis-service 容器（E2E_SERVICE_CONTAINER，默认 ${E2E_COMPOSE_PROJECT}-analysis-service-1）环境 DATABASE_DATABASE（不一致前置失败）；已有夹具与至少一条 run 结果；严禁触碰宿主 5432 与项目 tellurion
   - 恢复演练另建临时库，完成后 dropdb
   steps:
   - 创建临时库 tellurion_restore_<ts>
@@ -2128,7 +2143,15 @@ cases:
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-J8-01"; mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
-    PG=tellurion-next-pg-1; DB=tellurion; RDB="tellurion_restore_$(date +%s)"
+    DB="${E2E_DB_NAME:-tellurion_e2e_isolated}"; PG="${E2E_PG_CONTAINER:-tellurion-next-pg-1}"
+    PROJ="${E2E_COMPOSE_PROJECT:-tellurion-next}"; SVC="${E2E_SERVICE_CONTAINER:-${PROJ}-analysis-service-1}"
+    test -n "$DB"; test -n "$PG"; test -n "$PROJ"; test -n "$SVC"
+    docker inspect "$PG" >/dev/null
+    docker inspect "$SVC" >/dev/null
+    svc_db=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$SVC" | sed -n 's/^DATABASE_DATABASE=//p')
+    test -n "$svc_db"; test "$DB" = "$svc_db"
+    case "$DB" in tellurion_e2e_*|tellurion_test_*|env_*) ;; *) echo "E2E_DB_NAME must match isolateddb whitelist (tellurion_e2e_* / tellurion_test_* / env_*)" >&2; exit 1;; esac
+    RDB="tellurion_restore_$(date +%s)"
     docker exec "$PG" createdb -U postgres "$RDB"
     docker exec -i "$PG" psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -c "select 1" >/dev/null
     for t in run.backtest_results quant.run_provenance core_schema_migrations; do
@@ -4215,11 +4238,12 @@ cases:
   env: isolated-stack
   preconditions:
   - 镜像按 BUILD_COMMIT=$(git rev-parse HEAD) 构建；栈已起
+  - tools/ci/versionstamp 可用（与镜像同源 ldflags 的 EngineVersionStamp 探针）
   steps:
   - curl /healthz 核对 commit == BUILD_COMMIT
   - go test ./cmd/paperday/ -run TestModuleVersionReadsBuildInfo -count=1 -v
-  - 核对 run_provenance.engine_version 与 BUILD_COMMIT 同源
-  oracle: 退出码 0；/healthz.commit 等于构建传入值；模块版本从 build info 读取不写死；run_provenance.engine_version 与构建身份一致
+  - 用与镜像同源 ldflags（-X tellurion/pkg/backtest.versionOverride=$BUILD_COMMIT）构建运行 tools/ci/versionstamp，断言 EngineVersionStamp()==BUILD_COMMIT 且 source=versionOverride
+  oracle: 退出码 0；/healthz.commit 等于构建传入值；模块版本从 build info 读取不写死；与镜像同源 ldflags（-X tellurion/pkg/backtest.versionOverride=$BUILD_COMMIT）构建的 tools/ci/versionstamp 探针 EngineVersionStamp() 等于 BUILD_COMMIT 且 source=versionOverride
   negative_control:
     summary: 不传 BUILD_COMMIT 使 commit=unknown，或在代码写死版本号 → 本条红
     file: ''
@@ -4248,10 +4272,14 @@ cases:
     set -euo pipefail
     E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-X5-03"; mkdir -p "$E"
     cd "${WORKSPACE:?}/tellurion"
-    test "$(curl -sf http://127.0.0.1:8085/healthz | jq -r .commit)" = "${BUILD_COMMIT:?BUILD_COMMIT required}"
+    REV="${BUILD_COMMIT:?BUILD_COMMIT required}"
+    test "$(curl -sf http://127.0.0.1:8085/healthz | jq -r .commit)" = "$REV"
     go test -json ./cmd/paperday/ -run '^TestModuleVersionReadsBuildInfo$' -count=1 -v | tee "$E/module-version.json"
+    go run -ldflags "-X tellurion/pkg/backtest.versionOverride=${REV}" ./tools/ci/versionstamp -gate -expect="${REV}" | tee "$E/versionstamp.txt"
+    grep -qx "engine_version=${REV}" "$E/versionstamp.txt"
+    grep -qx 'source=versionOverride' "$E/versionstamp.txt"
     docker inspect --format '{{.Image}}' tellurion-next-analysis-service-1 | tee "$E/image-id.txt"
-    echo "commit=$BUILD_COMMIT image_id_recorded=yes (healthz 无 image_digest/image_revision，不作对拍声明)" | tee "$E/summary.txt"
+    echo "commit=$REV engine_version_stamp=$REV engine_version_source=versionOverride image_id_recorded=yes (healthz 无 image_digest/image_revision，不作对拍声明)" | tee "$E/summary.txt"
   availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符

@@ -1,7 +1,7 @@
-# V3.0 全面测试计划 v1.2（产品旅程 + 治理门）
+# V3.0 全面测试计划 v1.3（产品旅程 + 治理门）
 
 - **文件**：[v3-e2e.md](v3-e2e.md)（本文件，叙述版）/ [v3-e2e.yaml](v3-e2e.yaml)（机器可读用例表，86 条，ID 一一对应）
-- **日期**：2026-12-19；**版本**：v1.2（并入 devkit 一期测试接口与实现订正）
+- **日期**：2026-12-31；**版本**：v1.3（`CORE-E2E-DBNAME-01` 参数化 `TE-J1-03`/`TE-J8-01` 与 override 库名注入；`TE-X5-03` oracle 第 3 子句改为可观测等价判据；oracle 数值/逻辑语义零变化，见 §14.9）
 - **最高产品基准**：`tellurion-docs:docs/design/v3-0-target-design-whitepaper.md`；黑盒判定以白皮书为准
 - **硬约束**：**不得修改 `docs/test-plans/v3.yaml`** —— 被 `tellurion-devkit/plans/v3/manifest.yaml` 以 sha256 `6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471` 钉住。新用例只写本文件与 `v3-e2e.yaml`；复用旧用例按 ID 引用（§12）。
 
@@ -290,7 +290,7 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 
 ### 14.1 效力与边界（只增执行说明，不改判据）
 
-- 本节只补充「在 QA 环境执行时如何核对前置、如何分组报告、遇到已核实的工具/环境冲突如何记账」，**不改 `v3-e2e.yaml` 一个字**（86 条 ID、`layer`、`env`、`priority`、`ci`、`availability`、`oracle`、三个条件字段、`runner`、`negative_control` 全部不动），**不改 `v3.yaml`**（sha256 仍为 `6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471`），**不改业务代码**，版本号保持 `v1.2`。
+- 本节只补充「在 QA 环境执行时如何核对前置、如何分组报告、遇到已核实的工具/环境冲突如何记账」，**不改 `v3-e2e.yaml` 一个字**（86 条 ID、`layer`、`env`、`priority`、`ci`、`availability`、`oracle`、三个条件字段、`runner`、`negative_control` 全部不动），**不改 `v3.yaml`**（sha256 仍为 `6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471`），**不改业务代码**，版本号保持 `v1.2`。（以上为 2026-12-31 增补 §14 时的口径；同日 v1.3 正式修订见 §14.9，按 `CORE-E2E-DBNAME-01` 只改 `TE-J1-03`/`TE-J8-01` 的 runner 与前置、`TE-X5-03` 的 oracle 等价判据及元数据版本，`v3.yaml` 仍零改动。）
 - 本节不修改 §1–§13 任何 oracle 或状态定义。涉及 oracle / `pass_when` / `fail_when` / `inconclusive_when` 的判定仍以 YAML 字段与 §7–§9 为准；本节解释的是「多条字段同时命中时如何按既有条文裁决」与「当前 `origin/main` 工具源码的真实行为」。
 - 关联工单：`docs/TASKS.md` 的 `CORE-E2E-QA-EXEC-01`（QA 落地执行与全量重跑）与 `CORE-E2E-DBNAME-01`（§14.3 库名/容器名硬编码冲突的计划修订）。
 
@@ -324,12 +324,12 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 
 **处置规则（不绕过守卫、不制造假验证）**：
 
-- **池 A 默认采用隔离业务库名 `tellurion_e2e_<runid>`**（`<runid>` 仅用 `[a-z0-9_]`，整库名长度控制在 47 字符内），DSN host 写 `127.0.0.1:15432`（不写 `tellurion-next`）。通过**仓库目录外的 Compose override 文件**（例如 `/home/ruoxi/qa-e2e/overrides/pool-a-dbname.yml` 用 `docker compose -f ... -f ...` 叠加）统一设置 `POSTGRES_DB` 与各服务 DSN 的库名，**不修改仓内 `isolated-test.override.yml` 文件内容**（以满足各用例 `forbidden_changes` 对仓内文件零改动的检查），同时把池 A Compose 项目名设为 `tellurion-next`，使容器名自然为 `tellurion-next-pg-1`。
-- 在此配置下，`fixture-loader`/`db-observer` 与被测服务连的是**同一个物理业务库**，`TE-J2-01`、`TE-J6-03` 等可合规执行；而 `TE-J1-03` 与 `TE-J8-01`（YAML 中虽 `availability: ready`）因 runner 硬编码 `-d tellurion` 无法作用于业务库，**如实判 `inconclusive`**（reason_code=`interface_env_conflict`，owner=`CORE-E2E-DBNAME-01`，附冲突说明），并按 §8 出口判据如实列入未闭环 `inconclusive`（不为消除它而放宽出口判据）。
+- **v1.3 前处置（历史）**：池 A 曾采用隔离业务库名 `tellurion_e2e_<runid>`（`<runid>` 仅用 `[a-z0-9_]`，整库名长度控制在 47 字符内），通过仓库目录外的 Compose override 统一设置 `POSTGRES_DB` 与各服务 DSN 的库名，把池 A Compose 项目名设为 `tellurion-next`（容器名自然为 `tellurion-next-pg-1`）；`TE-J1-03` 与 `TE-J8-01` 因 runner 硬编码 `-d tellurion` 无法作用于业务库，**如实判 `inconclusive`**（reason_code=`interface_env_conflict`，owner=`CORE-E2E-DBNAME-01`）。
+- **v1.3 修订（2026-12-31，`CORE-E2E-DBNAME-01` 已落地）**：`deploy/compose/isolated-test.override.yml` 的 `POSTGRES_DB`、PG healthcheck 与八个有库服务的 DSN/`DATABASE_DATABASE` 统一参数化为 `${E2E_DB_NAME:-tellurion}`（不设该变量时行为与旧版一致；隔离真栈起栈注入 `E2E_DB_NAME=tellurion_e2e_<runid>` 即可让全部服务与 PG 同库，无需再靠仓库外 override 改库名）。`TE-J1-03`/`TE-J8-01` 的 `runner` 与 `TE-J1-03` 的 `negative_control.apply` 参数化 `E2E_DB_NAME`（默认 `tellurion_e2e_isolated`，须匹配 `isolateddb` 白名单 `tellurion_e2e_*`/`tellurion_test_*`/`env_*`）、`E2E_PG_CONTAINER`（默认 `tellurion-next-pg-1`）、`E2E_COMPOSE_PROJECT`（默认 `tellurion-next`）、`E2E_SERVICE_CONTAINER`（默认 `${E2E_COMPOSE_PROJECT}-analysis-service-1`）；运行前断言变量非空、PG 与 service 容器存在、且 `$E2E_DB_NAME` 等于 analysis-service 容器环境 `DATABASE_DATABASE`（不一致直接前置失败，不静默查另一库）。`TE-J1-03` 另修两处计划缺陷：① 注入 `TEST_DATABASE_DSN`（须指向同实例 `tellurion_test_*` 临时库；缺 DSN 前置失败，不再让 `TestPaperDayDBMigrationReplayZero` 因 `SkipNoDB` 被跳过）；② `-run` 正则改为 `^(TestPlanMigrations.*|TestNewestMigrationIsLast)$`（`pkg/storage` 无精确 `TestPlanMigrations`，旧正则零匹配）。**oracle 数值/逻辑断言一字未改**（对照表见 §14.9）。
 - **两条绝对禁令**：
   1. **严禁在 `tellurion_e2e_<runid>` 业务栈旁另建一个空的/非服务所用的 `tellurion` 库给 `TE-J1-03`/`TE-J8-01` 充数**——`TE-J1-03` 的「重启前后 `max(applied_at)` 不变」若查在无人写入的库上就是假通过，`TE-J8-01` 备份恢复也会偏离真实业务库；
   2. **严禁用 PgBouncer/代理把名为 `tellurion_test_*`/`tellurion_e2e_*` 的逻辑库映射到物理库 `tellurion`，或利用 DSN 解析差异欺骗 `ValidateDSN`**——这等于把名为隔离测试库的 DSN 实际写入 `tellurion`，属于绕过安全守卫本意（违反 `qa-env-map` §2 与 §9.8 诚实原则）。
-- **解锁路径（目标，非现状）**：由 `CORE-E2E-DBNAME-01` 走正式计划修订 PR（§7、§9.7，判据与实现分 commit），把 runner（含 `negative_control.apply`）中的容器名与库名参数化为环境变量，并同步修订 `isolated-test.override.yml` 支持注入 `tellurion_e2e_*` 库名；oracle 数值断言（迁移计数 159、`max(applied_at)` 重启前后相等、备份恢复前后表级 hash 相等）一字不改。
+- **解锁状态**：已由 `CORE-E2E-DBNAME-01` 在 v1.3 落地（正式计划修订 PR，只动计划文件、compose override 与文档，无业务代码改动）；oracle 数值断言（迁移计数 159、`max(applied_at)` 重启前后相等、备份恢复前后表级 hash 相等）一字不改。QA 复验记录归执行报告与台账，本计划不写测试结果。
 
 ### 14.4 `execution_form`（runner 实际执行形态；仅作报告分组维度）
 
@@ -436,7 +436,7 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 4. **`skipped`**：`go test -json` 中目标测试 `Action:"run"` 事件数 > 0，但 `pass+fail=0`（测试被 `t.Skip` 跳过、进程退出码为 0）→ 按 §9.1 记 `skipped`（单独计数，写明 skip 原因与重开条件；若该条 `oracle`/`pass_when` 明确要求 skip 即不成立，则按该 oracle 判 `fail`）。**严禁因 `go test` 退出码 0 就把 skip 写成 `pass`**。
 5. **`pass`**：仅当 `availability: ready`、runner 退出码为 0、`oracle` 全部断言经 verifier 复核成立、证据三件套齐全且 sha256 校验一致、无 skip/零用例、且不满足任何 `inconclusive` 条件。`ci=diagnostic` 的用例（如 `TE-J8-01`）若符合上述条件可得 `pass`，但只计入 `ci=diagnostic` 分项，**不混入 `ci=gate` 门禁通过计数**。
 6. **关于 `TE-J2-04` 的 `ci=diagnostic` + `known_defect`（专门消歧）**：`ci=diagnostic` 的含义是「**不作 CI gate 阻断项**」，**不是**「失败改记非 fail」或「可签 pass」。`TE-J2-04` runner 断言 `http_code == "400"`；缺陷未修返回 `200` 时按第 3 条判 **`fail`**，附注 `known_defect` 与归属（core API owner），因 `ci=diagnostic` 不计入 CI gate 阻断，但如实计入五态 `fail` 计数；缺陷修复后由正式计划修订把 `ci` 改为 `gate` 并移除 `known_defect`。
-7. **入口闸优先于一切用例状态（§8）**：若 §8 入口条件未满足（G0/F 未全绿、`v3.yaml` sha256 不符、`/healthz.commit != BUILD_COMMIT`、容器非 healthy 等），**整轮 E2E 不启动**，不产出假装执行过的 86 条 `manifest.json`；轮次报告只记录 G0/入口失败详情与「本轮未启动用例数」，绝不把未运行条目标为任何非阻断通过态。此外，P0 中 78 条 `negative_control.status=gap` 在出口报告必须单列「P0 负控未完成 N 条」（§9.2、§12.2.8），8 条 `bound`（`TE-J1-01, TE-J1-03, TE-J3-03, TE-J4-02, TE-X2-01, TE-X5-01, TE-X6-02, TE-X6-03`）须在**独立 `git worktree`**（严禁在共享 checkout）完成「改坏→红→逐路径还原并 `git hash-object` 核对→绿」，还原纪律遵守 core `AGENTS.md` §8.5；注意 `TE-J1-03` 的负控依赖 `-d tellurion` 硬编码，在 C-DBNAME 解决前同样记未完成并注明原因，不伪造负控证据。
+7. **入口闸优先于一切用例状态（§8）**：若 §8 入口条件未满足（G0/F 未全绿、`v3.yaml` sha256 不符、`/healthz.commit != BUILD_COMMIT`、容器非 healthy 等），**整轮 E2E 不启动**，不产出假装执行过的 86 条 `manifest.json`；轮次报告只记录 G0/入口失败详情与「本轮未启动用例数」，绝不把未运行条目标为任何非阻断通过态。此外，P0 中 78 条 `negative_control.status=gap` 在出口报告必须单列「P0 负控未完成 N 条」（§9.2、§12.2.8），8 条 `bound`（`TE-J1-01, TE-J1-03, TE-J3-03, TE-J4-02, TE-X2-01, TE-X5-01, TE-X6-02, TE-X6-03`）须在**独立 `git worktree`**（严禁在共享 checkout）完成「改坏→红→逐路径还原并 `git hash-object` 核对→绿」，还原纪律遵守 core `AGENTS.md` §8.5；`TE-J1-03` 的负控已随 v1.3 参数化（`E2E_DB_NAME`/`E2E_PG_CONTAINER` 可指向独立临时库），须在独立临时库/独立 `git worktree` 上完成「改坏→红→还原→绿」并留存证据，不得污染业务库或伪造负控证据。
 
 ### 14.8 QA 执行安全与脱敏清单
 
@@ -444,6 +444,24 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
 - **集群与数据库红线复核**：禁止把 kubeconfig、`jwt_secret`、ArgoCD 密码/token 或 tfstate 读进会话或写进证据；禁止 `kubectl get secret -o yaml`；写集群只走 `qa-ops` 白名单动词或 `homelab-terraform`/`k8s-gitops` PR；池 A 负控/恢复演练只操作池 A 专属 PG 容器与 `tellurion_e2e_<runid>`/`tellurion_restore_*` 临时库（`TE-J8-01` 自建自删 `RDB`，清理时核对库名前缀不误删业务库）。
 - **资源限流**：QA 宿主 8 vCPU / 15 GiB 内存（与 K3s 同机共存），池 A 起栈与 `go test` 限制并发（避免未限流 `-p` 打满 CPU/内存影响 `qa` 命名空间 `postgres-0` 与观测栈），UI 类运行沿用 `--workers=1`。
 
+### 14.9 v1.3 修订记录（2026-12-31，`CORE-E2E-DBNAME-01` + `TE-X5-03` oracle 等价化）
+
+- 元数据：`v3-e2e.yaml` `meta.version` 1.2.0 → 1.3.0、`meta.date` 2026-12-19 → 2026-12-31；86 条 ID / `phase` / `layer` / `env` / `priority` / `ci` / `availability` 与 `v3.yaml`（sha256 `6a20dbd7…`）零改动；无业务代码改动。
+- `TE-J1-03`：`preconditions`/`steps` 写明参数化 env；`runner` 与 `negative_control.apply` 去掉硬编码 `tellurion-next-pg-1`/`tellurion`，改为 `E2E_DB_NAME`（默认 `tellurion_e2e_isolated`，须匹配 `isolateddb` 白名单）、`E2E_PG_CONTAINER`（默认 `tellurion-next-pg-1`）、`E2E_COMPOSE_PROJECT`（默认 `tellurion-next`）、`E2E_SERVICE_CONTAINER`（默认 `${E2E_COMPOSE_PROJECT}-analysis-service-1`），运行前断言非空、容器存在且库名与 analysis-service 容器 `DATABASE_DATABASE` 一致；补 `TEST_DATABASE_DSN` 前置（须指向 `tellurion_test_*` 临时库，缺则前置失败而非 skip）；`-run` 正则修正为 `^(TestPlanMigrations.*|TestNewestMigrationIsLast)$`。`oracle` 一字未改。
+- `TE-J8-01`：`preconditions`/`runner` 同样参数化并前置校验；`negative_control` 仍为 `gap`（本轮不改状态）。
+- `TE-X5-03`：`oracle` 第 3 子句由不可观测的 `run_provenance.engine_version` 改为可观测等价判据（见下表）；`runner` 增加同源 ldflags 探针步骤；`TestModuleVersionReadsBuildInfo`、`/healthz.commit == BUILD_COMMIT`、`docker inspect` 镜像 id 留档均保留。
+- `deploy/compose/isolated-test.override.yml`：`POSTGRES_DB`、PG healthcheck、八个有库服务的 DSN/`DATABASE_DATABASE` 改为 `${E2E_DB_NAME:-tellurion}`（不设变量时行为不变）。
+
+**oracle 逐句对照（参数化/等价化前后）**：
+
+| 用例 | 修订前 oracle | 修订后 oracle | 判定 |
+|---|---|---|---|
+| `TE-J1-03` | 夹具退出码 0；count=159（按语句计，非 91）；重启后 max(applied_at) 不变；TestPaperDayDBMigrationReplayZero 与迁移计划用例通过；执行数>0 | 逐字不变 | 数值/逻辑语义零变化（只改 runner/前置/负控参数化） |
+| `TE-J8-01` | 备份/还原退出码 0；关键表（run.backtest_results / quant.run_provenance / core_schema_migrations）行数与聚合哈希一致；无宿主库连接；临时库清理 | 逐字不变 | 数值/逻辑语义零变化（只改 runner/前置参数化） |
+| `TE-X5-03` | 退出码 0；/healthz.commit 等于构建传入值；模块版本从 build info 读取不写死；run_provenance.engine_version 与构建身份一致 | 退出码 0；/healthz.commit 等于构建传入值；模块版本从 build info 读取不写死；与镜像同源 ldflags（-X tellurion/pkg/backtest.versionOverride=$BUILD_COMMIT）构建的 tools/ci/versionstamp 探针 EngineVersionStamp() 等于 BUILD_COMMIT 且 source=versionOverride | 第 3 子句改为可观测等价判据：当前 `k3_after` 下日频 go 引擎被 `validateRunAuthority` 拒绝、event_kernel 只写 `quant.reference_runs`，`quant.run_provenance` 恒 0 行（见 `meta.current_facts` 2026-12-18 隔离栈实测），原句不可观测；新判据与镜像共享同一 `backtest.EngineVersionStamp()` 派生逻辑与 ldflags 注入（`Dockerfile.service` 同时注入 `main.Commit` 与 `tellurion/pkg/backtest.versionOverride`），非放宽 |
+
+- 备注：`TE-J1-03` runner 保留 `set -euo pipefail`，`go test ... | tee` 管道失败会使脚本非零退出；verifier 仍按 §14.7 检查 `*-test.json` 事件流（目标测试 `Action:"pass"`、无 `fail`/`skip`、零用例判 fail），不只看 runner 退出码。
+
 ---
 
-*Last updated: 2026-12-31（追加 §14 QA 环境执行补充口径，关联 `CORE-E2E-QA-EXEC-01` / `CORE-E2E-DBNAME-01`；版本仍为 v1.2，未改 `v3-e2e.yaml`、`v3.yaml`、任何 oracle 与业务代码。上一版：2026-12-19 v1.2）*
+*Last updated: 2026-12-31（v1.3：`CORE-E2E-DBNAME-01` 参数化 `TE-J1-03`/`TE-J8-01` 与 override 库名注入；`TE-X5-03` oracle 第 3 子句改为可观测等价判据；oracle 数值/逻辑语义零变化；`v3.yaml` 未改。上一版：2026-12-31 追加 §14 QA 环境执行补充口径（v1.2）；2026-12-19 v1.2）*
