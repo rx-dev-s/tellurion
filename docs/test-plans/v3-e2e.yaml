@@ -3087,7 +3087,7 @@ cases:
   - dom_snapshot
   - artifacts_sha256
   forbidden_changes:
-  - ../tellurion-ui/src/
+  - ../tellurion-ui/web/src/
   - ../tellurion-ui/e2e/
   ci: gate
   owner_gate:
@@ -4747,7 +4747,7 @@ cases:
   negative_control:
     summary: 出现 webmcp 字符串/路由 → 本条红
     file: cmd/analysis/api_index.go
-    apply: printf '\n// webmcp\n' >> cmd/analysis/api_index.go
+    apply: printf '\nvar _negativeControlWebMCPRoute = "/api/webmcp"\n' >> cmd/analysis/api_index.go
     runner: 本条 runner
     expected_exit: nonzero
     isolated_worktree: true
@@ -4763,21 +4763,55 @@ cases:
   forbidden_changes:
   - cmd/analysis/api_index.go
   - pkg/router/
-  - ../tellurion-ui/src/
+  - ../tellurion-ui/web/src/
   ci: gate
   owner_gate:
     required: false
     scope: none
   runner: |-
     set -euo pipefail
-    E="reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-X6-03"; mkdir -p "$E"
-    cd "${WORKSPACE:?}/tellurion"
-    for p in ./cmd ./pkg ./docs/openapi.yaml "${WORKSPACE:?}/tellurion-ui/src" "${WORKSPACE:?}/tellurion-agent/pkg"; do test -e "$p" || { echo "missing path: $p" >&2; exit 2; }; done
+    WS="${WORKSPACE:?WORKSPACE is required}"
+    P1="$WS/tellurion/cmd"
+    P2="$WS/tellurion/pkg"
+    P3="$WS/tellurion/docs/openapi.yaml"
+    P4="$WS/tellurion-ui/web/src"
+    P5="$WS/tellurion-agent/pkg"
+    for p in "$P1" "$P2" "$P3" "$P4" "$P5"; do test -e "$p" || { echo "missing path: $p" >&2; exit 2; }; done
+    E="$WS/tellurion/reports/test-plans/v3-e2e/${RUN_ID:-local}/TE-X6-03"; mkdir -p "$E"
+    cd "$WS/tellurion"
+    printf '%s\n' "$P1" "$P2" "$P3" "$P4" "$P5" > "$E/scanned_paths.txt"
+    find "$P1" "$P2" "$P3" "$P4" "$P5" -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | sort > "$E/scanned_files.txt"
+    nfiles=$(wc -l < "$E/scanned_files.txt" | tr -d ' ')
+    if [ "$nfiles" -le 0 ]; then
+      echo "scanned_files_count=$nfiles (empty)" >&2
+      printf 'scan_complete=false reason=empty_file_list exit=2\n' > "$E/summary.txt"
+      exit 2
+    fi
+    echo "scanned_paths_count=5"
+    cat "$E/scanned_paths.txt"
+    echo "scanned_files_count=$nfiles"
+    echo "scanned_files_begin"
+    cat "$E/scanned_files.txt"
+    echo "scanned_files_end"
     set +e
-    grep -RIn --exclude-dir=node_modules --exclude-dir=.git -E 'webmcp|web_mcp|multi-agent-vote|multi_agent_vote|options_margin|industry_chain_ui|saas_billing' ./cmd ./pkg ./docs/openapi.yaml "${WORKSPACE:?}/tellurion-ui/src" "${WORKSPACE:?}/tellurion-agent/pkg" > "$E/hits.txt" 2>&1
+    grep -RIn --exclude-dir=node_modules --exclude-dir=.git -E 'webmcp|web_mcp|multi-agent-vote|multi_agent_vote|options_margin|industry_chain_ui|saas_billing' "$P1" "$P2" "$P3" "$P4" "$P5" > "$E/hits.txt" 2>"$E/grep_stderr.txt"
     rc=$?
     set -e
-    if [ "$rc" -eq 1 ]; then echo "no forbidden hits" | tee "$E/summary.txt"; elif [ "$rc" -eq 0 ]; then cat "$E/hits.txt"; exit 1; else echo "grep failed rc=$rc" >&2; exit "$rc"; fi
+    if [ "$rc" -eq 1 ]; then
+      printf 'no forbidden hits\nscan_complete=true\ngrep_rc=1\nhits_count=0\nscanned_files_count=%s\nexit=0\n' "$nfiles" | tee "$E/summary.txt"
+      exit 0
+    elif [ "$rc" -eq 0 ]; then
+      cat "$E/hits.txt"
+      nhits=$(wc -l < "$E/hits.txt" | tr -d ' ')
+      printf 'forbidden hits found\nscan_complete=true\ngrep_rc=0\nhits_count=%s\nscanned_files_count=%s\nexit=1\n' "$nhits" "$nfiles" > "$E/summary.txt"
+      echo "forbidden hits found: $nhits lines" >&2
+      exit 1
+    else
+      cat "$E/grep_stderr.txt" >&2 || true
+      echo "grep failed rc=$rc" >&2
+      printf 'scan_complete=false\ngrep_rc=%s\nexit=%s\n' "$rc" "$rc" > "$E/summary.txt"
+      exit "$rc"
+    fi
   availability: ready
   pass_when: runner 退出码 0 且 oracle 全部断言成立，证据三件套（命令+真实退出码+带 sha256 留存件）齐全，且不在 blocked/inconclusive 状态
   fail_when: runner 非零退出码，或 oracle 任一断言不成立，或证据缺失/哈希不符

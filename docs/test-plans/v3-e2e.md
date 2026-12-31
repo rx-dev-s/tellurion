@@ -1,7 +1,7 @@
 # V3.0 全面测试计划 v1.3.2（产品旅程 + 治理门）
 
 - **文件**：[v3-e2e.md](v3-e2e.md)（本文件，叙述版）/ [v3-e2e.yaml](v3-e2e.yaml)（机器可读用例表，86 条，ID 一一对应）
-- **日期**：2026-12-31；**版本**：v1.3.2（Round B runner 锚点与路径 P1 修正：修订 `TE-X6-01`/`TE-J11-04`/`TE-X4-02` 三条 gate runner 测试锚点与包范围，见 §14.11.A；`meta` 仅 `version` 变动，`ready` 75 / `blocked` 11 与全部 `oracle`/`pass_when`/`fail_when`/`inconclusive_when`/`ci`/`steps`/`availability` 零变化。前序 v1.3.1 见 §14.10、v1.3 见 §14.9）
+- **日期**：2026-12-31（v1.3.2 修订落盘 2027-01-01）；**版本**：v1.3.2（Round B 锚点与路径 P1 修正：`TE-X6-01`/`TE-J11-04`/`TE-X4-02` 三条 gate runner 精确测试锚点与包范围见 §14.11.A；`TE-X6-03` runner/`forbidden_changes`/`negative_control.apply` 与 `TE-J11-05` `forbidden_changes` 路径对齐见 §14.11.B；`meta` 仅 `version` 变动，`ready` 75 / `blocked` 11 （Round B `ready` 46 / `blocked` 4）与全部 `oracle`/`pass_when`/`fail_when`/`inconclusive_when`/`ci`/`steps`/`availability` 零变化。前序 v1.3.1 见 §14.10、v1.3 见 §14.9）
 - **最高产品基准**：`tellurion-docs:docs/design/v3-0-target-design-whitepaper.md`；黑盒判定以白皮书为准
 - **硬约束**：**不得修改 `docs/test-plans/v3.yaml`** —— 被 `tellurion-devkit/plans/v3/manifest.yaml` 以 sha256 `6a20dbd72694ad88ee3a1f01efe78aaf32d24c69ddf5fde724be93bb733d5471` 钉住。新用例只写本文件与 `v3-e2e.yaml`；复用旧用例按 ID 引用（§12）。
 
@@ -615,8 +615,43 @@ ec=${PIPESTATUS[0]}; echo "exit=$ec" | tee "$E/summary.txt"
   - **证据数字回执核对纪律**：本节引用的 40 位 commit SHA、`official_run_id`、文件行号/patch hunk、sha256 均直接读取池 A 磁盘原始产物（`meta.executor.json`、`verdicts/*.json`、`mutation_result.json`、`production_mutation.patch`、`git rev-parse HEAD`）复核后写入，不按短前缀补全。
 
 
+#### 14.11.B `CORE-E2E-RB-UI-PATH-01`：`TE-X6-03` 路径、绑定负控与 `forbidden_changes` 修订（含 `TE-J11-05` 路径对齐）
+
+**逐字段修订内容**（全部相对 v1.3.1 的变化；v1.3.2 最终 YAML sha256 = `699c6c8da5b6cd371c817b370273d441dcb8903c535f780a5d4f1909165bf30e`）：
+
+| 用例 | 字段 | v1.3.1 旧值缺陷 | v1.3.2 修订后 |
+|---|---|---|---|
+| `TE-X6-03` | `runner` | 预检 `${WORKSPACE}/tellurion-ui/src` 不存在，`echo missing path` + `exit 2` 在 `grep` 前退出，`grep` 一次未执行，正控与 NC 基线均 `rc=2` | 预检与 `grep` 目标 P4 改为 `$WS/tellurion-ui/web/src`；预检循环与 `mkdir`/`cd` 前置（失败 `missing path: <p>` 到 stderr 并 `exit 2`）；`scanned_paths.txt`（5 行）与 `scanned_files.txt`（`find … -type f` 排除 `node_modules`/`.git` 后排序）落证据目录并全量打印非空清单；文件数 `nfiles<=0` 判 `scan_complete=false` + `exit 2`；显式区分 grep `rc=1`（`no forbidden hits`、`scan_complete=true`、`grep_rc=1`、`hits_count=0`、`exit=0`）、`rc=0`（打印 `hits.txt` 并 `exit 1`）、其他（`grep failed` 原码退出）。新 runner sha256 `9f5f9ef499c70e9829b71fee05cffc92a2e17825fa2c21846b83607f66512522`（旧 `bc16e5e8ba804bca…`） |
+| `TE-X6-03` | `forbidden_changes` | `['cmd/analysis/api_index.go', 'pkg/router/', '../tellurion-ui/src/']`，末项不存在致 `forbidden_clean=True` 成平凡真 | `['cmd/analysis/api_index.go', 'pkg/router/', '../tellurion-ui/web/src/']`（三项实测均 `exists=True`） |
+| `TE-X6-03` | `negative_control.apply`（其余 NC 字段全未改） | `printf '\n// webmcp\n' >> cmd/analysis/api_index.go` 只注入纯注释，与 `oracle`「文档/注释禁用语境不形成端点即豁免」存在张力 | 采用 ③.3 方案 **(a)**：`printf '\nvar _negativeControlWebMCPRoute = "/api/webmcp"\n' >> cmd/analysis/api_index.go`——注入**非注释真实 Go 包级变量声明**（Go 允许未使用的包级变量；字符串值为路由形态 `"/api/webmcp"`，落在代码而非文档/注释禁用语境），使 grep 稳定命中且不在 oracle 注释豁免内。`summary`、`expected_exit: nonzero`、`status: bound`、`file`、`runner`、`isolated_worktree` 均未改 |
+| `TE-J11-05` | `forbidden_changes`（**`runner` 与 `availability: blocked` 均未改**） | `['../tellurion-ui/src/', '../tellurion-ui/e2e/']` 首项 `../tellurion-ui/src/` 不存在 | `['../tellurion-ui/web/src/', '../tellurion-ui/e2e/']`：**保留 `../tellurion-ui/e2e/`**（实测真实存在且就是 Playwright 测试根目录，见下方 Playwright 核查），首项改为真实 UI 源码目录 `../tellurion-ui/web/src/`；不解 promotion fixture 阻塞，`blocked_reason`/`reopen_condition`/`runner` 全零改动 |
+
+**`TE-X6-03` `oracle`/`steps` 覆盖核对（如实声明，不改 `oracle`/`steps` 文本）**：
+
+- `steps` 两条（「扫描 core / agent / ui 源码与路由清单中上述能力的落点」「核对路由清单与 OpenAPI 无相关端点；UI 无对应入口」）与本 runner 五个扫描根对齐：`core cmd` / `core pkg` / `core docs/openapi.yaml` / `ui web/src` / `agent pkg`。UI 侧只扫 `web/src`（真实前端应用源码，含 `router/` 与页面组件）而不扫 `e2e/`（Playwright 测试目录）：测试目录可能合法出现对禁用能力的反向断言或桩字符串，把测试目录混入产品入口扫描会制造误报；但测试目录本身已列入两条用例的 `forbidden_changes` 由执行器做改动守卫。
+- `oracle` 字符串与 `summary`/`pass_when` 的判据分工：本单未改 runner 的 7 词禁用正则（`webmcp|web_mcp|multi-agent-vote|multi_agent_vote|options_margin|industry_chain_ui|saas_billing`，注意 `goal` 的「实时行情」在正则中的对应键不在本单新增，保持 v1.3.1 原表达式不放宽也不扩大）。`oracle` 写「若出现同名字符串必须落在文档/注释禁用语境且不形成端点」，而本 runner 对全部 5 个扫描路径中的任何正则命中一律 `exit 1`（runner 内无注释/文档豁免分支）——即当前 runner 是「零容忍零命中」严格超集（更严，不会假绿；若未来源码注释真出现禁用词，会判 fail 而非按豁免放行）。该「runner 严判口径 vs oracle 文字豁免口径」差异如实登记，不在本单偷改 `oracle`；预合并实测当前 1,689 个文件零命中。
+
+**池 A 隔离预合并验收结果（与 §14.11.A 同一证据根、同一官方 `run_id` `ra-w1-pre-20261231T214423Z`）**：
+
+- 证据目录：`/home/ruoxi/qa-e2e-poolA/evidence/w1-v132-premerge-20261231T214419Z/`；预合并测试的计划文件为完整 v1.3.2（`meta.version="1.3.2"`，本目录 `plan/v3-e2e.yaml` sha256 实测 `699c6c8da5b6cd371c817b370273d441dcb8903c535f780a5d4f1909165bf30e`）。
+- **正控（官方 `execute_case` + `run_verifier_reruns` + `judge_case`）**：`TE-X6-03` `status=pass`、`oracle_status=pass`、`official_status=pass`、`verifier_rerun_status=pass`、`consistency=match`、`gate_pass=true`、`reason_code=grep_scan_zero_forbidden_hits`；official 与 verifier `runner_exit_code` 均 `0`、两轮 `summary.txt` 均为 `no forbidden hits` / `scan_complete=true` / `grep_rc=1` / `hits_count=0` / `scanned_files_count=1689` / `exit=0`（`scanned_files.txt` 实测 1,689 行、`scanned_paths.txt` 5 个路径全部 `test -e` 通过、`hits.txt` 0 字节、`grep_stderr.txt` 0 字节、stdout 打印完整 5 路径与非空文件清单）；`forbidden_clean=true`、`runner_sha256_match=true`、`hygiene_official_issues=[]` 与 `hygiene_verifier_issues=[]`、`reference_runs` 前后 `62→62` 不变、迁移 `count=159` 且 `max_applied_at=2026-12-30 18:40:24.431603+00` 不变、池 healthy、无容器重启、`ws_tracked_dirty_after={}`。
+- **绑定负控五阶段（官方 `NC.run_one_negctl`，隔离 git worktree @ `f95bfd04…`）**：`verdict="pass"`，`baseline_green_ok`/`mutate_ok`/`mutated_red_ok`/`restored_clean_ok`/`post_green_ok` 五项全 `true`：
+  - `1-baseline-green`：`runner_exit_code=0`（基线 grep 零命中绿，解决 v1.3.1 基线 `rc=2` 未进绿的缺陷）；
+  - `2-mutate`：`apply` 正式文本执行 `apply_exit_code=0`，`modified_tracked=['cmd/analysis/api_index.go']`、无新增 untracked、`git diff` 非空（+2 行）；
+  - `3-mutated-red`：`runner_exit_code=1`、`exit_red=true`、`guard_assertion_red=true`、`expected_exit="nonzero"` 满足；stdout 命中行恰 1 行，为非注释代码 `cmd/analysis/api_index.go:237:var _negativeControlWebMCPRoute = "/api/webmcp"`（`s3_noncomment_code_hits` 记录 `code_part` 为非注释代码语句）；
+  - `4-restore`：逐文件显式 `git checkout -- cmd/analysis/api_index.go`（`checkout_rc=0`，官方方法说明 `git checkout -- <single explicit rel> per file + git hash-object vs HEAD:<rel>`，无 `reset`/`--all`/`.`），`worktree_hash_object == head_blob == f2be68060beacc0a62627547ea9f7a8cd26b4f2a`（`matches_head=true`、`all_hash_object_matches_head=true`）、`restored_clean=true`、`remaining_porcelain=[]`；
+  - `5-post-green`：`runner_exit_code=0`（还原后复绿）。
+  - 清理与终态：`worktree_remove_rc=0`、`nc_workspace_removed=true`、`worktree_absent_from_git_worktree_list=true`、`shared_ws_untracked_quarantined=[]`、`shared_ws_13_repos_still_clean=true`；`judge_case` 的 `negative_control` 字段为 `{"status":"bound","executed":true,"verdict":"pass",…}`（NC 独立判读，不改写正控 `status`）。
+- **反向预检（③.3/⑤ 第 3 项，证明 `exit 2` 与 `grep rc=1` 严格分离）**：在 scratch 目录副本上测（正式 `case["runner"]` 对象不原地修改，收尾复算 `plan/v3-e2e.yaml` 与归档 `runner.sh` sha 均未变，共享 `ws` 未建报告目录 `leftover_in_shared_ws=false`）：① `WORKSPACE_nonexistent`（指向不存在工作区）→ `exit_code=2`、stderr `missing path: …/nonexistent-workspace-dir/tellurion/cmd`、stdout/stderr 均无 `no forbidden hits`；② 单目标路径不存在（scratch 副本 `P4` 临时指向 `$WS/tellurion-ui/nonexistent_src_dir_w1`）→ `exit_code=2`、stderr `missing path: /home/ruoxi/qa-e2e-poolA/ws/tellurion-ui/nonexistent_src_dir_w1`、无 `no forbidden hits`、共享仓未产生该测试 run_id 报告目录。两项 `pass=true`。
+- **`forbidden_changes` 真实存在与前后快照比对（⑤ 第 2 项 / ③ 第 2 项）**：证据在 `<ev_dir>/forbidden-snapshot/{TE-X6-03,TE-J11-05}.json`：
+  - `TE-X6-03`：`cmd/analysis/api_index.go`（file，sha256 `7235bb07896aad521828ed86682acb0075c067f3608045cea0467a38edc7337d`）、`pkg/router/`（dir，目录树 sha256 `bdc0e30b47143a77e615f7c986d2621c3130362ff748f1f7b1ce4be3a9264dd9`）、`../tellurion-ui/web/src/`（dir，224 个文件，sha256 `ed22fe1a3f632d362f9a7bba0f673bdb8f5e9b52047490d1dac9baa31c5a978a`）三项均 **`exists=true`**，前后快照完全相等（`before_equals_after=true`），且官方 `meta.executor.json` 的 `forbidden_clean=true`、`official_meta_forbidden_before_web_src` 亦记录 `exists=true` 与同一 sha256。
+  - `TE-J11-05`（因 `availability: blocked` 本单不解阻塞、**未跑正控**，故 `forbidden_clean_official_meta=null` 如实记录，不虚称有官方执行回执）：静态守卫核查对修订后两条 `forbidden_changes` 实测 `../tellurion-ui/web/src/`（224 文件，sha256 `ed22fe1a…`）与 `../tellurion-ui/e2e/`（sha256 `a01f4f7c634ccbbc46f8c482df1ca6f282bd17be2e86b866de3e35be19e8fb73`）**均 `exists=true`**，验证窗口前后快照完全一致（`before_equals_after=true`）。
+- **`TE-J11-05` 与 `TE-J5-06` Playwright 调用目录核查结论（③ 第 4 项 / ⑤ Playwright 核查项；只记录供解阻单使用，不改这两条 runner）**：
+  - 池 A `tellurion-ui` @ `3ad46b58b8f0f40937b0869df519c77ce6eda8ef` 实测布局：仓根**无** `src/`、**无** `package.json`、**无** `playwright.config.*`、无 `node_modules`；Playwright 是自包含子项目 `tellurion-ui/e2e/`（含 `e2e/package.json`、`e2e/playwright.config.ts`、`e2e/playwright.visual.config.ts`），测试文件在 `tellurion-ui/e2e/tests/*.spec.ts`（另有 `e2e/helpers/`、`e2e/fixtures/`）；前端应用源码在 `tellurion-ui/web/src/`（`web/package.json` 的 `test` 脚本是 `vitest run`，与 Playwright 分离）。
+  - 两条 runner 的 Playwright 腿都是 `cd "${WORKSPACE:?}/tellurion-ui"` 后直接 `npx playwright test --list --grep …`（`TE-J5-06` 模式 `'walkforward|leakage|WFA'`；`TE-J11-05` 模式 `'promotion|evidence|missing'`），均**未传 `--config`**。因此在 `tellurion-ui` 仓根执行时：(1) Playwright 默认按当前目录查找 `playwright.config.ts` 找不到 `e2e/playwright.config.ts`（也找不到根级 `testDir` 下对应 spec）；(2) 仓根无 `package.json`/本地安装依赖，`npx playwright` 存在拉取远程包或解析不到 `e2e/node_modules` 的风险。**解阻单施工要求（留作后续工单约束，本单不改 runner）**：fixture 解阻时须把 Playwright 腿改为在 `tellurion-ui/e2e` 目录内执行（或显式传 `--config e2e/playwright.config.ts` 并核实其 `testDir`/`webServer`/`baseURL` 可达），跑通 `--list` 匹配数 >0 后再实跑。本单严格按边界不改 `TE-J5-06` 整条用例与 `TE-J11-05` 的 `runner`/`availability`/`blocked_reason`/`reopen_condition`/`negative_control`。
+
 ---
 
-*Last updated: 2027-01-01（v1.3.2：正式计划修订 Round B runner 锚点与路径 P1 项，详见 §14.11）*
+*Last updated: 2027-01-01（v1.3.2 §14.11.A/B 收录 `ANCHOR-01` 与 `UI-PATH-01` 计划修订与池 A 预合并证据；两单保持 🔶 待合并后池 A 正式复跑后归档）*
 
 *Last updated: 2026-12-31（v1.3.1：解锁 `TE-J4-03`/`TE-J7-03`/`TE-J7-04`/`TE-J11-02`/`TE-X5-02` 5 条 `blocked`（`ready` 75 / `blocked` 11，`gate` ready 60/blocked 6），修订 `TE-J6-03`/`TE-J2-01`/`TE-X5-02` runner 并修正 5 条保留 blocked 的过时 `blocked_reason`（新增 `oracle-coverage-gap` 分组），全部 `oracle`/`pass_when`/`fail_when`/`inconclusive_when`/`negative_control` 零改动；新立 `CORE-REFRUN-INPUT-DRIFT-01` 与 `CORE-API-UNKNOWN-FIELD-01`；`CORE-E2E-DBNAME-01` 闭环归档；详见 §14.10。上一版：v1.3：`CORE-E2E-DBNAME-01` 参数化 `TE-J1-03`/`TE-J8-01` 与 override 库名注入；`TE-X5-03` oracle 第 3 子句改为可观测等价判据；oracle 数值/逻辑语义零变化；`v3.yaml` 未改。上一版：2026-12-31 追加 §14 QA 环境执行补充口径（v1.2）；2026-12-19 v1.2）*
